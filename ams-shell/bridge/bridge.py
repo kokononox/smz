@@ -260,9 +260,13 @@ class PicoLink:
         if expect in ("KBDPICO", "KBDARM") and "|" in cmd:
             expect = cmd.split("|", 2)[1]
         # Query requests end in '?' but firmware replies use the bare response head.
-        want = {"PING": "PONG", "LUX?": "LUX", "LUX2?": "LUX2", "WAKE?": "WAKE"}.get(
-            expect, expect
-        )
+        want = {
+            "PING": "PONG",
+            "LUX?": "LUX",
+            "LUX2?": "LUX2",
+            "PHOTO?": "PHOTO",
+            "WAKE?": "WAKE",
+        }.get(expect, expect)
         retried = False                  # v0.9.60g - one retry on ERR|UNKNOWN (UART glitch)
         while True:
             line = self._read_line(max(0.05, deadline - time.monotonic()))
@@ -280,7 +284,8 @@ class PicoLink:
             parts = line.split("|")
             if len(parts) >= 2 and parts[0] == "OK" and parts[1] and parts[1] != want:
                 continue                 # v0.9.60e - stale OK of an older command
-            if len(parts) >= 3 and parts[0] == "ERR" and parts[2] and parts[2] != expect:
+            if (len(parts) >= 3 and parts[0] == "ERR" and parts[2]
+                    and parts[2] not in (expect, want)):
                 continue                 # v0.9.60e - stale ERR of an older command
             if line == "ERR|UNKNOWN" and not retried:
                 # v0.9.60g - UART noise garbled that command; the board answers

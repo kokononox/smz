@@ -5,7 +5,9 @@ on:
   push:
     branches: [feat/photocell-status-experiment]
     paths:
+      - 'ams-shell/bridge/**'
       - 'firmware/abvm/**'
+      - 'tests/test_bridge_reply_alias.py'
       - 'tests/LightTelemetryTests/**'
       - '.github/workflows/autocycle.yml'
   pull_request:
@@ -79,6 +81,7 @@ jobs:
             python -m py_compile portable/plan3/CIRCUITPY-MODERN/*.py
             python -m py_compile portable/plan3/CIRCUITPY-SPLIT/*.py
             python -m py_compile portable/plan3/tools/*.py portable/plan3/sim/*.py tools/abvm.py tools/generate_abvm_abi.py
+            python tests/test_bridge_reply_alias.py
             python tools/generate_abvm_abi.py --check
             python tools/abvm.py compile firmware/abvm/tests/abvm_smoke.amsj /tmp/abvm-native-smoke.abp --routes Game Whisper
             cc -std=c11 -Wall -Wextra -Werror -Ifirmware/abvm/include firmware/abvm/src/abvm_vm.c firmware/abvm/tests/abvm_vm_smoke.c -o /tmp/abvm-native-smoke
