@@ -11,6 +11,7 @@
 #include "arm_uart_mouse.h"
 #include "hid_keyboard.h"
 #include "light_sensor.h"
+#include "photocell_sensor.h"
 #include "guard_runtime.h"
 #include "calibration_runtime.h"
 #include "calibration_store.h"
@@ -1255,6 +1256,16 @@ static void execute_command(char *line, uint32_t now) {
             printf("OK|LUX|lux=%lu.%lu|sensor=ok|age=%lu\n", (unsigned long)(lux / 10u), (unsigned long)(lux % 10u), (unsigned long)age);
         else printf("ERR|NOSENSOR|LUX\n");
     }
+    else if (!strcmp(line, "PHOTO?")) {
+        uint16_t adc_raw;
+        uint32_t millivolts, age;
+        if (photocell_sensor_latest(&adc_raw, &millivolts, &age, now))
+            printf("OK|PHOTO|adc=%u|mv=%lu|age=%lu\n",
+                   (unsigned)adc_raw, (unsigned long)millivolts,
+                   (unsigned long)age);
+        else
+            printf("ERR|NOSAMPLE|PHOTO\n");
+    }
     else if (!strncmp(line, "LCAL|", 5)) {
         char *end = NULL; unsigned long duration = strtoul(line + 5, &end, 10);
         if (!end || *end || duration < 100u || duration > 60000u)
@@ -1552,6 +1563,7 @@ static void service_calibration_cue(const char *event,uint32_t now) {
 }
 static void service_light(uint32_t now) {
     light_sensor_service(&vm, now);
+    photocell_sensor_service(now);
     bool live_detected;uint32_t live_lux;
     if(ui_light_watch_pending&&
        light_sensor_live_take(&live_detected,&live_lux)){
@@ -3044,7 +3056,7 @@ int main(void) {
      * across a PC's front-panel header is a real button press, so the line has to
      * be provably low from the earliest moment this board is powered. */
     power_button_init();
-    board_init(); hid_keyboard_init(); arm_uart_mouse_init(); light_sensor_init(now_ms()); buzzer_init();
+    board_init(); hid_keyboard_init(); arm_uart_mouse_init(); light_sensor_init(now_ms()); photocell_sensor_init(now_ms()); buzzer_init();
     /* After board_init(), never before it: the USB stack's own board_init() claims
      * GP25 as a plain GPIO output, which takes the pin off the PWM slice this
      * board's light lives on.  Setting the light up last is what makes it visible;
@@ -3144,8 +3156,8 @@ int main(void) {
     if (!program_verified) {
         while (true) { tud_task(); printf("ERR|ABVM|boot-verify|reason=%s\n", vm.fault ? vm.fault : "unknown"); sleep_ms(1000); }
     }
-    printf("BOOT|ABVM|format=%u|abi=%u|bytes=%lu|state-bytes=%lu|frames=%u|lanes=%u|interrupts=%u|hid=keyboard+type+arm-rmouse|light=bh1750|guard=%u|cycle=%u|buzzer=legacy-calibration-gp6\n", ABVM_FORMAT_VERSION, ABVM_VM_ABI, (unsigned long)program_size, (unsigned long)sizeof(vm), vm.resources.max_frames, vm.resources.max_lanes, vm.resources.max_interrupts, guard_available, cycle_runtime_available());
-    printf("READY|keys=GP3-pause-long-soundcal,GP4-guard-long-lightcal|mirror-client=GP3+GP4-hold-3s,UART1-GP9-RX|arm=UART0-GP16-GP17-57600|buzzer=GP6-legacy-calibration-nonblocking|watch-timeout-alarm=v1|pwrbtn=GP%u-momentary%s|cdc=PING,STATUS,SETRES,WSND,BEEP,BEEPSEQ,LUX?,LUX2?,LCAL-ms,SCAL-ms,GUARD-ON-OFF,PAUSE,RESUME,WHISPER,WHISPER-REPEAT,SOUND-id,TIME!HH:MM,WAKE!s-WAKE!s!dry-WAKE!OFF,WAKE?,PWRBTN-ms,LED!0-999,LEDW!0-999\n",
+    printf("BOOT|ABVM|format=%u|abi=%u|bytes=%lu|state-bytes=%lu|frames=%u|lanes=%u|interrupts=%u|hid=keyboard+type+arm-rmouse|light=bh1750|photocell=adc-gp28|guard=%u|cycle=%u|buzzer=legacy-calibration-gp6\n", ABVM_FORMAT_VERSION, ABVM_VM_ABI, (unsigned long)program_size, (unsigned long)sizeof(vm), vm.resources.max_frames, vm.resources.max_lanes, vm.resources.max_interrupts, guard_available, cycle_runtime_available());
+    printf("READY|keys=GP3-pause-long-soundcal,GP4-guard-long-lightcal|mirror-client=GP3+GP4-hold-3s,UART1-GP9-RX|arm=UART0-GP16-GP17-57600|buzzer=GP6-legacy-calibration-nonblocking|watch-timeout-alarm=v1|pwrbtn=GP%u-momentary%s|cdc=PING,STATUS,SETRES,WSND,BEEP,BEEPSEQ,LUX?,LUX2?,PHOTO?,LCAL-ms,SCAL-ms,GUARD-ON-OFF,PAUSE,RESUME,WHISPER,WHISPER-REPEAT,SOUND-id,TIME!HH:MM,WAKE!s-WAKE!s!dry-WAKE!OFF,WAKE?,PWRBTN-ms,LED!0-999,LEDW!0-999\n",
            (unsigned)POWER_BUTTON_PIN,POWER_BUTTON_ENABLED?"":"-disabled");
     if(schedule_from_program)
         printf("EVT|WAKE|schedule|source=program|enabled=%u|day=%02u:%02u-%02u:%02u|night=%02u:%02u-%02u:%02u|lead=%u\n",

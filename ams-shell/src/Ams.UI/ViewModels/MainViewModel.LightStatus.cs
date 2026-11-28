@@ -18,6 +18,13 @@ public partial class MainViewModel
     private string _lightCaptureStatusText = "برای شروع، برچسب محیط را وارد کنید.";
     private LightWatchService? _lightWatch;
     private IBoardBridge? _lightWatchBridge;
+#if PHOTOCELL_EXPERIMENT
+    private PhotocellWatchService? _photocellWatch;
+    private string _photocellAdcDisplay = "—";
+    private string _photocellVoltageDisplay = "—";
+    private string _photocellAgeDisplay = "—";
+    private string _photocellStatusDisplay = "در انتظار نمونهٔ زنده";
+#endif
     private System.Windows.Threading.DispatcherTimer? _lightFreshnessTimer;
     private DateTimeOffset? _lastSuccessfulLightAt;
     private int _activeLightIntervalMs = LightWatchService.DefaultIntervalMs;
@@ -171,6 +178,28 @@ public partial class MainViewModel
         get => _lightSensor2SampleAgeDisplay;
         private set => SetProperty(ref _lightSensor2SampleAgeDisplay, value);
     }
+#if PHOTOCELL_EXPERIMENT
+    public string PhotocellAdcDisplay
+    {
+        get => _photocellAdcDisplay;
+        private set => SetProperty(ref _photocellAdcDisplay, value);
+    }
+    public string PhotocellVoltageDisplay
+    {
+        get => _photocellVoltageDisplay;
+        private set => SetProperty(ref _photocellVoltageDisplay, value);
+    }
+    public string PhotocellAgeDisplay
+    {
+        get => _photocellAgeDisplay;
+        private set => SetProperty(ref _photocellAgeDisplay, value);
+    }
+    public string PhotocellStatusDisplay
+    {
+        get => _photocellStatusDisplay;
+        private set => SetProperty(ref _photocellStatusDisplay, value);
+    }
+#endif
 
     public string LightSensorStatus { get => _lightSensorStatus; private set => SetProperty(ref _lightSensorStatus, value); }
     public string LightSensorMode { get => _lightSensorMode; private set => SetProperty(ref _lightSensorMode, value); }
@@ -234,6 +263,25 @@ public partial class MainViewModel
             LightSensorStatus = "در انتظار اولین نمونه";
             EnsureLightFreshnessTimer();
             Log($"light watch started — interval {_activeLightIntervalMs} ms, read-only");
+#if PHOTOCELL_EXPERIMENT
+            var photocell = new PhotocellWatchService(_bridge);
+            photocell.SampleReceived += OnPhotocellSampleReceived;
+            photocell.WatchFaulted += OnPhotocellWatchFaulted;
+            _photocellWatch = photocell;
+            try
+            {
+                await photocell.StartAsync(TimeSpan.FromMilliseconds(_activeLightIntervalMs));
+            }
+            catch (Exception ex)
+            {
+                _photocellWatch = null;
+                photocell.SampleReceived -= OnPhotocellSampleReceived;
+                photocell.WatchFaulted -= OnPhotocellWatchFaulted;
+                await photocell.DisposeAsync();
+                PhotocellStatusDisplay = "شروع پایش فوتوسل ناموفق";
+                Log("photocell watch start failed: " + ex.Message);
+            }
+#endif
         }
         catch (Exception ex)
         {
@@ -249,7 +297,20 @@ public partial class MainViewModel
         var bridge = _lightWatchBridge;
         _lightWatch = null;
         _lightWatchBridge = null;
+#if PHOTOCELL_EXPERIMENT
+        var photocell = _photocellWatch;
+        _photocellWatch = null;
+#endif
         if (bridge is not null) bridge.StateChanged -= OnLightBridgeStateChanged;
+#if PHOTOCELL_EXPERIMENT
+        if (photocell is not null)
+        {
+            photocell.SampleReceived -= OnPhotocellSampleReceived;
+            photocell.WatchFaulted -= OnPhotocellWatchFaulted;
+            try { await photocell.DisposeAsync(); }
+            catch (Exception ex) { Log("photocell watch stop: " + ex.Message); }
+        }
+#endif
         if (service is not null)
         {
             service.SampleReceived -= OnLightSampleReceived;
@@ -283,6 +344,44 @@ public partial class MainViewModel
     });
 
     private void OnLightSampleReceived(LightTelemetrySample sample) => RunOnUi(() => ApplyLightSample(sample));
+
+#if PHOTOCELL_EXPERIMENT
+    private void OnPhotocellSampleReceived(PhotocellTelemetrySample sample)
+        => RunOnUi(() => ApplyPhotocellSample(sample));
+
+    private void OnPhotocellWatchFaulted(Exception ex) => RunOnUi(() =>
+    {
+        PhotocellStatusDisplay = "خطای دریافت دادهٔ فوتوسل";
+        Log("photocell watch: " + ex.Message);
+    });
+
+    private void ApplyPhotocellSample(PhotocellTelemetrySample sample)
+    {
+        switch (sample.Status)
+        {
+            case PhotocellTelemetryStatus.Ok:
+                PhotocellAdcDisplay = sample.AdcRaw?.ToString() ?? "—";
+                PhotocellVoltageDisplay = sample.Millivolts is uint millivolts
+                    ? $"{millivolts / 1000.0:0.000} V"
+                    : "—";
+                PhotocellAgeDisplay = sample.AgeMs is uint age ? $"{age} ms" : "—";
+                PhotocellStatusDisplay = "نمونهٔ زندهٔ ADC · بدون تبدیل به Lux";
+                break;
+            case PhotocellTelemetryStatus.NoSample:
+                PhotocellAdcDisplay = "—";
+                PhotocellVoltageDisplay = "—";
+                PhotocellAgeDisplay = "—";
+                PhotocellStatusDisplay = "هنوز نمونهٔ ADC آماده نیست";
+                break;
+            case PhotocellTelemetryStatus.Unsupported:
+                PhotocellAdcDisplay = "—";
+                PhotocellVoltageDisplay = "—";
+                PhotocellAgeDisplay = "—";
+                PhotocellStatusDisplay = "فریمور PHOTO? را پشتیبانی نمی‌کند";
+                break;
+        }
+    }
+#endif
 
     private void ApplyLightSample(LightTelemetrySample sample)
     {

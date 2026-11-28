@@ -7,6 +7,48 @@ namespace Ams.UI.Services;
 /// <summary>Strict parser for single- and dual-sensor light telemetry contracts.</summary>
 public static class LightTelemetryParser
 {
+    public static PhotocellTelemetrySample ParsePhotocell(
+        string reply,
+        DateTimeOffset? receivedAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var raw = reply.Trim();
+        var at = receivedAt ?? DateTimeOffset.UtcNow;
+
+        if (raw == "ERR|COMMAND|unknown=PHOTO?")
+            return new(PhotocellTelemetryStatus.Unsupported, null, null, null, at, raw);
+        if (raw == "ERR|NOSAMPLE|PHOTO")
+            return new(PhotocellTelemetryStatus.NoSample, null, null, null, at, raw);
+
+        var parts = raw.Split('|', StringSplitOptions.None);
+        if (parts.Length != 5 || parts[0] != "OK" || parts[1] != "PHOTO")
+            throw new LightTelemetryProtocolException(
+                raw, "Expected an OK|PHOTO or exact PHOTO error response.");
+
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 2; i < parts.Length; i++)
+        {
+            var separator = parts[i].IndexOf('=');
+            if (separator <= 0 || separator == parts[i].Length - 1)
+                throw new LightTelemetryProtocolException(raw, "Photocell field is malformed.");
+            if (!fields.TryAdd(parts[i][..separator], parts[i][(separator + 1)..]))
+                throw new LightTelemetryProtocolException(raw, "Photocell field is duplicated.");
+        }
+
+        if (fields.Count != 3
+            || !fields.TryGetValue("adc", out var adcText)
+            || !ushort.TryParse(adcText, NumberStyles.None, CultureInfo.InvariantCulture, out var adc)
+            || adc > 4095
+            || !fields.TryGetValue("mv", out var mvText)
+            || !uint.TryParse(mvText, NumberStyles.None, CultureInfo.InvariantCulture, out var millivolts)
+            || millivolts > 3300
+            || !fields.TryGetValue("age", out var ageText)
+            || !uint.TryParse(ageText, NumberStyles.None, CultureInfo.InvariantCulture, out var age))
+            throw new LightTelemetryProtocolException(raw, "Photocell fields are invalid.");
+
+        return new(PhotocellTelemetryStatus.Ok, adc, millivolts, age, at, raw);
+    }
+
     public static LightTelemetrySample Parse(string reply, DateTimeOffset? receivedAt = null)
     {
         ArgumentNullException.ThrowIfNull(reply);

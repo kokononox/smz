@@ -33,6 +33,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+#if PHOTOCELL_EXPERIMENT
+        Title = "Classroom Studio — آزمایش فوتوسل";
+#endif
         ConfigureRailMenuTimers();   // v0.9.45 — exactly one owner for rail popup open/close
     }
 

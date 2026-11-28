@@ -249,13 +249,25 @@ internal static class PipelineTabsUiBootstrap
         });
 
         var summary = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (var i = 0; i < 4; i++) summary.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+#if PHOTOCELL_EXPERIMENT
+        const int summaryColumnCount = 5;
+#else
+        const int summaryColumnCount = 4;
+#endif
+        for (var i = 0; i < summaryColumnCount; i++) summary.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var connection = Card("اتصال", Bound(nameof(MainViewModel.StatusText), 14), Bound(nameof(MainViewModel.LightFreshnessText), 12));
         var freshness = Card("آخرین نمونه", Bound(nameof(MainViewModel.LastLightSampleText), 17, FontWeights.SemiBold), Bound(nameof(MainViewModel.LightSensorMode), 12));
         var sensor1 = Card("سنسور ۱ · 0x23", Bound(nameof(MainViewModel.CurrentLuxDisplay), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensorStatus), 12), Bound(nameof(MainViewModel.LightSensor1SampleAgeDisplay), 11));
         var sensor2 = Card("سنسور ۲ · 0x5C", Bound(nameof(MainViewModel.CurrentLux2Display), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensor2StatusDisplay), 12), Bound(nameof(MainViewModel.LightSensor2SampleAgeDisplay), 11));
+#if PHOTOCELL_EXPERIMENT
+        var photocell = Card("فوتوسل · GP28", Bound(nameof(MainViewModel.PhotocellAdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.PhotocellVoltageDisplay), 15), Bound(nameof(MainViewModel.PhotocellStatusDisplay), 11), Bound(nameof(MainViewModel.PhotocellAgeDisplay), 10));
+#endif
         Grid.SetColumn(connection, 0); Grid.SetColumn(freshness, 1); Grid.SetColumn(sensor1, 2); Grid.SetColumn(sensor2, 3);
         summary.Children.Add(connection); summary.Children.Add(freshness); summary.Children.Add(sensor1); summary.Children.Add(sensor2);
+#if PHOTOCELL_EXPERIMENT
+        Grid.SetColumn(photocell, 4);
+        summary.Children.Add(photocell);
+#endif
         body.Children.Add(summary);
 
         var controls = new Border

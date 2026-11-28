@@ -63,6 +63,31 @@ var secondaryWarming = LightTelemetryParser.Parse(
 Check(secondaryWarming.HasDualSensorData && secondaryWarming.Lux2 is null
       && secondaryWarming.Sensor2Status == "warming",
     "dual-sensor parser reports a warming secondary sensor");
+var photocellAt = new DateTimeOffset(2026, 11, 26, 17, 0, 0, TimeSpan.Zero);
+var photocell = LightTelemetryParser.ParsePhotocell(
+    "OK|PHOTO|adc=2048|mv=1650|age=25", photocellAt);
+Check(photocell.IsSuccess && photocell.AdcRaw == 2048
+      && photocell.Millivolts == 1650 && photocell.AgeMs == 25
+      && photocell.ReceivedAt == photocellAt,
+    "photocell parser exposes bounded raw ADC, estimated millivolts, age, and time");
+Check(LightTelemetryParser.ParsePhotocell("ERR|NOSAMPLE|PHOTO").Status
+      == PhotocellTelemetryStatus.NoSample,
+    "photocell parser preserves a not-yet-ready sample state");
+Check(LightTelemetryParser.ParsePhotocell("ERR|COMMAND|unknown=PHOTO?").Status
+      == PhotocellTelemetryStatus.Unsupported,
+    "photocell parser identifies legacy firmware without PHOTO?");
+try
+{
+    LightTelemetryParser.ParsePhotocell("OK|PHOTO|adc=4096|mv=3300|age=0");
+    Check(false, "photocell parser rejects ADC values outside 12-bit range");
+}
+catch (LightTelemetryProtocolException) { Check(true, "photocell parser rejects ADC values outside 12-bit range"); }
+try
+{
+    LightTelemetryParser.ParsePhotocell("OK|PHOTO|adc=1|mv=3301|age=0");
+    Check(false, "photocell parser rejects voltage outside the 3.3 V range");
+}
+catch (LightTelemetryProtocolException) { Check(true, "photocell parser rejects voltage outside the 3.3 V range"); }
 Check(LightTelemetryParser.Parse("ERR|NOSENSOR|LUX2|sensor1").HasDualSensorData,
     "dual protocol remains identifiable when primary sensor is missing");
 Rejects("OK|LUX2|lux1=NaN|sensor1=ok|age1=40|sensor2=missing",
@@ -319,6 +344,40 @@ Check(samples.Count >= 3 && samples.All(s => s.HasDualSensorData && s.Lux2 is no
 Check(stoppedCalls - samples.Count is 0 or 1,
     "cancellation drops at most the final in-flight sample");
 await watch.DisposeAsync();
+
+var photocellBridge = new FakeBridge(Enumerable.Range(1, 20)
+    .Select(i => $"OK|PHOTO|adc={2000 + i}|mv={1612 + i}|age=5")) { DelayMs = 35 };
+var photocellWatch = new PhotocellWatchService(photocellBridge);
+var photocellSamples = new List<PhotocellTelemetrySample>();
+photocellWatch.SampleReceived += sample => { lock (photocellSamples) photocellSamples.Add(sample); };
+await photocellWatch.StartAsync(TimeSpan.FromMilliseconds(100));
+await Task.Delay(330);
+await photocellWatch.StopAsync();
+Check(photocellBridge.Commands.Count >= 3
+      && photocellBridge.Commands.All(command => command == "PHOTO?")
+      && photocellBridge.MaxInFlight == 1,
+    "photocell Watch polls only the read-only PHOTO? command serially");
+Check(photocellSamples.Count >= 3
+      && photocellSamples.All(sample => sample.IsSuccess && sample.AdcRaw is not null)
+      && photocellSamples.Select(sample => sample.AdcRaw)
+          .SequenceEqual(Enumerable.Range(1, photocellSamples.Count)
+              .Select(i => (ushort?)(2000 + i))),
+    "photocell Watch publishes ordered raw ADC samples");
+await photocellWatch.DisposeAsync();
+
+var unsupportedPhotocellBridge = new FakeBridge(
+    new[] { "ERR|COMMAND|unknown=PHOTO?" }) { DelayMs = 5 };
+var unsupportedPhotocellWatch = new PhotocellWatchService(unsupportedPhotocellBridge);
+var unsupportedPhotocell = new TaskCompletionSource<PhotocellTelemetrySample>(
+    TaskCreationOptions.RunContinuationsAsynchronously);
+unsupportedPhotocellWatch.SampleReceived += sample => unsupportedPhotocell.TrySetResult(sample);
+await unsupportedPhotocellWatch.StartAsync(TimeSpan.FromMilliseconds(100));
+var unsupportedPhotoSample = await unsupportedPhotocell.Task.WaitAsync(TimeSpan.FromSeconds(1));
+await unsupportedPhotocellWatch.StopAsync();
+Check(unsupportedPhotoSample.Status == PhotocellTelemetryStatus.Unsupported
+      && unsupportedPhotocellBridge.Commands.SequenceEqual(new[] { "PHOTO?" }),
+    "photocell Watch probes old firmware once and stops cleanly");
+await unsupportedPhotocellWatch.DisposeAsync();
 
 var legacyBridge = new FakeBridge(new[]
 {
