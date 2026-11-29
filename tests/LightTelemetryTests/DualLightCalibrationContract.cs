@@ -95,7 +95,7 @@ internal static class DualLightCalibrationContract
                           - Math.Round(autoCandidate.DifferenceLuxTolerance
                                        * LightStateProfile.DifferenceLuxToleranceUnitsPerLux)) < 1e-9,
             "automatic fitting reduces tolerance to the widest safe supported value without going below sample spread");
-        var impossibleCandidate = Profile("auto-impossible", mean: 20, difference: 6.9, tolerance: 3);
+        var impossibleCandidate = Profile("auto-impossible", mean: 20, difference: 6.0, tolerance: 3);
         var tightSuggestion = DualLightCalibration.Suggest(
             Enumerable.Repeat((10.0, 20.0), DualLightCalibration.MinimumSampleCount));
         Check(!DualLightCalibration.TryFitAutomaticTolerances(impossibleCandidate,
