@@ -23,6 +23,21 @@ bool calibration_store_dual_light_sync(uint16_t mask,
                                        const uint32_t mean_tolerances_half_tenths[9],
                                        const int32_t difference_centers_tenths[9],
                                        const uint32_t difference_tolerances_tenths[9]);
+bool calibration_store_dual_light_experiment_sync(
+    uint16_t mask, const uint32_t mean_centers_half_tenths[9],
+    const uint32_t mean_tolerances_half_tenths[9],
+    const int32_t difference_centers_tenths[9],
+    const uint32_t difference_tolerances_tenths[9],
+    const uint16_t photocell_adc_tolerances[9]);
+bool calibration_store_photocell_center_get(uint8_t profile_id,
+                                             uint16_t *adc_center);
+bool calibration_store_photocell_tolerance_get(uint8_t profile_id,
+                                                uint16_t *adc_tolerance);
+bool calibration_store_photocell_sync(uint16_t mask,
+                                      const uint16_t adc_centers[9],
+                                      const uint16_t adc_tolerances[9]);
+bool calibration_store_photocell_tolerance_sync(
+    uint16_t mask, const uint16_t adc_tolerances[9]);
 bool calibration_store_sound_get(uint16_t profile_id, uint16_t *threshold, uint16_t *minimum_ms);
 bool calibration_store_sound_set(uint16_t profile_id, uint16_t threshold, uint16_t minimum_ms,
                                  uint16_t silence_max, uint16_t sound_peak);

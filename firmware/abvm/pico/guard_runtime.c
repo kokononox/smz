@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "light_sensor.h"
+#include "photocell_sensor.h"
 
 #define GUARD_VERSION_V1 1u
 #define GUARD_VERSION_V2 2u
@@ -10,11 +11,14 @@
 #define GUARD_VERSION_V5 5u
 #define GUARD_VERSION_V6 6u
 #define GUARD_VERSION_V7 7u
+#define GUARD_VERSION_V8 8u
 #define GUARD_PROFILE_COUNT 9u
 #define GUARD_PROFILE_SIZE_V1 20u
 #define GUARD_PROFILE_SIZE_V2 24u
 #define GUARD_PROFILE_SIZE_V4 76u
 #define GUARD_PROFILE_SIZE_V6 92u
+#define GUARD_PROFILE_SIZE_V8 96u
+#define GUARD_PHOTOCELL_ADC_MAX 4095u
 #define GUARD_BUZZER_CUE_COUNT 23u
 #define GUARD_BUZZER_CUE_SIZE 52u
 #define GUARD_PAIR_MAX_AGE_SKEW_MS 250u
@@ -42,6 +46,11 @@ typedef struct GuardProfile {
     int32_t difference_center_tenths;
     uint32_t difference_tolerance_tenths;
     bool dual_calibrated;
+    uint16_t photocell_center;
+    uint16_t photocell_tolerance;
+    uint16_t photocell_low;
+    uint16_t photocell_high;
+    bool photocell_calibrated;
     uint8_t custom_count,custom_volume,custom_envelope;
     uint16_t custom_hz[8],custom_duration_ms[8],custom_gap_ms[8];
 } GuardProfile;
@@ -55,6 +64,7 @@ typedef struct GuardState {
     bool running;
     bool paused;
     bool dual_sensor;
+    bool photocell_experiment;
     uint8_t sample_mode;
     uint8_t active;
     uint8_t candidate;
@@ -213,6 +223,77 @@ static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
     if (matches_out) *matches_out = matches;
     return matches == 1u ? match : NULL;
 }
+static void fit_photocell_ranges(void) {
+    uint8_t order[GUARD_PROFILE_COUNT];
+    uint8_t count=0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        GuardProfile *profile=&guard.profiles[i];
+        if(!profile->photocell_calibrated)continue;
+        uint32_t low=profile->photocell_center>profile->photocell_tolerance
+            ?(uint32_t)profile->photocell_center-profile->photocell_tolerance:0u;
+        uint32_t high=(uint32_t)profile->photocell_center+
+                      profile->photocell_tolerance;
+        if(high>GUARD_PHOTOCELL_ADC_MAX)high=GUARD_PHOTOCELL_ADC_MAX;
+        profile->photocell_low=(uint16_t)low;
+        profile->photocell_high=(uint16_t)high;
+        uint8_t at=count;
+        while(at>0u&&guard.profiles[order[at-1u]].photocell_center>
+                         profile->photocell_center) {
+            order[at]=order[at-1u];
+            --at;
+        }
+        order[at]=i;
+        ++count;
+    }
+    for(uint8_t i=1u;i<count;++i) {
+        GuardProfile *left=&guard.profiles[order[i-1u]];
+        GuardProfile *right=&guard.profiles[order[i]];
+        if(left->photocell_center==right->photocell_center||
+           left->photocell_high<right->photocell_low)continue;
+        uint32_t middle=((uint32_t)left->photocell_center+
+                         right->photocell_center)/2u;
+        if(middle<right->photocell_low)middle=right->photocell_low;
+        if(middle>left->photocell_high)middle=left->photocell_high;
+        left->photocell_high=(uint16_t)middle;
+        right->photocell_low=(uint16_t)(middle+1u);
+    }
+}
+static GuardProfile *unique_photocell_match(uint16_t adc,
+                                             uint8_t *matches_out) {
+    GuardProfile *match=NULL;
+    uint8_t matches=0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        GuardProfile *profile=&guard.profiles[i];
+        if(profile->photocell_calibrated&&
+           adc>=profile->photocell_low&&adc<=profile->photocell_high) {
+            match=profile;
+            ++matches;
+        }
+    }
+    if(matches_out)*matches_out=matches;
+    return matches==1u?match:NULL;
+}
+static GuardProfile *unique_pair_or_photocell_match(
+    uint32_t lux,uint32_t lux1_tenths,uint32_t lux2_tenths,
+    bool photocell_valid,uint16_t photocell_adc,uint8_t *matches_out) {
+    uint8_t matches=0u;
+    GuardProfile *match=unique_match(lux,lux1_tenths,lux2_tenths,true,&matches);
+    if(matches==1u) {
+        if(matches_out)*matches_out=1u;
+        return match;
+    }
+    if(guard.photocell_experiment&&photocell_valid) {
+        uint8_t photo_matches=0u;
+        GuardProfile *photo=unique_photocell_match(photocell_adc,&photo_matches);
+        if(photo_matches==1u) {
+            if(matches_out)*matches_out=1u;
+            return photo;
+        }
+        if(matches==0u&&photo_matches>1u)matches=photo_matches;
+    }
+    if(matches_out)*matches_out=matches;
+    return NULL;
+}
 bool guard_runtime_profile_matches(uint8_t profile_id,uint32_t lux_tenths) {
     uint8_t matches=0u;
     GuardProfile *profile=unique_match(lux_tenths,0u,0u,false,&matches);
@@ -230,6 +311,9 @@ bool guard_runtime_profile_matches_pair(uint8_t profile_id,
     return matches==1u&&profile&&profile->id==profile_id;
 }
 bool guard_runtime_dual_sensor_enabled(void) { return guard.dual_sensor; }
+bool guard_runtime_photocell_enabled(void) {
+    return guard.dual_sensor&&guard.photocell_experiment;
+}
 uint16_t guard_runtime_dual_calibration_mask(void) {
     uint16_t mask = 0u;
     if (!guard.dual_sensor) return 0u;
@@ -253,6 +337,52 @@ bool guard_runtime_get_profile_pair_calibration(uint8_t profile_id,
     *mean_tolerance = profile->mean_tolerance_half_tenths;
     *difference_center = profile->difference_center_tenths;
     *difference_tolerance = profile->difference_tolerance_tenths;
+    return true;
+}
+uint16_t guard_runtime_photocell_calibration_mask(void) {
+    uint16_t mask=0u;
+    if(!guard_runtime_photocell_enabled())return 0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if(guard.profiles[i].photocell_calibrated)
+            mask|=(uint16_t)(1u<<i);
+    return mask;
+}
+bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
+    uint16_t *center,uint16_t *tolerance,bool *calibrated) {
+    GuardProfile *profile=profile_by_id(profile_id);
+    if(!guard_runtime_photocell_enabled()||!profile||!center||!tolerance||
+       !calibrated)return false;
+    *center=profile->photocell_center;
+    *tolerance=profile->photocell_tolerance;
+    *calibrated=profile->photocell_calibrated;
+    return true;
+}
+bool guard_runtime_set_profile_photocell_centers_mask(
+    uint16_t update_mask,const uint16_t centers[GUARD_PROFILE_COUNT]) {
+    if(!guard_runtime_photocell_enabled()||!update_mask||
+       (update_mask&(uint16_t)~0x01ffu)||!centers)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if((update_mask&(uint16_t)(1u<<i))&&
+           centers[i]>GUARD_PHOTOCELL_ADC_MAX)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)if(update_mask&(1u<<i)) {
+        guard.profiles[i].photocell_center=centers[i];
+        guard.profiles[i].photocell_calibrated=true;
+    }
+    fit_photocell_ranges();
+    return true;
+}
+bool guard_runtime_set_profile_photocell_tolerances_mask(
+    uint16_t update_mask,const uint16_t tolerances[GUARD_PROFILE_COUNT]) {
+    if(!guard_runtime_photocell_enabled()||!update_mask||
+       (update_mask&(uint16_t)~0x01ffu)||!tolerances)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if((update_mask&(uint16_t)(1u<<i))&&
+           (!tolerances[i]||tolerances[i]>GUARD_PHOTOCELL_ADC_MAX))
+            return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if(update_mask&(1u<<i))
+            guard.profiles[i].photocell_tolerance=tolerances[i];
+    fit_photocell_ranges();
     return true;
 }
 bool guard_runtime_validate_profile_pair_centers_mask(uint16_t calibrated_mask,
@@ -588,10 +718,13 @@ bool guard_runtime_init(const AbvmVm *vm) {
         profile_size=GUARD_PROFILE_SIZE_V4;
     else if(version==GUARD_VERSION_V6||version==GUARD_VERSION_V7)
         profile_size=GUARD_PROFILE_SIZE_V6;
+    else if(version==GUARD_VERSION_V8)
+        profile_size=GUARD_PROFILE_SIZE_V8;
     uint32_t base_size=8u+GUARD_PROFILE_COUNT*profile_size;
     uint32_t cue_table_size=4u+GUARD_BUZZER_CUE_COUNT*GUARD_BUZZER_CUE_SIZE;
     bool has_system_cues=version==GUARD_VERSION_V5;
-    if(version==GUARD_VERSION_V6||version==GUARD_VERSION_V7) {
+    if(version==GUARD_VERSION_V6||version==GUARD_VERSION_V7||
+       version==GUARD_VERSION_V8) {
         if(size==base_size+cue_table_size)has_system_cues=true;
         else if(size==base_size)has_system_cues=false;
         else return false;
@@ -600,13 +733,15 @@ bool guard_runtime_init(const AbvmVm *vm) {
     if ((version!=GUARD_VERSION_V1&&version!=GUARD_VERSION_V2&&
          version!=GUARD_VERSION_V3&&version!=GUARD_VERSION_V4&&
          version!=GUARD_VERSION_V5&&version!=GUARD_VERSION_V6&&
-         version!=GUARD_VERSION_V7) ||
+         version!=GUARD_VERSION_V7&&version!=GUARD_VERSION_V8) ||
         size != expected_size ||
         payload[1] != GUARD_PROFILE_COUNT || payload[2] > 1u ||
         (version<GUARD_VERSION_V3&&payload[3]) ||
         (version>=GUARD_VERSION_V3&&(!payload[3]||payload[3]>60u)))
         return false;
-    guard.dual_sensor=version==GUARD_VERSION_V6||version==GUARD_VERSION_V7;
+    guard.dual_sensor=version==GUARD_VERSION_V6||version==GUARD_VERSION_V7||
+                      version==GUARD_VERSION_V8;
+    guard.photocell_experiment=version==GUARD_VERSION_V8;
     guard.sample_mode = payload[2];
     guard.watchdog_timeout_ms=version>=GUARD_VERSION_V3?
         (uint32_t)payload[3]*60000u:0u;
@@ -627,15 +762,25 @@ bool guard_runtime_init(const AbvmVm *vm) {
             read_u32_le(item+20u):0u;
         profile->next_allowed=0u;
         profile->custom_count=0u;profile->custom_volume=100u;profile->custom_envelope=0u;
+        profile->photocell_calibrated=false;
+        profile->photocell_center=0u;
+        profile->photocell_tolerance=150u;
+        profile->photocell_low=0u;
+        profile->photocell_high=0u;
         if(version==GUARD_VERSION_V4||version==GUARD_VERSION_V5||
-           version==GUARD_VERSION_V6||version==GUARD_VERSION_V7){
+           version==GUARD_VERSION_V6||version==GUARD_VERSION_V7||
+           version==GUARD_VERSION_V8){
             profile->custom_count=item[24];profile->custom_volume=item[25];
             profile->custom_envelope=item[26];
             if(profile->custom_count>8u||!profile->custom_volume||profile->custom_volume>100u||
                profile->custom_envelope>3u||
-               (version==GUARD_VERSION_V7?item[27]>1u:item[27]!=0u))return false;
+               (version==GUARD_VERSION_V7?item[27]>1u:
+                version==GUARD_VERSION_V8?item[27]>3u:item[27]!=0u))return false;
             profile->dual_calibrated = version==GUARD_VERSION_V6 ||
-                (version==GUARD_VERSION_V7&&item[27]!=0u);
+                ((version==GUARD_VERSION_V7||version==GUARD_VERSION_V8)&&
+                 (item[27]&1u)!=0u);
+            profile->photocell_calibrated=version==GUARD_VERSION_V8&&
+                (item[27]&2u)!=0u;
             for(uint8_t tone=0;tone<8u;++tone){
                 const uint8_t *raw=item+28u+(uint32_t)tone*6u;
                 profile->custom_hz[tone]=(uint16_t)(raw[0]|((uint16_t)raw[1]<<8));
@@ -646,7 +791,8 @@ bool guard_runtime_init(const AbvmVm *vm) {
                     !profile->custom_duration_ms[tone]))return false;
             }
         }
-        if(version==GUARD_VERSION_V6||version==GUARD_VERSION_V7){
+        if(version==GUARD_VERSION_V6||version==GUARD_VERSION_V7||
+           version==GUARD_VERSION_V8){
             const uint8_t *axes=item+GUARD_PROFILE_SIZE_V4;
             profile->mean_center_half_tenths=read_u32_le(axes);
             profile->mean_tolerance_half_tenths=read_u32_le(axes+4u);
@@ -660,13 +806,23 @@ bool guard_runtime_init(const AbvmVm *vm) {
                !profile->difference_tolerance_tenths||
                profile->difference_tolerance_tenths>10000000u)
                 return false;
+            if(version==GUARD_VERSION_V8){
+                const uint8_t *photo=axes+16u;
+                profile->photocell_center=read_u16_le(photo);
+                profile->photocell_tolerance=read_u16_le(photo+2u);
+                if(profile->photocell_center>GUARD_PHOTOCELL_ADC_MAX||
+                   !profile->photocell_tolerance||
+                   profile->photocell_tolerance>GUARD_PHOTOCELL_ADC_MAX)
+                    return false;
+            }
         }
         if ((version==GUARD_VERSION_V1&&item[1]!=1u) ||
             profile->calibration_cue>100u ||
             (version<GUARD_VERSION_V4&&profile->calibration_cue<1u) ||
             (version==GUARD_VERSION_V4&&
              ((profile->calibration_cue==0u)!=(profile->custom_count>0u))) ||
-            ((version==GUARD_VERSION_V5||version==GUARD_VERSION_V6)&&
+            ((version==GUARD_VERSION_V5||version==GUARD_VERSION_V6||
+              version==GUARD_VERSION_V8)&&
              profile->calibration_cue==0u&&
              !profile->custom_count) ||
             profile->id < 1u || profile->id > 9u ||
@@ -679,6 +835,7 @@ bool guard_runtime_init(const AbvmVm *vm) {
             return false;
         seen |= (uint16_t)(1u << (profile->id - 1u));
     }
+    if(guard.photocell_experiment)fit_photocell_ranges();
     memset(guard.buzzer_cues,0,sizeof(guard.buzzer_cues));
     if(has_system_cues){
         const uint8_t *header=payload+base_size;
@@ -726,8 +883,16 @@ static bool observe_latest_light(AbvmVm *vm,uint32_t now) {
         uint32_t age=snapshot.primary_age_ms>snapshot.secondary_age_ms
             ?snapshot.primary_age_ms:snapshot.secondary_age_ms;
         guard.last_good_sample_at=now-age;
-        guard_runtime_observe_pair(vm,snapshot.primary_lux_tenths,
-                                   snapshot.secondary_lux_tenths,now);
+        uint16_t photocell_adc=0u;
+        uint32_t photocell_mv=0u,photocell_age=0u;
+        bool photocell_valid=guard.photocell_experiment&&
+            photocell_sensor_latest(&photocell_adc,&photocell_mv,
+                                    &photocell_age,now);
+        (void)photocell_mv;
+        (void)photocell_age;
+        guard_runtime_observe_pair_with_photocell(vm,
+            snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths,
+            photocell_valid,photocell_adc,now);
         return true;
     }
     uint32_t lux,age;
@@ -926,7 +1091,9 @@ void guard_runtime_service(AbvmVm *vm, uint32_t now) {
 }
 void guard_runtime_set_input_locked(bool locked){guard.input_locked=locked;}
 static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
-                           uint32_t lux2_tenths,bool dual,uint32_t now) {
+                           uint32_t lux2_tenths,bool dual,
+                           bool photocell_valid,uint16_t photocell_adc,
+                           uint32_t now) {
     if (!guard.running || !vm) return;
     if(dual!=guard.dual_sensor) {
         guard.candidate=0u;
@@ -945,8 +1112,10 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
          * preserving the exact suspended Game cursor.
          */
         uint8_t targeted_matches=0u;
-        GuardProfile *targeted_match=unique_match(
-            lux,lux1_tenths,lux2_tenths,dual,&targeted_matches);
+        GuardProfile *targeted_match=dual
+            ?unique_pair_or_photocell_match(lux,lux1_tenths,lux2_tenths,
+                photocell_valid,photocell_adc,&targeted_matches)
+            :unique_match(lux,lux1_tenths,lux2_tenths,dual,&targeted_matches);
         if(targeted_matches!=1u||!targeted_match||
            (targeted_match->id!=2u&&targeted_match->id!=7u&&
             targeted_match->id!=8u)) {
@@ -1022,8 +1191,10 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
          * Desktop and every other scene remain ignored until Whisper ends.
          */
         uint8_t whisper_matches = 0u;
-        GuardProfile *whisper_match = unique_match(
-            lux,lux1_tenths,lux2_tenths,dual,&whisper_matches);
+        GuardProfile *whisper_match = dual
+            ?unique_pair_or_photocell_match(lux,lux1_tenths,lux2_tenths,
+                photocell_valid,photocell_adc,&whisper_matches)
+            :unique_match(lux,lux1_tenths,lux2_tenths,dual,&whisper_matches);
         bool repeat_during_new=vm->route_id==GUARD_ROUTE_WHISPER&&
             whisper_matches==1u&&whisper_match&&whisper_match->id==8u;
         if(repeat_during_new&&!guard.whisper_followup_pending) {
@@ -1085,6 +1256,19 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
             guard.candidate = 0u;
             return;
         }
+        if(dual&&guard.photocell_experiment&&photocell_valid) {
+            uint8_t photo_matches=0u;
+            GuardProfile *photo=unique_photocell_match(
+                photocell_adc,&photo_matches);
+            if(photo_matches==1u) {
+                match=photo;
+                matches=1u;
+            } else if(matches==0u&&photo_matches>1u) {
+                matches=photo_matches;
+            }
+        }
+    }
+    if (matches != 1u) {
         bool changed = guard.active || guard.candidate;
         guard.active = guard.candidate = guard.last_stable = 0u;
         if (changed) emit(GUARD_EVENT_STATE, 0u, 0u, 0u, lux,
@@ -1108,10 +1292,16 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
 }
 void guard_runtime_observe(AbvmVm *vm,uint32_t lux_tenths,uint32_t now) {
     guard.last_pair_valid=false;
-    observe_common(vm,lux_tenths,0u,0u,false,now);
+    observe_common(vm,lux_tenths,0u,0u,false,false,0u,now);
 }
 void guard_runtime_observe_pair(AbvmVm *vm,uint32_t lux1_tenths,
                                 uint32_t lux2_tenths,uint32_t now) {
+    guard_runtime_observe_pair_with_photocell(vm,lux1_tenths,lux2_tenths,
+                                               false,0u,now);
+}
+void guard_runtime_observe_pair_with_photocell(AbvmVm *vm,
+    uint32_t lux1_tenths,uint32_t lux2_tenths,bool photocell_valid,
+    uint16_t photocell_adc,uint32_t now) {
     uint32_t mean_tenths=(uint32_t)(((uint64_t)lux1_tenths+
                                      lux2_tenths+1u)/2u);
     guard.last_pair_valid=true;
@@ -1119,7 +1309,8 @@ void guard_runtime_observe_pair(AbvmVm *vm,uint32_t lux1_tenths,
     guard.last_lux2_tenths=lux2_tenths;
     guard.last_difference_tenths=(int32_t)((int64_t)lux2_tenths-
                                            (int64_t)lux1_tenths);
-    observe_common(vm,mean_tenths,lux1_tenths,lux2_tenths,true,now);
+    observe_common(vm,mean_tenths,lux1_tenths,lux2_tenths,true,
+                    photocell_valid,photocell_adc,now);
 }
 bool guard_runtime_route_complete(AbvmVm *vm,uint16_t route_id,
                                   uint32_t now) {

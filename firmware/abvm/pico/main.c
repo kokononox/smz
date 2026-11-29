@@ -629,8 +629,12 @@ static void print_dual_light_sync(void){
     char profiles[448];size_t used=0u;
     uint16_t calibrated_mask=guard_runtime_dual_calibration_mask();
     if(!calibrated_mask){
-        printf("OK|CALSYNC|DUAL|revision=%lu|profiles=none\n",
-            (unsigned long)calibration_store_revision());
+        if(guard_runtime_photocell_enabled())
+            printf("OK|CALSYNC|DUAL|revision=%lu|photocell=1|profiles=none\n",
+                (unsigned long)calibration_store_revision());
+        else
+            printf("OK|CALSYNC|DUAL|revision=%lu|profiles=none\n",
+                (unsigned long)calibration_store_revision());
         return;
     }
     for(uint8_t id=1u;id<=9u;++id){
@@ -641,17 +645,38 @@ static void print_dual_light_sync(void){
                &mean_tolerance,&difference,&difference_tolerance)){
             printf("ERR|STATE|CALSYNC|DUAL\n");return;
         }
-        int written=snprintf(profiles+used,sizeof(profiles)-used,
-            "%s%u:%lu:%lu:%ld:%lu",used?",":"",
-            (unsigned)id,(unsigned long)mean,(unsigned long)mean_tolerance,
-            (long)difference,(unsigned long)difference_tolerance);
+        int written;
+        if(guard_runtime_photocell_enabled()){
+            uint16_t photo_center,photo_tolerance;
+            bool photo_calibrated;
+            if(!guard_runtime_get_profile_photocell_calibration(id,
+                    &photo_center,&photo_tolerance,&photo_calibrated)){
+                printf("ERR|STATE|CALSYNC|DUAL\n");return;
+            }
+            written=snprintf(profiles+used,sizeof(profiles)-used,
+                "%s%u:%lu:%lu:%ld:%lu:%u:%u:%u",used?",":"",
+                (unsigned)id,(unsigned long)mean,
+                (unsigned long)mean_tolerance,(long)difference,
+                (unsigned long)difference_tolerance,(unsigned)photo_center,
+                (unsigned)photo_tolerance,photo_calibrated?1u:0u);
+        } else {
+            written=snprintf(profiles+used,sizeof(profiles)-used,
+                "%s%u:%lu:%lu:%ld:%lu",used?",":"",
+                (unsigned)id,(unsigned long)mean,
+                (unsigned long)mean_tolerance,(long)difference,
+                (unsigned long)difference_tolerance);
+        }
         if(written<0||(size_t)written>=sizeof(profiles)-used){
             printf("ERR|INTERNAL|CALSYNC|DUAL\n");return;
         }
         used+=(size_t)written;
     }
-    printf("OK|CALSYNC|DUAL|revision=%lu|profiles=%s\n",
-        (unsigned long)calibration_store_revision(),profiles);
+    if(guard_runtime_photocell_enabled())
+        printf("OK|CALSYNC|DUAL|revision=%lu|photocell=1|profiles=%s\n",
+            (unsigned long)calibration_store_revision(),profiles);
+    else
+        printf("OK|CALSYNC|DUAL|revision=%lu|profiles=%s\n",
+            (unsigned long)calibration_store_revision(),profiles);
 }
 static bool parse_dual_sync_uint(char **cursor,char delimiter,uint32_t maximum,
                                  uint32_t *value){
@@ -671,6 +696,7 @@ static bool parse_dual_sync_int(char **cursor,char delimiter,int32_t minimum,
 }
 static void set_dual_light_sync(char *p){
     uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
+    uint16_t photocell_tolerances[9];
     int32_t differences[9];
     uint16_t mask=0u;
     if(guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||
@@ -690,6 +716,14 @@ static void set_dual_light_sync(char *p){
                &difference_tolerances[i])){
             printf("ERR|STATE|CALSYNC|DUAL\n");return;
         }
+        if(guard_runtime_photocell_enabled()){
+            uint16_t photo_center;bool photo_calibrated;
+            if(!guard_runtime_get_profile_photocell_calibration(
+                    (uint8_t)(i+1u),&photo_center,
+                    &photocell_tolerances[i],&photo_calibrated)){
+                printf("ERR|STATE|CALSYNC|DUAL\n");return;
+            }
+        } else photocell_tolerances[i]=150u;
     }
     uint8_t row_count=0u;
     while(*p){
@@ -698,15 +732,21 @@ static void set_dual_light_sync(char *p){
         char *cursor=p;
         uint32_t id,mean,mean_tolerance,difference_tolerance;
         int32_t difference;
+        uint32_t photocell_tolerance=150u;
         if(!parse_dual_sync_uint(&cursor,':',9u,&id)||id==0u||
            (mask&(uint16_t)(1u<<(id-1u)))||
            !parse_dual_sync_uint(&cursor,':',20000000u,&mean)||
            !parse_dual_sync_uint(&cursor,':',20000000u,&mean_tolerance)||
-           mean_tolerance<60u||
+           mean_tolerance<40u||
            !parse_dual_sync_int(&cursor,':',-10000000,10000000,&difference)||
-           !parse_dual_sync_uint(&cursor,'\0',10000000u,
+           !parse_dual_sync_uint(&cursor,
+                                 guard_runtime_photocell_enabled()?':':'\0',
+                                 10000000u,
                                  &difference_tolerance)||
-           difference_tolerance<30u){
+           difference_tolerance<20u||
+           (guard_runtime_photocell_enabled()&&
+            !parse_dual_sync_uint(&cursor,'\0',4095u,
+                                  &photocell_tolerance))){
             printf("ERR|ARG|CALSYNC|DUAL\n");return;
         }
         uint8_t index=(uint8_t)(id-1u);
@@ -714,6 +754,8 @@ static void set_dual_light_sync(char *p){
         mean_tolerances[index]=mean_tolerance;
         differences[index]=difference;
         difference_tolerances[index]=difference_tolerance;
+        if(guard_runtime_photocell_enabled())
+            photocell_tolerances[index]=(uint16_t)photocell_tolerance;
         mask|=(uint16_t)(1u<<index);
         ++row_count;
         if(!row_end)break;
@@ -731,12 +773,22 @@ static void set_dual_light_sync(char *p){
            difference_tolerances)){
         printf("ERR|FIT|CALSYNC|DUAL\n");return;
     }
-    if(!calibration_store_dual_light_sync(mask,means,mean_tolerances,
-            differences,difference_tolerances)){
+    bool stored=guard_runtime_photocell_enabled()
+        ?calibration_store_dual_light_experiment_sync(mask,means,
+            mean_tolerances,differences,difference_tolerances,
+            photocell_tolerances)
+        :calibration_store_dual_light_sync(mask,means,mean_tolerances,
+            differences,difference_tolerances);
+    if(!stored){
         printf("ERR|FLASH|CALSYNC|DUAL\n");return;
     }
     if(!guard_runtime_set_profile_pair_calibrations_mask(mask,means,
             mean_tolerances,differences,difference_tolerances)){
+        printf("ERR|STATE|CALSYNC|DUAL\n");return;
+    }
+    if(guard_runtime_photocell_enabled()&&
+       !guard_runtime_set_profile_photocell_tolerances_mask(
+            mask,photocell_tolerances)){
         printf("ERR|STATE|CALSYNC|DUAL\n");return;
     }
     printf("OK|CALSYNC|DUAL|SET|revision=%lu\n",

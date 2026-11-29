@@ -6,9 +6,10 @@ namespace Ams.UI.Models;
 public class LightStateProfile
 {
     /// <summary>Minimum paired classifier tolerance for each derived M/Δ axis, in Lux.</summary>
-    public const double MinimumDualAxisToleranceLux = 3.0;
+    public const double MinimumDualAxisToleranceLux = 2.0;
     public const int MeanLuxToleranceUnitsPerLux = 20;
     public const int DifferenceLuxToleranceUnitsPerLux = 10;
+    public const int DefaultPhotocellAdcTolerance = 150;
 
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -53,6 +54,14 @@ public class LightStateProfile
     /// <summary>Positive half-width of the calibrated signed-contrast range.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public double DifferenceLuxTolerance { get; set; }
+    /// <summary>Raw ADC center captured during the board's paired physical calibration.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int PhotocellAdcCenter { get; set; }
+    /// <summary>Half-width of this profile's photocell window, in raw ADC counts.</summary>
+    public int PhotocellAdcTolerance { get; set; } = DefaultPhotocellAdcTolerance;
+    /// <summary>True only after the board has captured a physical photocell center.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasPhotocellCalibration { get; set; }
     /// <summary>
     /// When true, dual calibration derives tolerances from robust sample spread and
     /// reduces them only as far as the observed-noise floor permits separation.
@@ -158,6 +167,8 @@ public class LightStateProfile
                 && double.IsFinite(MeanLuxTolerance) && MeanLuxTolerance > 0
                 && double.IsFinite(DifferenceLuxCenter)
                 && double.IsFinite(DifferenceLuxTolerance) && DifferenceLuxTolerance > 0))
+        && PhotocellAdcTolerance is >= 1 and <= 4095
+        && PhotocellAdcCenter is >= 0 and <= 4095
         && DualSensorSampleSummaryIsValid
         && StableDurationMs >= 0
         && double.IsFinite(HysteresisLux) && HysteresisLux >= 0

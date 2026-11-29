@@ -143,6 +143,10 @@ public static class NativeUf2Exporter
                     ? profile.DifferenceLuxCenter : 0;
                 nativeProfile["differenceLuxTolerance"] = pairedCalibration
                     ? profile.DifferenceLuxTolerance : DualLightCalibration.MinimumAxisToleranceLux;
+                nativeProfile["photocellAdcCalibrated"] = profile.HasPhotocellCalibration;
+                nativeProfile["photocellAdcCenter"] = profile.HasPhotocellCalibration
+                    ? profile.PhotocellAdcCenter : 0;
+                nativeProfile["photocellAdcTolerance"] = profile.PhotocellAdcTolerance;
             }
             profiles.Add(nativeProfile);
         }

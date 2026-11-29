@@ -38,6 +38,15 @@ int main(void) {
     assert(raw == 3072u && millivolts == 2476u && age_ms == 0u);
 
     assert(!photocell_sensor_latest(&raw, &millivolts, &age_ms, 1026u));
+    photocell_sensor_capture_start();
+    adc_value = 1000u;
+    for (uint32_t i = 0u; i < 40u; ++i)
+        photocell_sensor_service(1050u + i * 25u);
+    uint16_t captured_center = 0u;
+    assert(photocell_sensor_capture_finish(&captured_center));
+    assert(captured_center == 1000u);
+    photocell_sensor_capture_start();
+    assert(!photocell_sensor_capture_finish(&captured_center));
     puts("Pico photocell ADC telemetry contracts passed");
     return 0;
 }

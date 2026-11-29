@@ -25,6 +25,11 @@ bool light_sensor_latest_pair(LightSensorSnapshot *snapshot,uint32_t now) {
     *snapshot=pair_snapshot;
     return true;
 }
+bool photocell_sensor_latest(uint16_t *adc_raw,uint32_t *millivolts,
+                             uint32_t *age_ms,uint32_t now) {
+    (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;
+    return false;
+}
 
 int main(int argc,char **argv) {
     if(argc!=2)return 2;

@@ -203,7 +203,7 @@ internal static class LightStateProfilesUiBootstrap
     {
         const int labelWidth = 100;
         const int profileWidth = 108;
-        const int rowCount = 15;
+        const int rowCount = 17;
         var table = new Grid
         {
             FlowDirection = FlowDirection.RightToLeft,
@@ -228,10 +228,14 @@ internal static class LightStateProfilesUiBootstrap
         AddTableCell(table, Text("ثبات ms", 10, "#AAB3C2"), 9, 0, "#292E36", "مدت پایداری");
         AddTableCell(table, Text("Hys. ±", 10, "#AAB3C2"), 10, 0, "#292E36", "هیسترزیس");
         AddTableCell(table, Text("CD ms", 10, "#AAB3C2"), 11, 0, "#292E36", "فاصلهٔ ایمنی نوری");
-        AddTableCell(table, Text("M ±", 10, "#AAB3C2"), 12, 0, "#292E36", "تلورانس میانگین M · حداقل ۳ Lux");
-        AddTableCell(table, Text("Δ ±", 10, "#AAB3C2"), 13, 0, "#292E36", "تلورانس اختلاف Δ · حداقل ۳ Lux");
+        AddTableCell(table, Text("M ±", 10, "#AAB3C2"), 12, 0, "#292E36", "تلورانس میانگین M · حداقل ۲ Lux");
+        AddTableCell(table, Text("Δ ±", 10, "#AAB3C2"), 13, 0, "#292E36", "تلورانس اختلاف Δ · حداقل ۲ Lux");
         AddTableCell(table, Text("روش تلورانس", 10, "#AAB3C2"), 14, 0, "#292E36",
             "هوشمند از پراکندگی نمونه و فاصلهٔ امن استفاده می‌کند؛ دستی مقدارهای فعلی را نگه می‌دارد.");
+        AddTableCell(table, Text("ADC φ", 10, "#AAB3C2"), 15, 0, "#292E36",
+            "مرکز خام فتوسل که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+        AddTableCell(table, Text("φ ± ADC", 10, "#AAB3C2"), 16, 0, "#292E36",
+            "تلورانس قابل تنظیم فتوسل بر حسب شمارش ADC؛ مقدار پیش‌فرض ۱۵۰.");
 
         for (var index = 0; index < profiles.Count; index++)
         {
@@ -346,6 +350,18 @@ internal static class LightStateProfilesUiBootstrap
                     : profile.UseAutomaticDualTolerance
                         ? "خودکار: از پراکندگی نمونه تنظیم می‌شود؛ برای ویرایش، حالت دستی را انتخاب کنید."
                         : "دستی: مقدار انتخاب‌شده در کالیبراسیون بعدی حفظ می‌شود.");
+            var dualProfile = profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired;
+            AddTableCell(table, Text(profile.HasPhotocellCalibration
+                    ? profile.PhotocellAdcCenter.ToString(CultureInfo.InvariantCulture)
+                    : dualProfile ? "◌" : "—", 10,
+                profile.HasPhotocellCalibration ? "#D9DEE7" : "#777F8C"), 15, column,
+                tooltip: profile.HasPhotocellCalibration
+                    ? "مرکز ثبت‌شده روی برد؛ فتوسل فقط هنگام ابهام در داوری دوحسگری استفاده می‌شود."
+                    : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
+            AddTableCell(table, dualProfile
+                    ? CompactEditor(profile, nameof(profile.PhotocellAdcTolerance))
+                    : Text("—", 10, "#777F8C"), 16, column,
+                tooltip: "تلورانس هر پروفایل فتوسل بر حسب شمارش خام ADC؛ پیش‌فرض ۱۵۰، بازهٔ مجاز ۱ تا ۴۰۹۵.");
 
             var automaticTolerance = new CheckBox
             {
@@ -650,9 +666,14 @@ internal static class LightStateProfilesUiBootstrap
                 : LightStateProfile.DifferenceLuxToleranceUnitsPerLux;
             binding.ValidationRules.Add(new DualAxisToleranceValidationRule(unitsPerLux, meanAxis));
             box.ToolTip = meanAxis
-                ? "حداقل ۳ لوکس؛ گام قابل‌ارسال به برد ۰٫۰۵ لوکس"
-                : "حداقل ۳ لوکس؛ گام قابل‌ارسال به برد ۰٫۱ لوکس";
+                ? "حداقل ۲ لوکس؛ گام قابل‌ارسال به برد ۰٫۰۵ لوکس"
+                : "حداقل ۲ لوکس؛ گام قابل‌ارسال به برد ۰٫۱ لوکس";
             box.LostFocus += (_, _) => profile.UseAutomaticDualTolerance = false;
+        }
+        else if (path == nameof(LightStateProfile.PhotocellAdcTolerance))
+        {
+            binding.ValidationRules.Add(new PhotocellToleranceValidationRule());
+            box.ToolTip = "تلورانس فتوسل بر حسب ADC؛ عدد صحیح از ۱ تا ۴۰۹۵، پیش‌فرض ۱۵۰.";
         }
         box.SetBinding(TextBox.TextProperty, binding);
         return box;
@@ -677,13 +698,22 @@ internal static class LightStateProfilesUiBootstrap
                     cultureInfo, out var tolerance) || !double.IsFinite(tolerance))
                 return new ValidationResult(false, "تلورانس باید عدد معتبر باشد.");
             if (tolerance < LightStateProfile.MinimumDualAxisToleranceLux)
-                return new ValidationResult(false, "تلورانس هر محور باید دست‌کم ۳ لوکس باشد.");
+                return new ValidationResult(false, "تلورانس هر محور باید دست‌کم ۲ لوکس باشد.");
             if (!LightStateProfile.IsValidDualAxisTolerance(tolerance, _unitsPerLux))
                 return new ValidationResult(false, _meanAxis
                     ? "تلورانس M باید با گام ۰٫۰۵ لوکس و حداکثر ۱٬۰۰۰٬۰۰۰ لوکس وارد شود."
                     : "تلورانس Δ باید با گام ۰٫۱ لوکس و حداکثر ۱٬۰۰۰٬۰۰۰ لوکس وارد شود.");
             return ValidationResult.ValidResult;
         }
+    }
+
+    private sealed class PhotocellToleranceValidationRule : ValidationRule
+    {
+        public override ValidationResult Validate(object value, CultureInfo cultureInfo)
+            => int.TryParse(Convert.ToString(value, cultureInfo), NumberStyles.Integer,
+                    cultureInfo, out var tolerance) && tolerance is >= 1 and <= 4095
+                ? ValidationResult.ValidResult
+                : new ValidationResult(false, "تلورانس فتوسل باید عدد صحیحی بین ۱ تا ۴۰۹۵ باشد.");
     }
 
     private static Button ActionButton(string title, string background, string foreground) => new()

@@ -12,11 +12,17 @@ public sealed record DualBoardLightProfile(
     uint MeanCenterHalfTenths,
     uint MeanToleranceHalfTenths,
     int DifferenceCenterTenths,
-    uint DifferenceToleranceTenths);
+    uint DifferenceToleranceTenths,
+    ushort PhotocellAdcCenter = 0,
+    ushort PhotocellAdcTolerance = LightStateProfile.DefaultPhotocellAdcTolerance,
+    bool HasPhotocellCalibration = false);
 
 public sealed record DualBoardLightSnapshot(
     uint Revision,
-    IReadOnlyList<DualBoardLightProfile> Profiles);
+    IReadOnlyList<DualBoardLightProfile> Profiles)
+{
+    public bool SupportsPhotocell { get; init; }
+}
 
 public static class DualBoardLightSync
 {
@@ -28,7 +34,7 @@ public static class DualBoardLightSync
     {
         ArgumentNullException.ThrowIfNull(reply);
         var parts = reply.Trim().Split('|', StringSplitOptions.None);
-        if (parts.Length != 5 || parts[0] != "OK" || parts[1] != "CALSYNC"
+        if (parts.Length is not (5 or 6) || parts[0] != "OK" || parts[1] != "CALSYNC"
             || parts[2] != "DUAL")
             throw new FormatException("پاسخ همگام‌سازی دوحسگری نامعتبر است.");
 
@@ -37,7 +43,9 @@ public static class DualBoardLightSync
                 out var revision))
             throw new FormatException("شمارهٔ بازبینی کالیبراسیون نامعتبر است.");
 
-        var encodedProfiles = Field(parts[4], "profiles");
+        var supportsPhotocell = parts.Length == 6
+            && Field(parts[4], "photocell") == "1";
+        var encodedProfiles = Field(parts[^1], "profiles");
         var profiles = new List<DualBoardLightProfile>(ProfileIds.Length);
         var rows = encodedProfiles == "none"
             ? Array.Empty<string>()
@@ -45,7 +53,7 @@ public static class DualBoardLightSync
         foreach (var encoded in rows)
         {
             var values = encoded.Split(':', StringSplitOptions.None);
-            if (values.Length != 5
+            if (values.Length is not (5 or 8)
                 || !byte.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture,
                     out var id)
                 || id is < 1 or > 9
@@ -63,17 +71,37 @@ public static class DualBoardLightSync
                 || differenceTolerance is 0 or > MaximumDifferenceTenths
                 || profiles.Any(profile => profile.ProfileId == id))
                 throw new FormatException("یکی از رکوردهای کالیبراسیون دوحسگری نامعتبر است.");
+            ushort photoCenter = 0;
+            ushort photoTolerance = LightStateProfile.DefaultPhotocellAdcTolerance;
+            var hasPhotoCalibration = false;
+            if (values.Length == 8
+                && (!ushort.TryParse(values[5], NumberStyles.None, CultureInfo.InvariantCulture,
+                        out photoCenter)
+                    || !ushort.TryParse(values[6], NumberStyles.None, CultureInfo.InvariantCulture,
+                        out photoTolerance)
+                    || photoCenter > 4095
+                    || photoTolerance is 0 or > 4095
+                    || values[7] is not ("0" or "1")))
+                throw new FormatException("رکورد فتوسل روی برد نامعتبر است.");
+            if (values.Length == 8)
+                hasPhotoCalibration = values[7] == "1";
+            if (supportsPhotocell != (values.Length == 8))
+                throw new FormatException("نسخهٔ اطلاعات فتوسل با پاسخ برد سازگار نیست.");
             profiles.Add(new DualBoardLightProfile(id, mean, meanTolerance,
-                difference, differenceTolerance));
+                difference, differenceTolerance, photoCenter, photoTolerance,
+                hasPhotoCalibration));
         }
 
         return new DualBoardLightSnapshot(revision,
-            profiles.OrderBy(profile => profile.ProfileId).ToArray());
+            profiles.OrderBy(profile => profile.ProfileId).ToArray())
+        {
+            SupportsPhotocell = supportsPhotocell,
+        };
     }
 
     /// <summary>Builds a paired center-and-tolerance sync for the selected profiles.</summary>
     public static string BuildCommand(IList<LightStateProfile> profiles)
-        => BuildCommand(profiles, ProfileIds);
+        => BuildCommand(profiles, ProfileIds, includePhotocell: true);
 
     /// <summary>
     /// Builds a sparse center-and-tolerance sync for selected profiles. Unselected
@@ -81,6 +109,10 @@ public static class DualBoardLightSync
     /// </summary>
     public static string BuildCommand(IList<LightStateProfile> profiles,
         IEnumerable<string> profileIds)
+        => BuildCommand(profiles, profileIds, includePhotocell: true);
+
+    public static string BuildCommand(IList<LightStateProfile> profiles,
+        IEnumerable<string> profileIds, bool includePhotocell)
     {
         ArgumentNullException.ThrowIfNull(profiles);
         ArgumentNullException.ThrowIfNull(profileIds);
@@ -111,7 +143,11 @@ public static class DualBoardLightSync
                 Difference: ToSignedUnits(profile.DifferenceLuxCenter, 10,
                     MaximumDifferenceTenths, "مرکز اختلاف"),
                 DifferenceTolerance: ToUnits(profile.DifferenceLuxTolerance, 10,
-                    MaximumDifferenceTenths, "تلورانس اختلاف", positive: true));
+                    MaximumDifferenceTenths, "تلورانس اختلاف", positive: true),
+                PhotocellTolerance: profile.PhotocellAdcTolerance is >= 1 and <= 4095
+                    ? checked((ushort)profile.PhotocellAdcTolerance)
+                    : throw new InvalidOperationException(
+                        $"تلورانس فتوسل در «{profile.Name}» باید عدد صحیحی بین ۱ تا ۴۰۹۵ باشد."));
         }).ToArray();
 
         var separation = DualLightCalibration.Validate(profiles);
@@ -119,7 +155,8 @@ public static class DualBoardLightSync
             throw new InvalidOperationException(DualLightCalibration.DescribeConflicts(separation));
 
         var rows = ordered.Select(item =>
-            $"{Array.IndexOf(ProfileIds, item.Profile.Id) + 1}:{item.Mean}:{item.MeanTolerance}:{item.Difference}:{item.DifferenceTolerance}");
+            $"{Array.IndexOf(ProfileIds, item.Profile.Id) + 1}:{item.Mean}:{item.MeanTolerance}:{item.Difference}:{item.DifferenceTolerance}"
+            + (includePhotocell ? $":{item.PhotocellTolerance}" : ""));
         var command = "CALSYNC|DUAL|SET|profiles=" + string.Join(",", rows);
         if (command.Length >= 512)
             throw new InvalidOperationException("دادهٔ همگام‌سازی از ظرفیت فرمان برد بزرگ‌تر است.");
@@ -140,7 +177,10 @@ public static class DualBoardLightSync
                 || profile.MeanToleranceHalfTenths is 0 or > MaximumMeanValueHalfTenths
                 || profile.DifferenceCenterTenths is < -MaximumDifferenceTenths
                     or > MaximumDifferenceTenths
-                || profile.DifferenceToleranceTenths is 0 or > MaximumDifferenceTenths)
+                || profile.DifferenceToleranceTenths is 0 or > MaximumDifferenceTenths
+                || snapshot.SupportsPhotocell
+                    && (profile.PhotocellAdcCenter > 4095
+                        || profile.PhotocellAdcTolerance is 0 or > 4095))
             || snapshot.Profiles.Select(profile => profile.ProfileId).Distinct().Count()
                 != snapshot.Profiles.Count)
             throw new FormatException("دادهٔ پروفایل‌های کالیبره‌شدهٔ برد نامعتبر است.");
@@ -163,6 +203,12 @@ public static class DualBoardLightSync
                 candidate.MeanLuxTolerance = item.MeanToleranceHalfTenths / 20.0;
                 candidate.DifferenceLuxCenter = item.DifferenceCenterTenths / 10.0;
                 candidate.DifferenceLuxTolerance = item.DifferenceToleranceTenths / 10.0;
+                candidate.HasPhotocellCalibration = snapshot.SupportsPhotocell
+                    && item.HasPhotocellCalibration;
+                candidate.PhotocellAdcCenter = candidate.HasPhotocellCalibration
+                    ? item.PhotocellAdcCenter : 0;
+                if (snapshot.SupportsPhotocell)
+                    candidate.PhotocellAdcTolerance = item.PhotocellAdcTolerance;
             }
             else
             {
@@ -170,6 +216,8 @@ public static class DualBoardLightSync
                 candidate.MeanLuxTolerance = 0;
                 candidate.DifferenceLuxCenter = 0;
                 candidate.DifferenceLuxTolerance = 0;
+                candidate.HasPhotocellCalibration = false;
+                candidate.PhotocellAdcCenter = 0;
             }
             // Raw L1/L2 min/max values are not stored on the board. Clear any old
             // Studio-only capture summary rather than presenting it as board data.
@@ -200,6 +248,9 @@ public static class DualBoardLightSync
             target.MeanLuxTolerance = candidate.MeanLuxTolerance;
             target.DifferenceLuxCenter = candidate.DifferenceLuxCenter;
             target.DifferenceLuxTolerance = candidate.DifferenceLuxTolerance;
+            target.HasPhotocellCalibration = candidate.HasPhotocellCalibration;
+            target.PhotocellAdcCenter = candidate.PhotocellAdcCenter;
+            target.PhotocellAdcTolerance = candidate.PhotocellAdcTolerance;
             target.Sensor1LuxCenter = null;
             target.Sensor1LuxMinimum = null;
             target.Sensor1LuxMaximum = null;
@@ -230,7 +281,10 @@ public static class DualBoardLightSync
                 || profile.MeanToleranceHalfTenths is 0 or > MaximumMeanValueHalfTenths
                 || profile.DifferenceCenterTenths is < -MaximumDifferenceTenths
                     or > MaximumDifferenceTenths
-                || profile.DifferenceToleranceTenths is 0 or > MaximumDifferenceTenths)
+                || profile.DifferenceToleranceTenths is 0 or > MaximumDifferenceTenths
+                || snapshot.SupportsPhotocell
+                    && (profile.PhotocellAdcCenter > 4095
+                        || profile.PhotocellAdcTolerance is 0 or > 4095))
             || snapshot.Profiles.Select(profile => profile.ProfileId).Distinct().Count()
                 != snapshot.Profiles.Count)
             throw new FormatException("دادهٔ پروفایل‌های دوحسگری برد نامعتبر است.");
@@ -247,6 +301,12 @@ public static class DualBoardLightSync
         candidate.MeanLuxTolerance = boardProfile.MeanToleranceHalfTenths / 20.0;
         candidate.DifferenceLuxCenter = boardProfile.DifferenceCenterTenths / 10.0;
         candidate.DifferenceLuxTolerance = boardProfile.DifferenceToleranceTenths / 10.0;
+        candidate.HasPhotocellCalibration = snapshot.SupportsPhotocell
+            && boardProfile.HasPhotocellCalibration;
+        candidate.PhotocellAdcCenter = candidate.HasPhotocellCalibration
+            ? boardProfile.PhotocellAdcCenter : 0;
+        if (snapshot.SupportsPhotocell)
+            candidate.PhotocellAdcTolerance = boardProfile.PhotocellAdcTolerance;
         candidate.Sensor1LuxCenter = null;
         candidate.Sensor1LuxMinimum = null;
         candidate.Sensor1LuxMaximum = null;
@@ -272,6 +332,9 @@ public static class DualBoardLightSync
         target.MeanLuxTolerance = candidate.MeanLuxTolerance;
         target.DifferenceLuxCenter = candidate.DifferenceLuxCenter;
         target.DifferenceLuxTolerance = candidate.DifferenceLuxTolerance;
+        target.HasPhotocellCalibration = candidate.HasPhotocellCalibration;
+        target.PhotocellAdcCenter = candidate.PhotocellAdcCenter;
+        target.PhotocellAdcTolerance = candidate.PhotocellAdcTolerance;
         target.Sensor1LuxCenter = null;
         target.Sensor1LuxMinimum = null;
         target.Sensor1LuxMaximum = null;
@@ -292,13 +355,14 @@ public static class DualBoardLightSync
         try
         {
             var requestedIds = profileIds.ToArray();
-            var command = BuildCommand(profiles, requestedIds);
+            var command = BuildCommand(profiles, requestedIds, snapshot.SupportsPhotocell);
             var expected = command["CALSYNC|DUAL|SET|profiles=".Length..]
                 .Split(',', StringSplitOptions.None);
             var actual = snapshot.Profiles.ToDictionary(profile => profile.ProfileId, profile =>
                 $"{profile.ProfileId}:{profile.MeanCenterHalfTenths}:"
                 + $"{profile.MeanToleranceHalfTenths}:{profile.DifferenceCenterTenths}:"
-                + $"{profile.DifferenceToleranceTenths}");
+                + $"{profile.DifferenceToleranceTenths}"
+                + (snapshot.SupportsPhotocell ? $":{profile.PhotocellAdcTolerance}" : ""));
             return expected.All(row =>
             {
                 var separator = row.IndexOf(':');

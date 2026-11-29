@@ -13,5 +13,8 @@ void photocell_sensor_init(uint32_t now);
 void photocell_sensor_service(uint32_t now);
 bool photocell_sensor_latest(uint16_t *adc_raw, uint32_t *millivolts,
                              uint32_t *age_ms, uint32_t now);
+void photocell_sensor_capture_start(void);
+void photocell_sensor_capture_cancel(void);
+bool photocell_sensor_capture_finish(uint16_t *adc_center);
 
 #endif

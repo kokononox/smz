@@ -19,6 +19,12 @@ static uint32_t pair_mean_tolerance[9]={40,40,40,40,40,40,40,40,40};
 static int32_t pair_difference[9]={100,200,300,400,500,600,700,800,900};
 static uint32_t pair_difference_tolerance[9]={20,20,20,20,20,20,20,20,20};
 static uint16_t pair_saved_mask,pair_tolerance_saved_mask,pair_calibrated_mask;
+static uint16_t photocell_saved_center_mask,photocell_saved_tolerance_mask;
+static uint16_t photocell_runtime_mask;
+static uint16_t photocell_centers[9],photocell_tolerances[9]=
+ {150,150,150,150,150,150,150,150,150};
+static uint16_t photocell_capture_center=187u;
+static bool photocell_enabled,photocell_capture_active;
 static uint32_t pair_saved_mean[9];
 static uint32_t pair_saved_mean_tolerance[9];
 static int32_t pair_saved_difference[9];
@@ -59,6 +65,25 @@ bool calibration_store_dual_light_sync(uint16_t mask,const uint32_t m[9],
  }
  pair_saved_mask|=mask;pair_tolerance_saved_mask|=mask;return true;
 }
+bool calibration_store_photocell_center_get(uint8_t id,uint16_t *center){
+ if(id<1u||id>9u||!center||
+    !(photocell_saved_center_mask&(uint16_t)(1u<<(id-1u))))return false;
+ *center=photocell_centers[id-1u];return true;
+}
+bool calibration_store_photocell_tolerance_get(uint8_t id,uint16_t *tolerance){
+ if(id<1u||id>9u||!tolerance||
+    !(photocell_saved_tolerance_mask&(uint16_t)(1u<<(id-1u))))return false;
+ *tolerance=photocell_tolerances[id-1u];return true;
+}
+bool calibration_store_photocell_sync(uint16_t mask,const uint16_t centers[9],
+ const uint16_t tolerances[9]){
+ if(fail_save)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i)){
+  photocell_centers[i]=centers[i];photocell_tolerances[i]=tolerances[i];
+ }
+ photocell_saved_center_mask|=mask;photocell_saved_tolerance_mask|=mask;
+ return true;
+}
 bool guard_runtime_get_profile_range(uint8_t id,uint32_t *l,uint32_t *h){
  if(id<1u||id>9u)return false;
  *l=lo[id-1u];*h=hi[id-1u];return true;
@@ -68,6 +93,30 @@ bool guard_runtime_set_profile_range(uint8_t id,uint32_t l,uint32_t h){
  lo[id-1u]=l;hi[id-1u]=h;return true;
 }
 bool guard_runtime_dual_sensor_enabled(void){return dual_sensor_enabled;}
+bool guard_runtime_photocell_enabled(void){return photocell_enabled;}
+bool guard_runtime_get_profile_photocell_calibration(uint8_t id,
+ uint16_t *center,uint16_t *tolerance,bool *calibrated){
+ if(!photocell_enabled||id<1u||id>9u||!center||!tolerance||!calibrated)
+  return false;
+ *center=photocell_centers[id-1u];
+ *tolerance=photocell_tolerances[id-1u];
+ *calibrated=(photocell_runtime_mask&(uint16_t)(1u<<(id-1u)))!=0u;
+ return true;
+}
+bool guard_runtime_set_profile_photocell_centers_mask(uint16_t mask,
+ const uint16_t centers[9]){
+ if(!photocell_enabled||!mask||(mask&~0x1ffu)||!centers)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i))
+  photocell_centers[i]=centers[i];
+ photocell_runtime_mask|=mask;return true;
+}
+bool guard_runtime_set_profile_photocell_tolerances_mask(uint16_t mask,
+ const uint16_t tolerances[9]){
+ if(!photocell_enabled||!mask||(mask&~0x1ffu)||!tolerances)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i))
+  photocell_tolerances[i]=tolerances[i];
+ return true;
+}
 bool guard_runtime_running(void){return guard_running;}
 bool guard_runtime_paused(void){return guard_paused_state;}
 uint8_t guard_runtime_active_profile(void){return active_profile;}
@@ -188,6 +237,12 @@ uint32_t calibration_store_revision(void){return 42;}
 bool light_sensor_calibration_start(uint32_t duration,uint32_t now){(void)duration;(void)now;ready=true;return true;}
 bool light_sensor_pair_calibration_start(uint32_t duration,uint32_t now){(void)duration;(void)now;ready=true;pair_result=true;return true;}
 bool light_sensor_calibration_take(LightCalibrationResult *r){if(!ready)return false;ready=false;memset(r,0,sizeof(*r));r->valid=true;r->samples=5;r->average_tenths=sample_center;r->dual_sensor=pair_result;if(pair_result){r->mean_center_half_tenths=pair_sample_mean;r->difference_center_tenths=pair_sample_difference;r->average_primary_tenths=1200u;r->average_secondary_tenths=1300u;}pair_result=false;return true;}
+void photocell_sensor_capture_start(void){photocell_capture_active=true;}
+void photocell_sensor_capture_cancel(void){photocell_capture_active=false;}
+bool photocell_sensor_capture_finish(uint16_t *center){
+ if(!photocell_capture_active||!center)return false;
+ photocell_capture_active=false;*center=photocell_capture_center;return true;
+}
 bool arm_uart_sound_calibration_start(uint32_t n,uint16_t d){(void)n;(void)d;return false;}
 bool arm_uart_sound_calibration_take(uint16_t *a,uint16_t *p){(void)a;(void)p;return false;}
 bool calibration_store_sound_set(uint16_t a,uint16_t b,uint16_t c,uint16_t d,uint16_t e){(void)a;(void)b;(void)c;(void)d;(void)e;return false;}
@@ -240,7 +295,8 @@ int main(void){
 
  /* Paired physical calibration stores both feature centers for one profile
   * while preserving the descriptor's two-axis tolerance ellipse. */
- dual_sensor_enabled=true;pair_mean[0]=2000u;pair_difference[0]=100;
+ dual_sensor_enabled=true;photocell_enabled=true;
+ pair_mean[0]=2000u;pair_difference[0]=100;
  pair_calibrated_mask=1u;
  calibration_runtime_init(NULL);assert(calibration_runtime_blue_long(30000u));
  assert(calibration_runtime_take_event(event,sizeof(event))&&strstr(event,"dual=1"));
@@ -252,6 +308,9 @@ int main(void){
         strstr(event,"mode=saved|kind=light|dual=1"));
  assert(strstr(event,"lux1=120.0|lux2=130.0")&&
         strstr(event,"contrast-tenths=110"));
+ assert(strstr(event,"photocell-calibrated=1|photocell-adc=187"));
+ assert(photocell_centers[0]==187u&&photocell_tolerances[0]==150u&&
+        (photocell_saved_center_mask&1u)&&(photocell_runtime_mask&1u));
  assert(pair_mean[0]==pair_sample_mean&&
         pair_difference[0]==pair_sample_difference);
  uint32_t restored_mean;int32_t restored_difference;
@@ -264,6 +323,7 @@ int main(void){
  assert(restored_mean_tolerance==pair_mean_tolerance[0]&&
         restored_difference_tolerance==pair_difference_tolerance[0]);
 
+ photocell_enabled=false;
  /* Unsafe overlap with profile 1 is rejected and does not persist profile 2. */
  assert(calibration_runtime_blue_short(36000u)); /* profile 2 */
  pair_sample_mean=pair_mean[0];pair_sample_difference=pair_difference[0];

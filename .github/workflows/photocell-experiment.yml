@@ -7,6 +7,8 @@ on:
     paths:
       - 'ams-shell/**'
       - 'tests/LightTelemetryTests/**'
+      - 'firmware/abvm/**'
+      - 'tools/abvm.py'
       - '.github/workflows/photocell-experiment.yml'
 
 permissions:
@@ -45,3 +47,104 @@ jobs:
             Classroom-Studio-Photocell-Experiment.zip
             Classroom-Studio-Photocell-Experiment.sha256
           if-no-files-found: error
+          retention-days: 14
+
+  photocell-firmware:
+    name: Photocell Experiment / Pico firmware and runtime contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out Pico SDK
+        uses: actions/checkout@v4
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: 2.3.1
+          path: pico-sdk
+          submodules: recursive
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y cmake ninja-build
+      - name: Install ARM GNU Toolchain 14.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/arm-gnu-toolchain.tar.xz"
+          install_dir="$RUNNER_TEMP/arm-gnu-toolchain-14.2.rel1"
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 30 --max-time 600 \
+            --output "$archive" \
+            'https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz'
+          mkdir -p "$install_dir"
+          tar -xJf "$archive" -C "$install_dir" --strip-components=1
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
+          "$install_dir/bin/arm-none-eabi-gcc" --version
+      - name: Configure Pico SDK path
+        run: echo "PICO_SDK_PATH=$GITHUB_WORKSPACE/pico-sdk" >> "$GITHUB_ENV"
+      - name: Run host-side firmware and calibration contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile tools/abvm.py
+          python firmware/abvm/tests/test_dual_guard.py
+          python firmware/abvm/tests/test_light_range_fit.py
+          python firmware/abvm/tests/test_abvm_shift_wake.py
+          cc -std=c11 -Wall -Wextra -Werror \
+            -Ifirmware/abvm/tests/pico_stub -Ifirmware/abvm/pico \
+            firmware/abvm/pico/photocell_sensor.c \
+            firmware/abvm/tests/photocell_sensor_smoke.c \
+            -o "$RUNNER_TEMP/photocell-sensor-smoke"
+          "$RUNNER_TEMP/photocell-sensor-smoke"
+          cc -std=c11 -Wall -Wextra -Werror \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/pico/calibration_runtime.c \
+            firmware/abvm/tests/light_calibration_runtime_smoke.c \
+            -o "$RUNNER_TEMP/light-calibration-runtime-smoke"
+          "$RUNNER_TEMP/light-calibration-runtime-smoke"
+      - name: Compile dual-sensor photocell experiment program
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          Path("build").mkdir(exist_ok=True)
+          source = json.loads(Path("firmware/abvm/tests/abvm_dual_guard_smoke.amsj").read_text())
+          guard = source["nativeGuard"]
+          for profile in guard["profiles"]:
+              profile.setdefault("dualSensorCalibrated", True)
+              profile["photocellAdcCenter"] = 0
+              profile["photocellAdcTolerance"] = 150
+              profile["photocellAdcCalibrated"] = False
+          Path("build/photocell-dual-guard-smoke.amsj").write_text(
+              json.dumps(source, indent=2) + "\n")
+          PY
+          python tools/abvm.py compile build/photocell-dual-guard-smoke.amsj \
+            "$RUNNER_TEMP/dual-guard-photocell-experiment.abp" \
+            --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
+      - name: Build all receiver-enabled experimental UF2 runtimes
+        run: |
+          bash firmware/abvm/pico/build_batch.sh \
+            "$RUNNER_TEMP/dual-guard-photocell-experiment.abp" \
+            firmware/abvm/pico/batch30.json \
+            build/photocell-experimental-native-runtime
+          count="$(find build/photocell-experimental-native-runtime \
+            -mindepth 2 -maxdepth 2 -type f -name '*.uf2' \
+            ! -path '*/.build-batch/*' | wc -l)"
+          test "$count" -eq 30
+          cat > build/photocell-experimental-native-runtime/EXPERIMENT-README.txt <<'EOF'
+          Experimental smoke firmware only — not a ready-to-use classroom image.
+
+          These UF2 files contain the repository's dual-Guard smoke project with the
+          photocell feature enabled but photocell centers left uncalibrated. They are
+          built to validate compilation and the experimental runtime. Do not flash them
+          as a substitute for the classroom's own project. Export a project-specific UF2
+          from Classroom Studio after loading the actual saved project and completing
+          physical paired calibration for the optical positions.
+          EOF
+      - name: Upload experimental UF2 runtimes
+        uses: actions/upload-artifact@v4
+        with:
+          name: Classroom-Photocell-Experiment-UF2-${{ github.sha }}
+          path: build/photocell-experimental-native-runtime
+          if-no-files-found: error
+          retention-days: 14

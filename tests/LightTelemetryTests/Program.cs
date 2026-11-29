@@ -177,9 +177,9 @@ for (var i = 0; i < BoardLightSync.Ids.Length; i++)
     profile.DualSensorSampleCount = 5;
 }
 var dualCommand = DualBoardLightSync.BuildCommand(dualTargets);
-Check(dualCommand.StartsWith("CALSYNC|DUAL|SET|profiles=1:410:85:0:37,2:810:60:0:30,",
+Check(dualCommand.StartsWith("CALSYNC|DUAL|SET|profiles=1:410:85:0:37:150,2:810:60:0:30:150,",
         StringComparison.Ordinal),
-    "dual board sync serializes paired centers and per-profile tolerances in profile order");
+    "dual board sync serializes paired centers and default photocell tolerance in profile order");
 var partialDualIds = new[] { "desktop", "game" };
 var partialDualTargets = dualTargets
     .Where(profile => partialDualIds.Contains(profile.Id, StringComparer.Ordinal))
@@ -187,12 +187,20 @@ var partialDualTargets = dualTargets
 var partialDualCommand = DualBoardLightSync.BuildCommand(
     partialDualTargets, partialDualIds);
 Check(partialDualCommand
-      == "CALSYNC|DUAL|SET|profiles=1:410:85:0:37,5:2010:60:0:30",
-    "dual board sync can send selected calibrated profiles without waiting for all nine");
+      == "CALSYNC|DUAL|SET|profiles=1:410:85:0:37:150,5:2010:60:0:30:150",
+    "dual board sync can send selected calibrated profiles and photocell tolerance sparsely");
 var dualSnapshot = DualBoardLightSync.Parse(
-    "OK|CALSYNC|DUAL|revision=73|" + dualCommand["CALSYNC|DUAL|SET|".Length..]);
+    "OK|CALSYNC|DUAL|revision=73|photocell=1|profiles="
+    + string.Join(",", dualTargets.Select((profile, index) =>
+        $"{index + 1}:{(uint)Math.Round(profile.MeanLuxCenter * 20)}:"
+        + $"{(uint)Math.Round(profile.MeanLuxTolerance * 20)}:"
+        + $"{(int)Math.Round(profile.DifferenceLuxCenter * 10)}:"
+        + $"{(uint)Math.Round(profile.DifferenceLuxTolerance * 10)}:"
+        + $"{profile.PhotocellAdcCenter}:{profile.PhotocellAdcTolerance}:"
+        + $"{(profile.HasPhotocellCalibration ? 1 : 0)}")));
 Check(dualSnapshot.Revision == 73 && dualSnapshot.Profiles.Count == 9
       && dualSnapshot.Profiles[0] == new DualBoardLightProfile(1, 410, 85, 0, 37)
+      && dualSnapshot.SupportsPhotocell
       && DualBoardLightSync.Matches(dualSnapshot, dualTargets)
       && DualBoardLightSync.Matches(dualSnapshot, partialDualTargets, partialDualIds),
     "dual board sync parses a complete M/D snapshot and verifies the round trip");
@@ -226,12 +234,15 @@ Check(DualBoardLightSync.Apply(dualSnapshot, dualImportTargets) == 9
       && dualImportTargets[0].DualSensorSampleCount is null,
     "dual board import atomically applies paired centers and clears unavailable raw summaries");
 var sparseDualSnapshot = DualBoardLightSync.Parse(
-    "OK|CALSYNC|DUAL|revision=74|profiles=1:410:10:0:5");
+    "OK|CALSYNC|DUAL|revision=74|photocell=1|profiles=1:410:10:0:5:187:150:1");
 var sparseDualTargets = LightStateDefaults.CreateInitialProfiles();
 Check(DualBoardLightSync.Apply(sparseDualSnapshot, sparseDualTargets) == 1
       && sparseDualTargets[0].HasDualSensorCalibration
       && sparseDualTargets[0].DualSensorCalibrationRequired
       && sparseDualTargets[0].MeanLuxCenter == 20.5
+      && sparseDualTargets[0].HasPhotocellCalibration
+      && sparseDualTargets[0].PhotocellAdcCenter == 187
+      && sparseDualTargets[0].PhotocellAdcTolerance == 150
       && !sparseDualTargets[1].HasDualSensorCalibration
       && sparseDualTargets[1].DualSensorCalibrationRequired
       && sparseDualTargets[1].MeanLuxCenter == 0
@@ -240,7 +251,7 @@ Check(DualBoardLightSync.Apply(sparseDualSnapshot, sparseDualTargets) == 1
       && sparseDualTargets[1].Sensor1LuxCenter is null,
     "sparse dual board import marks absent rows pending instead of inventing calibration");
 var singleDualImportSnapshot = DualBoardLightSync.Parse(
-    "OK|CALSYNC|DUAL|revision=76|profiles=5:2010:60:25:30");
+    "OK|CALSYNC|DUAL|revision=76|photocell=1|profiles=5:2010:60:25:30:188:175:1");
 var singleDualImportTargets = LightStateDefaults.CreateInitialProfiles();
 singleDualImportTargets.Single(profile => profile.Id == "desktop").LuxCenter = 88.5;
 var desktopBeforeSingleImport = singleDualImportTargets.Single(profile => profile.Id == "desktop").Copy();
@@ -249,6 +260,8 @@ Check(DualBoardLightSync.ApplyProfile(singleDualImportSnapshot,
       && singleDualImportTargets.Single(profile => profile.Id == "game").HasDualSensorCalibration
       && singleDualImportTargets.Single(profile => profile.Id == "game").MeanLuxCenter == 100.5
       && singleDualImportTargets.Single(profile => profile.Id == "game").DifferenceLuxCenter == 2.5
+      && singleDualImportTargets.Single(profile => profile.Id == "game").HasPhotocellCalibration
+      && singleDualImportTargets.Single(profile => profile.Id == "game").PhotocellAdcTolerance == 175
       && singleDualImportTargets.Count(profile => profile.HasDualSensorCalibration) == 1
       && singleDualImportTargets.Single(profile => profile.Id == "desktop").LuxCenter
           == desktopBeforeSingleImport.LuxCenter
@@ -275,7 +288,7 @@ Check(DualBoardLightSync.Apply(emptyDualSnapshot, emptyDualTargets) == 0
 try
 {
     DualBoardLightSync.Parse(
-        "OK|CALSYNC|DUAL|revision=73|profiles=1:410:10:0:5,1:810:10:0:5");
+        "OK|CALSYNC|DUAL|revision=73|photocell=1|profiles=1:410:10:0:5:180:150:1,1:810:10:0:5:220:150:1");
     Check(false, "dual sync rejects duplicate profile snapshots");
 }
 catch (FormatException) { Check(true, "dual sync rejects duplicate profile snapshots"); }
@@ -295,12 +308,30 @@ try
     DualBoardLightSync.BuildCommand(dualTargets.Select((profile, index) =>
     {
         var copy = profile.Copy();
-        if (index == 0) copy.DifferenceLuxTolerance = 2.9;
+        if (index == 0) copy.DifferenceLuxTolerance = 1.9;
         return copy;
     }).ToList());
-    Check(false, "dual sync rejects paired tolerances below 3 Lux");
+    Check(false, "dual sync rejects paired tolerances below 2 Lux");
 }
-catch (InvalidOperationException) { Check(true, "dual sync rejects paired tolerances below 3 Lux"); }
+catch (InvalidOperationException) { Check(true, "dual sync rejects paired tolerances below 2 Lux"); }
+var minimumToleranceProfiles = dualTargets.Select(profile => profile.Copy()).ToList();
+minimumToleranceProfiles[0].MeanLuxTolerance = 2.0;
+minimumToleranceProfiles[0].DifferenceLuxTolerance = 2.0;
+Check(DualBoardLightSync.BuildCommand(minimumToleranceProfiles)
+        .StartsWith("CALSYNC|DUAL|SET|profiles=1:410:40:0:20:150",
+            StringComparison.Ordinal),
+    "dual sync accepts 2 Lux minimum tolerances on both transformed axes");
+try
+{
+    var invalidPhoto = dualTargets.Select(profile => profile.Copy()).ToList();
+    invalidPhoto[0].PhotocellAdcTolerance = 4096;
+    DualBoardLightSync.BuildCommand(invalidPhoto);
+    Check(false, "dual sync rejects photocell tolerance outside raw ADC range");
+}
+catch (InvalidOperationException)
+{
+    Check(true, "dual sync rejects photocell tolerance outside raw ADC range");
+}
 Check(LightWatchService.DefaultIntervalMs == 250,
     "Watch default interval is 250 ms");
 Check(new[] { 100, 250, 500 }.All(ms =>

@@ -338,7 +338,10 @@ public partial class MainViewModel
 
         try
         {
-            var command = DualBoardLightSync.BuildCommand(LightStateProfiles, profileIds);
+            var current = DualBoardLightSync.Parse(
+                await _bridge.SendAsync("CALSYNC|DUAL|GET", 3));
+            var command = DualBoardLightSync.BuildCommand(
+                LightStateProfiles, profileIds, current.SupportsPhotocell);
             if (!SaveLightStateProfiles()) return false;
             LightProfileSaveStatus =
                 $"در حال ارسال {profileIds.Count} وضعیت جفت‌کالیبره‌شده به برد…";
@@ -406,7 +409,7 @@ public partial class MainViewModel
 
     public void ReportLightProfileEditorValidationError()
         => LightProfileSaveStatus =
-            "ذخیره نشد: فیلدها را بررسی کنید؛ تلورانس M و Δ در پروفایل دوحسگری باید حداقل ۳ لوکس و با گام مجاز برد باشد.";
+            "ذخیره نشد: فیلدها را بررسی کنید؛ تلورانس M و Δ باید حداقل ۲ لوکس و با گام مجاز برد باشد و تلورانس فتوسل بین ۱ تا ۴۰۹۵ شمارش ADC باشد.";
 
     public void ResetLightStateProfiles()
     {

@@ -1,6 +1,9 @@
 import json
 import pathlib
+import shutil
 import sys
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -50,6 +53,19 @@ def dual_partial_source():
     return source
 
 
+def dual_photocell_source():
+    source = dual_source()
+    for index, profile in enumerate(source["nativeGuard"]["profiles"]):
+        profile.update({
+            "dualSensorCalibrated": True,
+            "photocellAdcCalibrated": True,
+            "photocellAdcCenter": [1000, 1200, 1600, 2000, 2400,
+                                   2800, 3200, 3600, 4000][index],
+            "photocellAdcTolerance": 150,
+        })
+    return source
+
+
 class DualGuardFormatTest(unittest.TestCase):
     def compile_descriptor(self, source):
         image = abvm.Verifier.verify(
@@ -88,6 +104,49 @@ class DualGuardFormatTest(unittest.TestCase):
                       + abvm.GUARD_PROFILE.size + 3)
             flags.append(raw[offset])
         self.assertEqual(flags, [1] + [0] * 8)
+
+    def test_v8_serializes_photo_centers_tolerances_and_flags(self):
+        raw = self.compile_descriptor(dual_photocell_source())
+        version, count, *_ = abvm.GUARD_HEADER.unpack_from(raw)
+        self.assertEqual((version, count), (8, 9))
+        profile_size = (abvm.GUARD_PROFILE.size + abvm.GUARD_CUE_META.size
+                        + abvm.GUARD_CUSTOM_TONES * abvm.GUARD_CUE_TONE.size
+                        + abvm.GUARD_DUAL_AXES.size
+                        + abvm.GUARD_PHOTOCELL_AXIS.size)
+        self.assertEqual(profile_size, 96)
+        self.assertEqual(len(raw), abvm.GUARD_HEADER.size + count * profile_size
+                         + abvm.GUARD_CUE_META.size
+                         + abvm.BUZZER_SYSTEM_CUE_COUNT
+                         * (abvm.GUARD_CUE_META.size
+                            + abvm.GUARD_CUSTOM_TONES * abvm.GUARD_CUE_TONE.size))
+        first = abvm.GUARD_HEADER.size
+        flags = raw[first + abvm.GUARD_PROFILE.size + 3]
+        photo_offset = first + profile_size - abvm.GUARD_PHOTOCELL_AXIS.size
+        self.assertEqual(flags, 3)
+        self.assertEqual(abvm.GUARD_PHOTOCELL_AXIS.unpack_from(raw, photo_offset),
+                         (1000, 150))
+
+    def test_v8_runtime_uses_photo_only_for_ambiguous_dual_match(self):
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("host C compiler is unavailable")
+        image = abvm.Compiler().compile_amsj(
+            dual_photocell_source(), ROUTES).image
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            binary = root / "photocell-runtime-smoke"
+            program = root / "photocell-runtime.abp"
+            program.write_bytes(image)
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}",
+                f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/tests/abvm_dual_guard_photocell_runtime_smoke.c"),
+                "-o", str(binary),
+            ], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
         # Every placeholder overlaps the calibrated profile, but only the
         # calibrated profile participates in the clearance check.
         self.assertTrue(abvm.Verifier.verify(

@@ -7,6 +7,7 @@
 #include "guard_runtime.h"
 #include "light_sensor.h"
 #include "light_range_fit.h"
+#include "photocell_sensor.h"
 
 #define LIGHT_SAMPLE_MS 5000u
 #define SOUND_SAMPLE_MS 250u
@@ -305,7 +306,11 @@ static void apply_saved_light(void){
         uint32_t means[LIGHT_PROFILE_COUNT],mean_tolerances[LIGHT_PROFILE_COUNT];
         int32_t differences[LIGHT_PROFILE_COUNT];
         uint32_t difference_tolerances[LIGHT_PROFILE_COUNT];
+        uint16_t photocell_centers[LIGHT_PROFILE_COUNT]={0};
+        uint16_t photocell_tolerances[LIGHT_PROFILE_COUNT]={0};
         uint16_t saved_mask=0u;
+        uint16_t saved_photocell_center_mask=0u;
+        uint16_t saved_photocell_tolerance_mask=0u;
         for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i){
             uint8_t id=(uint8_t)(i+1u);
             if(!guard_runtime_get_profile_pair_calibration(id,&means[i],
@@ -323,12 +328,33 @@ static void apply_saved_light(void){
                 mean_tolerances[i]=saved_mean_tolerance;
                 difference_tolerances[i]=saved_difference_tolerance;
             }
+            bool photocell_calibrated=false;
+            if(guard_runtime_get_profile_photocell_calibration(id,
+                    &photocell_centers[i],&photocell_tolerances[i],
+                    &photocell_calibrated)){
+                uint16_t saved_center,saved_tolerance;
+                if(calibration_store_photocell_center_get(id,&saved_center)){
+                    photocell_centers[i]=saved_center;
+                    saved_photocell_center_mask|=(uint16_t)(1u<<i);
+                }
+                if(calibration_store_photocell_tolerance_get(id,
+                        &saved_tolerance)){
+                    photocell_tolerances[i]=saved_tolerance;
+                    saved_photocell_tolerance_mask|=(uint16_t)(1u<<i);
+                }
+            }
         }
         /* Restore saved centers and any mutable tolerances as one transaction,
          * checking them against the profiles in this UF2 and the saved rows. */
         if(saved_mask)
             (void)guard_runtime_set_profile_pair_calibrations_mask(saved_mask,
                 means,mean_tolerances,differences,difference_tolerances);
+        if(saved_photocell_tolerance_mask)
+            (void)guard_runtime_set_profile_photocell_tolerances_mask(
+                saved_photocell_tolerance_mask,photocell_tolerances);
+        if(saved_photocell_center_mask)
+            (void)guard_runtime_set_profile_photocell_centers_mask(
+                saved_photocell_center_mask,photocell_centers);
         return;
     }
     uint32_t base_low[LIGHT_PROFILE_COUNT],base_high[LIGHT_PROFILE_COUNT];
@@ -355,7 +381,7 @@ CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
 static void enter_light(void){memset(&cal,0,sizeof(cal));cal.mode=CAL_MODE_LIGHT;cal.phase=PHASE_READY;cal.dual_sensor=guard_runtime_dual_sensor_enabled();cal.light_slot=0u;cal.profile=LIGHT_CALIBRATION_ORDER[0];emit("EVT|CAL|mode=ready|kind=light|dual=%u|stage=1|count=%u|profile=%u|id=%s|seconds=5",cal.dual_sensor?1u:0u,LIGHT_PROFILE_COUNT,cal.profile,guard_runtime_profile_name(cal.profile));}
 static void enter_sound(void){memset(&cal,0,sizeof(cal));cal.mode=CAL_MODE_SOUND;cal.phase=PHASE_READY;cal.profile=1u;emit("EVT|SOUNDCAL|mode=ready|id=1|silence=3|sound=30");}
-static void exit_mode(void){CalibrationMode old=cal.mode;cal.mode=CAL_MODE_NONE;cal.phase=PHASE_READY;emit("EVT|%s|mode=exited|revision=%lu",old==CAL_MODE_LIGHT?"CAL":"SOUNDCAL",(unsigned long)calibration_store_revision());}
+static void exit_mode(void){CalibrationMode old=cal.mode;if(old==CAL_MODE_LIGHT)photocell_sensor_capture_cancel();cal.mode=CAL_MODE_NONE;cal.phase=PHASE_READY;emit("EVT|%s|mode=exited|revision=%lu",old==CAL_MODE_LIGHT?"CAL":"SOUNDCAL",(unsigned long)calibration_store_revision());}
 bool calibration_runtime_blue_long(uint32_t now){
     (void)now;
     if(cal.mode==CAL_MODE_NONE){
@@ -378,6 +404,8 @@ bool calibration_runtime_yellow_short(uint32_t now){
                 else emit("ERR|CAL|START|kind=light");
                 return true;
             }
+            if(cal.dual_sensor&&guard_runtime_photocell_enabled())
+                photocell_sensor_capture_start();
             cal.phase=PHASE_LIGHT_SAMPLE;emit("EVT|CAL|mode=started|kind=light|dual=%u|stage=%u|count=%u|profile=%u|id=%s|seconds=5",cal.dual_sensor?1u:0u,light_stage(),LIGHT_PROFILE_COUNT,cal.profile,guard_runtime_profile_name(cal.profile));return true;}
         return true;
     }
@@ -503,8 +531,40 @@ static bool save_dual_light(const LightCalibrationResult *result){
         emit("ERR|CAL|DUAL-STATE|id=%s",guard_runtime_profile_name(cal.profile));
         return false;
     }
+    uint16_t photocell_center=0u,photocell_tolerance=0u;
+    bool photocell_calibrated=false;
+    if(guard_runtime_photocell_enabled()&&
+       photocell_sensor_capture_finish(&photocell_center)) {
+        uint16_t previous_center=0u;
+        bool already_calibrated=false;
+        if(!guard_runtime_get_profile_photocell_calibration(cal.profile,
+                &previous_center,&photocell_tolerance,&already_calibrated)) {
+            emit("ERR|CAL|PHOTO-STATE|id=%s",
+                 guard_runtime_profile_name(cal.profile));
+            return false;
+        }
+        /* The newly captured center replaces the old one; retain the profile's
+         * editable ADC tolerance and recompute all overlap-split windows. */
+        uint16_t centers[LIGHT_PROFILE_COUNT]={0};
+        uint16_t tolerances[LIGHT_PROFILE_COUNT]={0};
+        centers[selected]=photocell_center;
+        tolerances[selected]=photocell_tolerance;
+        if(!calibration_store_photocell_sync((uint16_t)(1u<<selected),
+                centers,tolerances)||
+           !guard_runtime_set_profile_photocell_centers_mask(
+                (uint16_t)(1u<<selected),centers)) {
+            emit("ERR|CAL|PHOTO-SAVE|id=%s",
+                 guard_runtime_profile_name(cal.profile));
+            return false;
+        }
+        photocell_calibrated=true;
+        (void)previous_center;
+        (void)already_calibrated;
+    } else if(guard_runtime_photocell_enabled()) {
+        photocell_sensor_capture_cancel();
+    }
     cal.phase=PHASE_READY;
-    emit("EVT|CAL|mode=saved|kind=light|dual=1|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|lux2=%lu.%lu|mean=%lu.%lu|contrast-tenths=%ld|mean-tolerance-half-tenths=%lu|contrast-tolerance-tenths=%lu|samples=%lu|revision=%lu",
+    emit("EVT|CAL|mode=saved|kind=light|dual=1|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|lux2=%lu.%lu|mean=%lu.%lu|contrast-tenths=%ld|mean-tolerance-half-tenths=%lu|contrast-tolerance-tenths=%lu|photocell-calibrated=%u|photocell-adc=%u|photocell-tolerance=%u|samples=%lu|revision=%lu",
          light_stage(),LIGHT_PROFILE_COUNT,cal.profile,
          guard_runtime_profile_name(cal.profile),
          (unsigned long)(result->average_primary_tenths/10u),
@@ -516,6 +576,8 @@ static bool save_dual_light(const LightCalibrationResult *result){
          (long)result->difference_center_tenths,
          (unsigned long)mean_tolerance,
          (unsigned long)difference_tolerance,
+         photocell_calibrated?1u:0u,
+         (unsigned)photocell_center,(unsigned)photocell_tolerance,
          (unsigned long)result->samples,
          (unsigned long)calibration_store_revision());
     return true;
