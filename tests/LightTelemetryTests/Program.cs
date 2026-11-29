@@ -191,13 +191,16 @@ Check(partialDualCommand
     "dual board sync can send selected calibrated profiles and photocell tolerance sparsely");
 var dualSnapshot = DualBoardLightSync.Parse(
     "OK|CALSYNC|DUAL|revision=73|photocell=1|profiles="
-    + string.Join(",", dualTargets.Select((profile, index) =>
-        $"{index + 1}:{(uint)Math.Round(profile.MeanLuxCenter * 20)}:"
-        + $"{(uint)Math.Round(profile.MeanLuxTolerance * 20)}:"
-        + $"{(int)Math.Round(profile.DifferenceLuxCenter * 10)}:"
-        + $"{(uint)Math.Round(profile.DifferenceLuxTolerance * 10)}:"
-        + $"{profile.PhotocellAdcCenter}:{profile.PhotocellAdcTolerance}:"
-        + $"{(profile.HasPhotocellCalibration ? 1 : 0)}")));
+    + string.Join(",", BoardLightSync.Ids.Select((profileId, index) =>
+    {
+        var profile = dualTargets.Single(item => item.Id == profileId);
+        return $"{index + 1}:{(uint)Math.Round(profile.MeanLuxCenter * 20)}:"
+            + $"{(uint)Math.Round(profile.MeanLuxTolerance * 20)}:"
+            + $"{(int)Math.Round(profile.DifferenceLuxCenter * 10)}:"
+            + $"{(uint)Math.Round(profile.DifferenceLuxTolerance * 10)}:"
+            + $"{profile.PhotocellAdcCenter}:{profile.PhotocellAdcTolerance}:"
+            + $"{(profile.HasPhotocellCalibration ? 1 : 0)}";
+    })));
 Check(dualSnapshot.Revision == 73 && dualSnapshot.Profiles.Count == 9
       && dualSnapshot.Profiles[0] == new DualBoardLightProfile(1, 410, 85, 0, 37)
       && dualSnapshot.SupportsPhotocell
