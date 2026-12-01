@@ -10,6 +10,11 @@ public sealed record PhotocellTelemetrySample(
     string RawReply)
 {
     public bool IsSuccess => Status == PhotocellTelemetryStatus.Ok;
+    public ushort? AdcRaw2 { get; init; }
+    public uint? Millivolts2 { get; init; }
+    public uint? AgeMs2 { get; init; }
+    public bool HasSecondSensorData => AdcRaw2.HasValue
+        && Millivolts2.HasValue && AgeMs2.HasValue;
 }
 
 public enum PhotocellTelemetryStatus

@@ -21,7 +21,7 @@ public static class LightTelemetryParser
             return new(PhotocellTelemetryStatus.NoSample, null, null, null, at, raw);
 
         var parts = raw.Split('|', StringSplitOptions.None);
-        if (parts.Length != 5 || parts[0] != "OK" || parts[1] != "PHOTO")
+        if (parts.Length is not (5 or 8) || parts[0] != "OK" || parts[1] != "PHOTO")
             throw new LightTelemetryProtocolException(
                 raw, "Expected an OK|PHOTO or exact PHOTO error response.");
 
@@ -35,18 +35,41 @@ public static class LightTelemetryParser
                 throw new LightTelemetryProtocolException(raw, "Photocell field is duplicated.");
         }
 
-        if (fields.Count != 3
-            || !fields.TryGetValue("adc", out var adcText)
-            || !ushort.TryParse(adcText, NumberStyles.None, CultureInfo.InvariantCulture, out var adc)
-            || adc > 4095
-            || !fields.TryGetValue("mv", out var mvText)
-            || !uint.TryParse(mvText, NumberStyles.None, CultureInfo.InvariantCulture, out var millivolts)
-            || millivolts > 3300
-            || !fields.TryGetValue("age", out var ageText)
-            || !uint.TryParse(ageText, NumberStyles.None, CultureInfo.InvariantCulture, out var age))
+        if (fields.Count is not (3 or 6)
+            || !TryParsePhotocellFields(fields, "", out var adc, out var millivolts, out var age))
             throw new LightTelemetryProtocolException(raw, "Photocell fields are invalid.");
 
-        return new(PhotocellTelemetryStatus.Ok, adc, millivolts, age, at, raw);
+        var sample = new PhotocellTelemetrySample(
+            PhotocellTelemetryStatus.Ok, adc, millivolts, age, at, raw);
+        if (fields.Count == 3) return sample;
+        if (!TryParsePhotocellFields(fields, "2", out var adc2, out var millivolts2, out var age2))
+            throw new LightTelemetryProtocolException(raw, "Second photocell fields are invalid.");
+        return sample with
+        {
+            AdcRaw2 = adc2,
+            Millivolts2 = millivolts2,
+            AgeMs2 = age2,
+        };
+    }
+
+    private static bool TryParsePhotocellFields(
+        IReadOnlyDictionary<string, string> fields,
+        string suffix,
+        out ushort adc,
+        out uint millivolts,
+        out uint age)
+    {
+        adc = 0;
+        millivolts = 0;
+        age = 0;
+        return fields.TryGetValue("adc" + suffix, out var adcText)
+            && ushort.TryParse(adcText, NumberStyles.None, CultureInfo.InvariantCulture, out adc)
+            && adc <= 4095
+            && fields.TryGetValue("mv" + suffix, out var mvText)
+            && uint.TryParse(mvText, NumberStyles.None, CultureInfo.InvariantCulture, out millivolts)
+            && millivolts <= 3300
+            && fields.TryGetValue("age" + suffix, out var ageText)
+            && uint.TryParse(ageText, NumberStyles.None, CultureInfo.InvariantCulture, out age);
     }
 
     public static LightTelemetrySample Parse(string reply, DateTimeOffset? receivedAt = null)

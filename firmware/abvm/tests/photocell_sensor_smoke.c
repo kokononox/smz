@@ -5,30 +5,39 @@
 #include <stdint.h>
 #include <stdio.h>
 
-static uint16_t adc_value;
-static uint configured_gpio;
+static uint16_t adc_values[3];
+static uint configured_gpio_mask;
 static uint selected_channel;
 static bool adc_initialized;
 
 void adc_init(void) { adc_initialized = true; }
-void adc_gpio_init(uint gpio) { configured_gpio = gpio; }
+void adc_gpio_init(uint gpio) { configured_gpio_mask |= 1u << gpio; }
 void adc_select_input(uint input) { selected_channel = input; }
-uint16_t adc_read(void) { return adc_value; }
+uint16_t adc_read(void) { return adc_values[selected_channel]; }
 
 int main(void) {
     uint16_t raw = 0u;
     uint32_t millivolts = 0u;
     uint32_t age_ms = 0u;
+    uint16_t raw2 = 0u;
+    uint32_t millivolts2 = 0u;
+    uint32_t age_ms2 = 0u;
 
-    adc_value = 2048u;
+    adc_values[2] = 2048u;
+    adc_values[1] = 1000u;
     photocell_sensor_init(0u);
     assert(adc_initialized);
-    assert(configured_gpio == 28u && selected_channel == 2u);
+    assert((configured_gpio_mask & (1u << 28u)) != 0u);
+    assert((configured_gpio_mask & (1u << 27u)) != 0u);
+    assert(selected_channel == 2u);
     photocell_sensor_service(0u);
     assert(photocell_sensor_latest(&raw, &millivolts, &age_ms, 0u));
     assert(raw == 2048u && millivolts == 1650u && age_ms == 0u);
+    assert(photocell_sensor_latest_second(&raw2, &millivolts2, &age_ms2, 0u));
+    assert(raw2 == 1000u && millivolts2 == 806u && age_ms2 == 0u);
 
-    adc_value = 4095u;
+    adc_values[2] = 4095u;
+    adc_values[1] = 1200u;
     photocell_sensor_service(24u); /* Not due yet. */
     assert(photocell_sensor_latest(&raw, &millivolts, &age_ms, 24u));
     assert(raw == 2048u && age_ms == 24u);
@@ -36,10 +45,13 @@ int main(void) {
     photocell_sensor_service(25u);
     assert(photocell_sensor_latest(&raw, &millivolts, &age_ms, 25u));
     assert(raw == 3072u && millivolts == 2476u && age_ms == 0u);
+    assert(photocell_sensor_latest_second(&raw2, &millivolts2, &age_ms2, 25u));
+    assert(raw2 == 1100u && age_ms2 == 0u);
 
     assert(!photocell_sensor_latest(&raw, &millivolts, &age_ms, 1026u));
+    assert(!photocell_sensor_latest_second(&raw2, &millivolts2, &age_ms2, 1026u));
     photocell_sensor_capture_start();
-    adc_value = 1000u;
+    adc_values[2] = 1000u;
     for (uint32_t i = 0u; i < 40u; ++i)
         photocell_sensor_service(1050u + i * 25u);
     uint16_t captured_center = 0u;

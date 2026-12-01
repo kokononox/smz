@@ -3,7 +3,7 @@ name: Classroom Studio photocell experiment
 on:
   workflow_dispatch:
   push:
-    branches: [feat/photocell-status-experiment]
+    branches: [feat/photocell-status-experiment, feat/dual-photocell-adjudication]
     paths:
       - 'ams-shell/**'
       - 'tests/LightTelemetryTests/**'

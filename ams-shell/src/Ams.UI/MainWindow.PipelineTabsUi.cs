@@ -250,7 +250,7 @@ internal static class PipelineTabsUiBootstrap
 
         var summary = new Grid { Margin = new Thickness(0, 0, 0, 12) };
 #if PHOTOCELL_EXPERIMENT
-        const int summaryColumnCount = 5;
+        const int summaryColumnCount = 6;
 #else
         const int summaryColumnCount = 4;
 #endif
@@ -261,12 +261,15 @@ internal static class PipelineTabsUiBootstrap
         var sensor2 = Card("سنسور ۲ · 0x5C", Bound(nameof(MainViewModel.CurrentLux2Display), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensor2StatusDisplay), 12), Bound(nameof(MainViewModel.LightSensor2SampleAgeDisplay), 11));
 #if PHOTOCELL_EXPERIMENT
         var photocell = Card("فوتوسل · GP28", Bound(nameof(MainViewModel.PhotocellAdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.PhotocellVoltageDisplay), 15), Bound(nameof(MainViewModel.PhotocellStatusDisplay), 11), Bound(nameof(MainViewModel.PhotocellAgeDisplay), 10));
+        var photocell2 = Card("فوتوسل ۲ · GP27", Bound(nameof(MainViewModel.Photocell2AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell2VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell2StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell2AgeDisplay), 10));
 #endif
         Grid.SetColumn(connection, 0); Grid.SetColumn(freshness, 1); Grid.SetColumn(sensor1, 2); Grid.SetColumn(sensor2, 3);
         summary.Children.Add(connection); summary.Children.Add(freshness); summary.Children.Add(sensor1); summary.Children.Add(sensor2);
 #if PHOTOCELL_EXPERIMENT
         Grid.SetColumn(photocell, 4);
         summary.Children.Add(photocell);
+        Grid.SetColumn(photocell2, 5);
+        summary.Children.Add(photocell2);
 #endif
         body.Children.Add(summary);
 
