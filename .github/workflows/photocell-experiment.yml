@@ -141,10 +141,43 @@ jobs:
           from Classroom Studio after loading the actual saved project and completing
           physical paired calibration for the optical positions.
           EOF
+      - name: Package native runtimes with legacy filenames
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, shutil
+          batch = json.loads(pathlib.Path("firmware/abvm/pico/batch30.json").read_text())
+          source = pathlib.Path("build/photocell-experimental-native-runtime")
+          out = pathlib.Path("build/photocell-experimental-native-runtime-flat")
+          shutil.rmtree(out, ignore_errors=True)
+          out.mkdir(parents=True)
+          shutil.copy2(source / "EXPERIMENT-README.txt", out / "EXPERIMENT-README.txt")
+          templates = []
+          for profile in batch["profiles"]:
+              board = profile["target_board"]
+              code = profile["serial_prefix"].rstrip("-")
+              original = source / board / f"{board}.uf2"
+              target = out / f"runtime-{code}.uf2"
+              shutil.copy2(original, target)
+              templates.append({
+                  "code": code,
+                  "file": target.name,
+                  "target_board": board,
+                  "manufacturer": profile["usb_manufacturer"],
+                  "product": profile["usb_product"],
+                  "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+              })
+          if len(templates) != 30 or len({item["file"] for item in templates}) != 30:
+              raise SystemExit("Expected 30 uniquely named native runtime images")
+          (out / "index.json").write_text(
+              json.dumps({"schema": 1, "templates": templates}, indent=2) + "\n")
+          actual = list(out.glob("runtime-*.uf2"))
+          if len(actual) != 30:
+              raise SystemExit(f"Expected 30 flat runtime UF2 files, got {len(actual)}")
+          PY
       - name: Upload experimental UF2 runtimes
         uses: actions/upload-artifact@v4
         with:
           name: Classroom-Photocell-Experiment-UF2-${{ github.sha }}
-          path: build/photocell-experimental-native-runtime
+          path: build/photocell-experimental-native-runtime-flat
           if-no-files-found: error
           retention-days: 14
