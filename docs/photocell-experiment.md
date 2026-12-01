@@ -1,7 +1,8 @@
-# Dual-photocell telemetry experiment
+# Dual-photocell experiment
 
-This branch adds read-only telemetry for two bare LDRs. They remain separate
-from the two BH1750 sensors and do not yet feed the nine-position classifier.
+The firmware reads and manually calibrates two bare LDRs. They remain separate
+from the two BH1750 sensors; the second LDR is not yet part of the nine-position
+classifier or ambiguity adjudication.
 
 ## Wiring
 
@@ -21,25 +22,34 @@ Do not confuse GPIO names with physical header numbers: physical pin 27 is GP21
 GP27. Use 3V3, never 5 V, on either ADC divider. Power down USB before changing
 wires.
 
-## Telemetry and display
+## Telemetry and calibration
 
 - Firmware samples both ADC channels every 25 ms and keeps an independent
-  eight-sample moving average for each.
+eight-sample moving average for each.
 - `PHOTO?` reports both 12-bit ADC counts, estimated millivolts based on 3.3 V,
-  and sample ages. Millivolts are estimates, not calibrated measurements.
-  The new response fields are `adc`, `mv`, `age`, `adc2`, `mv2`, and `age2`;
-  legacy single-channel replies remain accepted by Classroom Studio.
+and sample ages. Millivolts are estimates, not calibrated measurements.
+The response fields are `adc`, `mv`, `age`, `adc2`, `mv2`, and `age2`; legacy
+single-channel replies remain accepted by Classroom Studio.
 - A bare LDR cannot report whether it is physically connected; this is raw ADC
-  telemetry, not a sensor-presence check or Lux conversion.
+telemetry, not a sensor-presence check or Lux conversion.
 - The separate `Photocell Experiment` Classroom Studio build displays both
-  channels in the read-only Status tab. Older firmware remains parseable but
-  reports no data for the second channel.
-- Telemetry and Status only: the existing single-photocell ambiguity rule and
-  manual calibration are intentionally unchanged in this phase.
+channels in the read-only Status tab. Older firmware remains parseable but
+reports no data for the second channel.
+- During the existing five-second paired-BH1750 manual light calibration, the
+firmware captures a separate median ADC center for each LDR (minimum 40 paired
+samples). Both centers and their tolerances are saved per profile in flash
+record version 12; version 11 records load with their existing calibration
+preserved, while the new LDR2 fields start empty. The second LDR starts with the profile's existing LDR1 tolerance and
+retains its own saved tolerance on subsequent captures.
+- Calibration completion reports `photocell-adc` / `photocell-tolerance` and
+`photocell2-adc` / `photocell2-tolerance` separately.
+- Calibration does not yet change the classifier: ambiguity adjudication still
+uses only the first photocell. Using both LDRs to confirm or reject a match is a
+separate next phase.
 
 ## Acceptance boundary
 
-Host-side protocol and ADC-driver tests cover the dual-channel contract. The
-second-channel wiring, divider noise, and usefulness for separating any of the
-nine positions still require measurement on the actual Pico and LDRs. Do not
-enable classifier use until those samples are reviewed.
+Host-side protocol and ADC-driver tests cover dual-channel telemetry and paired
+manual capture. The second-channel wiring, divider noise, and usefulness for
+separating any of the nine positions still require measurement on the actual
+Pico and LDRs. Do not enable classifier use until those samples are reviewed.

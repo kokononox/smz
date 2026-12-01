@@ -36,6 +36,14 @@ bool calibration_store_photocell_tolerance_get(uint8_t profile_id,
 bool calibration_store_photocell_sync(uint16_t mask,
                                       const uint16_t adc_centers[9],
                                       const uint16_t adc_tolerances[9]);
+bool calibration_store_photocell2_center_get(uint8_t profile_id,
+                                              uint16_t *adc_center);
+bool calibration_store_photocell2_tolerance_get(uint8_t profile_id,
+                                                 uint16_t *adc_tolerance);
+bool calibration_store_photocell_pair_sync(
+    uint16_t mask, const uint16_t adc_centers[9],
+    const uint16_t adc_tolerances[9], const uint16_t adc_centers2[9],
+    const uint16_t adc_tolerances2[9]);
 bool calibration_store_photocell_tolerance_sync(
     uint16_t mask, const uint16_t adc_tolerances[9]);
 bool calibration_store_sound_get(uint16_t profile_id, uint16_t *threshold, uint16_t *minimum_ms);

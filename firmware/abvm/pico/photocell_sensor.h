@@ -20,5 +20,7 @@ bool photocell_sensor_latest_second(uint16_t *adc_raw, uint32_t *millivolts,
 void photocell_sensor_capture_start(void);
 void photocell_sensor_capture_cancel(void);
 bool photocell_sensor_capture_finish(uint16_t *adc_center);
+bool photocell_sensor_capture_finish_pair(uint16_t *first_center,
+                                          uint16_t *second_center);
 
 #endif

@@ -23,7 +23,8 @@ typedef struct {
 static PhotocellState first_sensor;
 static PhotocellState second_sensor;
 static uint32_t next_sample_at;
-static uint16_t capture_samples[PHOTOCELL_CAPTURE_CAPACITY];
+static uint16_t capture_samples_first[PHOTOCELL_CAPTURE_CAPACITY];
+static uint16_t capture_samples_second[PHOTOCELL_CAPTURE_CAPACITY];
 static uint16_t capture_count;
 static bool capture_active;
 
@@ -50,7 +51,7 @@ static uint16_t read_adc_channel(uint channel) {
 }
 
 static void record_sample(PhotocellState *sensor, uint16_t value,
-                          uint32_t now, bool capture) {
+                          uint32_t now) {
     if (sensor->sample_count < PHOTOCELL_AVERAGE_COUNT) {
         sensor->sample_window[sensor->sample_cursor] = value;
         sensor->sample_sum += value;
@@ -67,9 +68,6 @@ static void record_sample(PhotocellState *sensor, uint16_t value,
                    sensor->sample_count);
     sensor->latest_sample_at = now;
     sensor->sample_valid = true;
-    if (capture && capture_active &&
-        capture_count < PHOTOCELL_CAPTURE_CAPACITY)
-        capture_samples[capture_count++] = sensor->latest_adc_raw;
 }
 
 static bool latest(const PhotocellState *sensor, uint16_t *adc_raw,
@@ -102,9 +100,15 @@ void photocell_sensor_service(uint32_t now) {
     if (!reached(now, next_sample_at)) return;
 
     record_sample(&first_sensor,
-                  read_adc_channel(PHOTOCELL_ADC_CHANNEL), now, true);
+                  read_adc_channel(PHOTOCELL_ADC_CHANNEL), now);
     record_sample(&second_sensor,
-                  read_adc_channel(PHOTOCELL_SECOND_ADC_CHANNEL), now, false);
+                  read_adc_channel(PHOTOCELL_SECOND_ADC_CHANNEL), now);
+    if (capture_active && first_sensor.sample_valid && second_sensor.sample_valid &&
+        capture_count < PHOTOCELL_CAPTURE_CAPACITY) {
+        capture_samples_first[capture_count] = first_sensor.latest_adc_raw;
+        capture_samples_second[capture_count] = second_sensor.latest_adc_raw;
+        ++capture_count;
+    }
     next_sample_at = now + PHOTOCELL_SAMPLE_INTERVAL_MS;
 }
 
@@ -128,27 +132,40 @@ void photocell_sensor_capture_cancel(void) {
     capture_count = 0u;
 }
 
-bool photocell_sensor_capture_finish(uint16_t *adc_center) {
-    if (!adc_center) return false;
-    capture_active = false;
-    if (capture_count < PHOTOCELL_CAPTURE_MIN_SAMPLES) {
-        capture_count = 0u;
-        return false;
-    }
-    for (uint16_t i = 1u; i < capture_count; ++i) {
-        uint16_t value = capture_samples[i];
+static bool capture_median(uint16_t samples[PHOTOCELL_CAPTURE_CAPACITY],
+                           uint16_t count, uint16_t *center) {
+    if (!center || count < PHOTOCELL_CAPTURE_MIN_SAMPLES) return false;
+    for (uint16_t i = 1u; i < count; ++i) {
+        uint16_t value = samples[i];
         uint16_t j = i;
-        while (j > 0u && capture_samples[j - 1u] > value) {
-            capture_samples[j] = capture_samples[j - 1u];
+        while (j > 0u && samples[j - 1u] > value) {
+            samples[j] = samples[j - 1u];
             --j;
         }
-        capture_samples[j] = value;
+        samples[j] = value;
     }
-    uint16_t middle = (uint16_t)(capture_count / 2u);
-    *adc_center = (capture_count & 1u)
-        ? capture_samples[middle]
-        : (uint16_t)(((uint32_t)capture_samples[middle - 1u] +
-                      capture_samples[middle] + 1u) / 2u);
-    capture_count = 0u;
+    uint16_t middle = (uint16_t)(count / 2u);
+    *center = (count & 1u)
+        ? samples[middle]
+        : (uint16_t)(((uint32_t)samples[middle - 1u] +
+                      samples[middle] + 1u) / 2u);
     return true;
+}
+
+bool photocell_sensor_capture_finish_pair(uint16_t *first_center,
+                                          uint16_t *second_center) {
+    if (!first_center || !second_center) return false;
+    capture_active = false;
+    bool valid = capture_median(capture_samples_first, capture_count,
+                                first_center) &&
+                 capture_median(capture_samples_second, capture_count,
+                                second_center);
+    capture_count = 0u;
+    return valid;
+}
+
+bool photocell_sensor_capture_finish(uint16_t *adc_center) {
+    uint16_t unused_second_center;
+    return photocell_sensor_capture_finish_pair(adc_center,
+                                                &unused_second_center);
 }

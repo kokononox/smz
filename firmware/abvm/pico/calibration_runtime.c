@@ -37,7 +37,7 @@ typedef struct CalibrationState {
     bool dual_sensor;
     uint32_t phase_started;
     uint16_t silence_peak,sound_peak;
-    char event[256]; bool event_pending;
+    char event[512]; bool event_pending;
 } CalibrationState;
 static CalibrationState cal;
 typedef struct DualDriftState {
@@ -532,9 +532,11 @@ static bool save_dual_light(const LightCalibrationResult *result){
         return false;
     }
     uint16_t photocell_center=0u,photocell_tolerance=0u;
-    bool photocell_calibrated=false;
+    uint16_t photocell2_center=0u,photocell2_tolerance=0u;
+    bool photocell_calibrated=false,photocell2_calibrated=false;
     if(guard_runtime_photocell_enabled()&&
-       photocell_sensor_capture_finish(&photocell_center)) {
+       photocell_sensor_capture_finish_pair(&photocell_center,
+                                             &photocell2_center)) {
         uint16_t previous_center=0u;
         bool already_calibrated=false;
         if(!guard_runtime_get_profile_photocell_calibration(cal.profile,
@@ -543,14 +545,22 @@ static bool save_dual_light(const LightCalibrationResult *result){
                  guard_runtime_profile_name(cal.profile));
             return false;
         }
-        /* The newly captured center replaces the old one; retain the profile's
-         * editable ADC tolerance and recompute all overlap-split windows. */
+        /* Preserve independent per-LDR tolerances. The second LDR starts with
+         * the first LDR's profile tolerance, then retains its own saved value. */
+        photocell2_tolerance=photocell_tolerance;
+        (void)calibration_store_photocell2_tolerance_get(
+            cal.profile,&photocell2_tolerance);
         uint16_t centers[LIGHT_PROFILE_COUNT]={0};
         uint16_t tolerances[LIGHT_PROFILE_COUNT]={0};
+        uint16_t centers2[LIGHT_PROFILE_COUNT]={0};
+        uint16_t tolerances2[LIGHT_PROFILE_COUNT]={0};
         centers[selected]=photocell_center;
         tolerances[selected]=photocell_tolerance;
-        if(!calibration_store_photocell_sync((uint16_t)(1u<<selected),
-                centers,tolerances)||
+        centers2[selected]=photocell2_center;
+        tolerances2[selected]=photocell2_tolerance;
+        if(!calibration_store_photocell_pair_sync(
+                (uint16_t)(1u<<selected),centers,tolerances,centers2,
+                tolerances2)||
            !guard_runtime_set_profile_photocell_centers_mask(
                 (uint16_t)(1u<<selected),centers)) {
             emit("ERR|CAL|PHOTO-SAVE|id=%s",
@@ -558,13 +568,14 @@ static bool save_dual_light(const LightCalibrationResult *result){
             return false;
         }
         photocell_calibrated=true;
+        photocell2_calibrated=true;
         (void)previous_center;
         (void)already_calibrated;
     } else if(guard_runtime_photocell_enabled()) {
         photocell_sensor_capture_cancel();
     }
     cal.phase=PHASE_READY;
-    emit("EVT|CAL|mode=saved|kind=light|dual=1|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|lux2=%lu.%lu|mean=%lu.%lu|contrast-tenths=%ld|mean-tolerance-half-tenths=%lu|contrast-tolerance-tenths=%lu|photocell-calibrated=%u|photocell-adc=%u|photocell-tolerance=%u|samples=%lu|revision=%lu",
+    emit("EVT|CAL|mode=saved|kind=light|dual=1|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|lux2=%lu.%lu|mean=%lu.%lu|contrast-tenths=%ld|mean-tolerance-half-tenths=%lu|contrast-tolerance-tenths=%lu|photocell-calibrated=%u|photocell-adc=%u|photocell-tolerance=%u|photocell2-calibrated=%u|photocell2-adc=%u|photocell2-tolerance=%u|samples=%lu|revision=%lu",
          light_stage(),LIGHT_PROFILE_COUNT,cal.profile,
          guard_runtime_profile_name(cal.profile),
          (unsigned long)(result->average_primary_tenths/10u),
@@ -578,6 +589,8 @@ static bool save_dual_light(const LightCalibrationResult *result){
          (unsigned long)difference_tolerance,
          photocell_calibrated?1u:0u,
          (unsigned)photocell_center,(unsigned)photocell_tolerance,
+         photocell2_calibrated?1u:0u,
+         (unsigned)photocell2_center,(unsigned)photocell2_tolerance,
          (unsigned long)result->samples,
          (unsigned long)calibration_store_revision());
     return true;

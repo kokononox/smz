@@ -6,7 +6,7 @@
 #include "pico/stdlib.h"
 
 #define CAL_MAGIC 0x314c4143u
-#define CAL_VERSION 11u
+#define CAL_VERSION 12u
 #define LIGHT_PROFILE_COUNT 9u
 #define SOUND_PROFILE_COUNT 3u
 #define CAL_SLOT_SIZE FLASH_SECTOR_SIZE
@@ -79,7 +79,42 @@ typedef struct CalibrationPayload {
     uint16_t photocell_tolerance_mask;
     uint16_t photocell_adc_center[LIGHT_PROFILE_COUNT];
     uint16_t photocell_adc_tolerance[LIGHT_PROFILE_COUNT];
+    uint16_t photocell2_center_mask;
+    uint16_t photocell2_tolerance_mask;
+    uint16_t photocell2_adc_center[LIGHT_PROFILE_COUNT];
+    uint16_t photocell2_adc_tolerance[LIGHT_PROFILE_COUNT];
 } CalibrationPayload;
+typedef struct LegacyCalibrationPayloadV11 {
+    uint8_t binding[32];
+    uint16_t light_mask;
+    uint8_t sound_mask,cycle_armed,cycle_count;
+    uint32_t light_low[LIGHT_PROFILE_COUNT],light_high[LIGHT_PROFILE_COUNT];
+    uint16_t sound_threshold[SOUND_PROFILE_COUNT],sound_minimum[SOUND_PROFILE_COUNT];
+    uint16_t sound_silence[SOUND_PROFILE_COUNT],sound_peak[SOUND_PROFILE_COUNT];
+    uint8_t shift_attempts,shift_target;
+    uint8_t wake_flags,wake_recovery;
+    uint16_t wake_next_start,host_boot_s;
+    uint32_t light_center[LIGHT_PROFILE_COUNT];
+    uint16_t light_center_mask,light_default_tolerance;
+    uint32_t dual_mean_center_half_tenths[LIGHT_PROFILE_COUNT];
+    int32_t dual_difference_center_tenths[LIGHT_PROFILE_COUNT];
+    uint16_t dual_light_center_mask;
+    uint32_t dual_mean_tolerance_half_tenths[LIGHT_PROFILE_COUNT];
+    uint32_t dual_difference_tolerance_tenths[LIGHT_PROFILE_COUNT];
+    uint16_t dual_light_tolerance_mask;
+    uint16_t legacy_v10_padding;
+    uint16_t photocell_center_mask;
+    uint16_t photocell_tolerance_mask;
+    uint16_t photocell_adc_center[LIGHT_PROFILE_COUNT];
+    uint16_t photocell_adc_tolerance[LIGHT_PROFILE_COUNT];
+} LegacyCalibrationPayloadV11;
+typedef struct LegacyCalibrationRecordV11 {
+    uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
+    LegacyCalibrationPayloadV11 payload;
+} LegacyCalibrationRecordV11;
+_Static_assert(offsetof(CalibrationPayload, photocell2_center_mask) ==
+               sizeof(LegacyCalibrationPayloadV11),
+               "v11 calibration payload must remain an exact v12 prefix");
 typedef struct LegacyCalibrationPayloadV10 {
     uint8_t binding[32];
     uint16_t light_mask;
@@ -288,6 +323,16 @@ static bool legacy_v9_record_valid(const LegacyCalibrationRecordV9 *r,const uint
     memcpy(bytes,&r->sequence,sizeof(r->sequence));memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
     return r->crc32==crc32_bytes(bytes,sizeof(bytes));
 }
+static bool legacy_v11_record_valid(const LegacyCalibrationRecordV11 *r,
+                                    const uint8_t binding[32]) {
+    if(r->magic!=CAL_MAGIC||r->version!=11u||
+       r->size!=sizeof(r->payload)||
+       memcmp(r->payload.binding,binding,32u))return false;
+    uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
+    memcpy(bytes,&r->sequence,sizeof(r->sequence));
+    memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
+    return r->crc32==crc32_bytes(bytes,sizeof(bytes));
+}
 static bool legacy_v10_record_valid(const LegacyCalibrationRecordV10 *r,const uint8_t binding[32]) {
     if(r->magic!=CAL_MAGIC||r->version!=10u||r->size!=sizeof(r->payload)||memcmp(r->payload.binding,binding,32u))return false;
     uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
@@ -326,6 +371,21 @@ void calibration_store_init(const AbvmVm *vm) {
     if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;}
     else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;}
     else {
+        const LegacyCalibrationRecordV11 *v11a=(const LegacyCalibrationRecordV11 *)a;
+        const LegacyCalibrationRecordV11 *v11b=(const LegacyCalibrationRecordV11 *)b;
+        bool v11av=legacy_v11_record_valid(v11a,binding);
+        bool v11bv=legacy_v11_record_valid(v11b,binding);
+        const LegacyCalibrationRecordV11 *v11=NULL;
+        if(v11av&&(!v11bv||(int32_t)(v11a->sequence-v11b->sequence)>0)){
+            v11=v11a;active_offset=CAL_OFFSET_A;
+        } else if(v11bv){v11=v11b;active_offset=CAL_OFFSET_B;}
+        if(v11){
+            current.magic=CAL_MAGIC;current.version=CAL_VERSION;
+            current.size=sizeof(CalibrationPayload);
+            current.sequence=v11->sequence;
+            memcpy(&current.payload,&v11->payload,sizeof(v11->payload));
+            return;
+        }
         const LegacyCalibrationRecordV10 *v10a=(const LegacyCalibrationRecordV10 *)a;
         const LegacyCalibrationRecordV10 *v10b=(const LegacyCalibrationRecordV10 *)b;
         bool v10av=legacy_v10_record_valid(v10a,binding);
@@ -626,6 +686,41 @@ bool calibration_store_photocell_sync(uint16_t mask,const uint16_t centers[9],
     }
     current.payload.photocell_center_mask|=mask;
     current.payload.photocell_tolerance_mask|=mask;
+    if(persist())return true;
+    current=before;active_offset=before_offset;return false;
+}
+bool calibration_store_photocell2_center_get(uint8_t id,uint16_t *center){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||!center||
+       !(current.payload.photocell2_center_mask&(1u<<(id-1u))))return false;
+    *center=current.payload.photocell2_adc_center[id-1u];
+    return *center<=4095u;
+}
+bool calibration_store_photocell2_tolerance_get(uint8_t id,uint16_t *tolerance){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||!tolerance||
+       !(current.payload.photocell2_tolerance_mask&(1u<<(id-1u))))return false;
+    *tolerance=current.payload.photocell2_adc_tolerance[id-1u];
+    return *tolerance>0u&&*tolerance<=4095u;
+}
+bool calibration_store_photocell_pair_sync(uint16_t mask,
+    const uint16_t centers[9],const uint16_t tolerances[9],
+    const uint16_t centers2[9],const uint16_t tolerances2[9]){
+    if(!mask||(mask&~0x1ffu)||!centers||!tolerances||!centers2||!tolerances2)
+        return false;
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)if(mask&(1u<<i))
+        if(centers[i]>4095u||!tolerances[i]||tolerances[i]>4095u||
+           centers2[i]>4095u||!tolerances2[i]||tolerances2[i]>4095u)
+            return false;
+    CalibrationRecord before=current;uint32_t before_offset=active_offset;
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)if(mask&(1u<<i)){
+        current.payload.photocell_adc_center[i]=centers[i];
+        current.payload.photocell_adc_tolerance[i]=tolerances[i];
+        current.payload.photocell2_adc_center[i]=centers2[i];
+        current.payload.photocell2_adc_tolerance[i]=tolerances2[i];
+    }
+    current.payload.photocell_center_mask|=mask;
+    current.payload.photocell_tolerance_mask|=mask;
+    current.payload.photocell2_center_mask|=mask;
+    current.payload.photocell2_tolerance_mask|=mask;
     if(persist())return true;
     current=before;active_offset=before_offset;return false;
 }
