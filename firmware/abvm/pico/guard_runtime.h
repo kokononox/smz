@@ -40,9 +40,14 @@ void guard_runtime_set_input_locked(bool locked);
 void guard_runtime_observe(AbvmVm *vm, uint32_t lux_tenths, uint32_t now);
 void guard_runtime_observe_pair(AbvmVm *vm, uint32_t lux1_tenths,
                                 uint32_t lux2_tenths, uint32_t now);
+/* Legacy one-LDR entry point; it cannot trigger joint photocell adjudication. */
 void guard_runtime_observe_pair_with_photocell(AbvmVm *vm,
     uint32_t lux1_tenths, uint32_t lux2_tenths, bool photocell_valid,
     uint16_t photocell_adc, uint32_t now);
+void guard_runtime_observe_pair_with_photocells(AbvmVm *vm,
+    uint32_t lux1_tenths, uint32_t lux2_tenths,
+    bool photocell1_valid, uint16_t photocell1_adc,
+    bool photocell2_valid, uint16_t photocell2_adc, uint32_t now);
 bool guard_runtime_route_complete(AbvmVm *vm, uint16_t route_id, uint32_t now);
 bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);
@@ -60,6 +65,9 @@ bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask, const uint16_t adc_centers[9]);
 bool guard_runtime_set_profile_photocell_tolerances_mask(
     uint16_t update_mask, const uint16_t adc_tolerances[9]);
+bool guard_runtime_set_profile_photocell2_calibrations_mask(
+    uint16_t update_mask, const uint16_t adc_centers[9],
+    const uint16_t adc_tolerances[9]);
 bool guard_runtime_validate_profile_pair_centers_mask(
     uint16_t calibrated_mask,
     const uint32_t mean_centers_half_tenths[9],
@@ -115,3 +123,4 @@ bool guard_runtime_profile_matches_pair(uint8_t profile_id,
 bool guard_runtime_set_profile_range(uint8_t profile_id, uint32_t low_tenths, uint32_t high_tenths);
 
 #endif
+

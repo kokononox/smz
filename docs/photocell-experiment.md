@@ -1,8 +1,8 @@
 # Dual-photocell experiment
 
 The firmware reads and manually calibrates two bare LDRs. They remain separate
-from the two BH1750 sensors; the second LDR is not yet part of the nine-position
-classifier or ambiguity adjudication.
+from the two BH1750 sensors; both LDRs are used together only as an ambiguity
+adjudicator and do not replace the nine-position BH1750 classifier.
 
 ## Wiring
 
@@ -39,17 +39,21 @@ reports no data for the second channel.
 firmware captures a separate median ADC center for each LDR (minimum 40 paired
 samples). Both centers and their tolerances are saved per profile in flash
 record version 12; version 11 records load with their existing calibration
-preserved, while the new LDR2 fields start empty. The second LDR starts with the profile's existing LDR1 tolerance and
-retains its own saved tolerance on subsequent captures.
+preserved, while the new LDR2 fields start empty. The second LDR starts with the
+profile's existing LDR1 tolerance and retains its own saved tolerance on
+subsequent captures.
 - Calibration completion reports `photocell-adc` / `photocell-tolerance` and
 `photocell2-adc` / `photocell2-tolerance` separately.
-- Calibration does not yet change the classifier: ambiguity adjudication still
-uses only the first photocell. Using both LDRs to confirm or reject a match is a
-separate next phase.
+- During operation, a unique BH1750-pair match always wins. Only if the pair
+has no unique profile may the two photocells adjudicate: both samples must be
+fresh; all nine profiles must be calibrated for both LDRs, and both windows
+must select the same unique profile. A missing, stale, incomplete, or
+disagreeing photocell means there is no photocell-based decision; one LDR
+alone never resolves ambiguity.
 
 ## Acceptance boundary
 
-Host-side protocol and ADC-driver tests cover dual-channel telemetry and paired
-manual capture. The second-channel wiring, divider noise, and usefulness for
-separating any of the nine positions still require measurement on the actual
-Pico and LDRs. Do not enable classifier use until those samples are reviewed.
+Host-side tests cover dual-channel telemetry, paired manual capture, and joint
+adjudication (including disagreement, missing input, and BH1750 precedence).
+The second-channel wiring, divider noise, and usefulness for separating any of
+the nine positions still require measurement on the actual Pico and LDRs.

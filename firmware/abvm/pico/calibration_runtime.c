@@ -308,9 +308,12 @@ static void apply_saved_light(void){
         uint32_t difference_tolerances[LIGHT_PROFILE_COUNT];
         uint16_t photocell_centers[LIGHT_PROFILE_COUNT]={0};
         uint16_t photocell_tolerances[LIGHT_PROFILE_COUNT]={0};
+        uint16_t photocell2_centers[LIGHT_PROFILE_COUNT]={0};
+        uint16_t photocell2_tolerances[LIGHT_PROFILE_COUNT]={0};
         uint16_t saved_mask=0u;
         uint16_t saved_photocell_center_mask=0u;
         uint16_t saved_photocell_tolerance_mask=0u;
+        uint16_t saved_photocell2_mask=0u;
         for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i){
             uint8_t id=(uint8_t)(i+1u);
             if(!guard_runtime_get_profile_pair_calibration(id,&means[i],
@@ -342,6 +345,13 @@ static void apply_saved_light(void){
                     photocell_tolerances[i]=saved_tolerance;
                     saved_photocell_tolerance_mask|=(uint16_t)(1u<<i);
                 }
+                if(calibration_store_photocell2_center_get(id,&saved_center)&&
+                   calibration_store_photocell2_tolerance_get(id,
+                        &saved_tolerance)){
+                    photocell2_centers[i]=saved_center;
+                    photocell2_tolerances[i]=saved_tolerance;
+                    saved_photocell2_mask|=(uint16_t)(1u<<i);
+                }
             }
         }
         /* Restore saved centers and any mutable tolerances as one transaction,
@@ -355,6 +365,10 @@ static void apply_saved_light(void){
         if(saved_photocell_center_mask)
             (void)guard_runtime_set_profile_photocell_centers_mask(
                 saved_photocell_center_mask,photocell_centers);
+        if(saved_photocell2_mask)
+            (void)guard_runtime_set_profile_photocell2_calibrations_mask(
+                saved_photocell2_mask,photocell2_centers,
+                photocell2_tolerances);
         return;
     }
     uint32_t base_low[LIGHT_PROFILE_COUNT],base_high[LIGHT_PROFILE_COUNT];
@@ -562,7 +576,9 @@ static bool save_dual_light(const LightCalibrationResult *result){
                 (uint16_t)(1u<<selected),centers,tolerances,centers2,
                 tolerances2)||
            !guard_runtime_set_profile_photocell_centers_mask(
-                (uint16_t)(1u<<selected),centers)) {
+                (uint16_t)(1u<<selected),centers)||
+           !guard_runtime_set_profile_photocell2_calibrations_mask(
+                (uint16_t)(1u<<selected),centers2,tolerances2)) {
             emit("ERR|CAL|PHOTO-SAVE|id=%s",
                  guard_runtime_profile_name(cal.profile));
             return false;
