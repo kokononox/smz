@@ -34,7 +34,9 @@ public static class KeyMap
         for (int i = 0; i <= 9; i++) d["NUMPAD" + i] = 96 + i;        // 96-105
         d[","] = 188; d["-"] = 189; d["."] = 190; d["/"] = 191;
         d[";"] = 186; d["="] = 187; d["["] = 219; d["]"] = 221;
-        d["\\"] = 220; d["'"] = 222; d["`"] = 192;
+        d["\\"] = 220; d["'"] = 222; d["’"] = 222; d["`"] = 192;
+        // VK 255 is an ABVM firmware alias for Shift+Semicolon (':').
+        d[":"] = 255;
         return d;
     }
 }

@@ -61,6 +61,22 @@ bool guard_runtime_get_profile_pair_calibration(uint8_t profile_id,
     int32_t *difference_center_tenths, uint32_t *difference_tolerance_tenths);
 bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
     uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
+bool guard_runtime_get_profile_photocell2_calibration(uint8_t profile_id,
+    uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
+/* Supervised-learning gates: each returns true only for a unique profile. */
+bool guard_runtime_profile_matches_primary(uint8_t profile_id,
+                                           uint32_t lux1_tenths);
+bool guard_runtime_profile_matches_secondary(uint8_t profile_id,
+                                             uint32_t lux2_tenths);
+uint8_t guard_runtime_unique_primary_profile(uint32_t lux1_tenths);
+uint8_t guard_runtime_unique_secondary_profile(uint32_t lux2_tenths);
+bool guard_runtime_profile_matches_photocells(uint8_t profile_id,
+    uint16_t photocell1_adc, uint16_t photocell2_adc);
+bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
+    uint16_t update_mask, const uint16_t photocell1_centers[9],
+    const uint16_t photocell1_tolerances[9],
+    const uint16_t photocell2_centers[9],
+    const uint16_t photocell2_tolerances[9]);
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask, const uint16_t adc_centers[9]);
 bool guard_runtime_set_profile_photocell_tolerances_mask(

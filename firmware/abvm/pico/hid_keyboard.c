@@ -54,6 +54,9 @@ typedef struct KeyboardActor {
     char live_text[72];
     char live_ack[12];
     bool live_reply_pending;
+    bool colon_down;
+    bool explicit_shift_down;
+    bool explicit_semicolon_down;
 } KeyboardActor;
 
 static KeyboardActor actor;
@@ -112,6 +115,21 @@ static bool vk_to_hid(uint8_t vk, uint8_t *modifier, uint8_t *keycode) {
         return true;
     }
     switch (vk) {
+        /* Studio's colon entry is a private alias (VK 255) because Windows
+         * has no standalone VK for ':'. It is emitted as Shift+Semicolon. */
+        case 255: *modifier = KEYBOARD_MODIFIER_LEFTSHIFT;
+                  *keycode = HID_KEY_SEMICOLON; return true;
+        case 186: *keycode = HID_KEY_SEMICOLON; return true;
+        case 187: *keycode = HID_KEY_EQUAL; return true;
+        case 188: *keycode = HID_KEY_COMMA; return true;
+        case 189: *keycode = HID_KEY_MINUS; return true;
+        case 190: *keycode = HID_KEY_PERIOD; return true;
+        case 191: *keycode = HID_KEY_SLASH; return true;
+        case 192: *keycode = HID_KEY_GRAVE; return true;
+        case 219: *keycode = HID_KEY_BRACKET_LEFT; return true;
+        case 220: *keycode = HID_KEY_BACKSLASH; return true;
+        case 221: *keycode = HID_KEY_BRACKET_RIGHT; return true;
+        case 222: *keycode = HID_KEY_APOSTROPHE; return true;
         case 8: *keycode = HID_KEY_BACKSPACE; return true;
         case 9: *keycode = HID_KEY_TAB; return true;
         case 13: *keycode = HID_KEY_ENTER; return true;
@@ -189,6 +207,39 @@ static bool send_report(uint8_t modifiers, const uint8_t keys[MAX_KEYS]) {
 static bool apply_vk(uint8_t vk, bool down) {
     uint8_t modifier, key;
     if (!vk_to_hid(vk, &modifier, &key)) return false;
+    if(vk==255u) {
+        actor.colon_down=down;
+        if(down) {
+            if(!add_key(actor.persistent_keys,HID_KEY_SEMICOLON))return false;
+            if(!actor.explicit_shift_down)
+                actor.persistent_modifiers|=KEYBOARD_MODIFIER_LEFTSHIFT;
+        } else {
+            if(!actor.explicit_semicolon_down) {
+                for(uint8_t i=0u;i<MAX_KEYS;++i)
+                    if(actor.persistent_keys[i]==HID_KEY_SEMICOLON)
+                        actor.persistent_keys[i]=0u;
+            }
+            if(!actor.explicit_shift_down)
+                actor.persistent_modifiers&=(uint8_t)~KEYBOARD_MODIFIER_LEFTSHIFT;
+        }
+        return true;
+    }
+    if(vk==160u) {
+        actor.explicit_shift_down=down;
+        if(down||actor.colon_down)
+            actor.persistent_modifiers|=KEYBOARD_MODIFIER_LEFTSHIFT;
+        else
+            actor.persistent_modifiers&=(uint8_t)~KEYBOARD_MODIFIER_LEFTSHIFT;
+        return true;
+    }
+    if(vk==186u) {
+        actor.explicit_semicolon_down=down;
+        if(down)return add_key(actor.persistent_keys,key);
+        if(actor.colon_down)return true;
+        for(uint8_t i=0u;i<MAX_KEYS;++i)
+            if(actor.persistent_keys[i]==key)actor.persistent_keys[i]=0u;
+        return true;
+    }
     if (modifier) {
         if (down) actor.persistent_modifiers |= modifier;
         else actor.persistent_modifiers &= (uint8_t)~modifier;
@@ -487,7 +538,7 @@ void hid_keyboard_release_all(void) {
     if (actor.phase!=ACTOR_IDLE && actor.lane!=LIVE_LANE) {
         actor.completion_pending=true; actor.completion_lane=actor.lane;
     }
-    memset(actor.persistent_keys,0,sizeof(actor.persistent_keys)); memset(actor.report_keys,0,sizeof(actor.report_keys)); actor.persistent_modifiers=0; actor.report_modifiers=0; actor.phase=ACTOR_IDLE; actor.release_pending=true;
+    memset(actor.persistent_keys,0,sizeof(actor.persistent_keys)); memset(actor.report_keys,0,sizeof(actor.report_keys)); actor.persistent_modifiers=0; actor.report_modifiers=0; actor.colon_down=false; actor.explicit_shift_down=false; actor.explicit_semicolon_down=false; actor.phase=ACTOR_IDLE; actor.release_pending=true;
 }
 void hid_keyboard_discard_completion(void){actor.completion_pending=false;}
 

@@ -99,6 +99,9 @@ public static class PicoFirmwareExporter
             "insert" => 0x2D, "delete" => 0x2E, "scroll" or "scrolllock" => 0x91,
             "multiply" => 0x6A, "add" => 0x6B, "subtract" => 0x6D,
             "decimal" => 0x6E, "divide" => 0x6F,
+            ":" => 0xFF, ";" => 0xBA, "=" => 0xBB, "," => 0xBC,
+            "-" => 0xBD, "." => 0xBE, "/" => 0xBF, "`" => 0xC0,
+            "[" => 0xDB, "\\" => 0xDC, "]" => 0xDD, "'" or "’" => 0xDE,
             "oemplus" => 0xBB, "oemcomma" => 0xBC, "oemminus" => 0xBD,
             "oemperiod" => 0xBE, "oemquestion" => 0xBF, "oemtilde" => 0xC0,
             "oemopenbrackets" => 0xDB, "oempipe" => 0xDC,
@@ -273,7 +276,15 @@ public static class PicoFirmwareExporter
             0x0D: Keycode.ENTER, 0x1B: Keycode.ESCAPE, 0x20: Keycode.SPACE, 0x09: Keycode.TAB,
             0x08: Keycode.BACKSPACE, 0x25: Keycode.LEFT_ARROW, 0x27: Keycode.RIGHT_ARROW,
             0x26: Keycode.UP_ARROW, 0x28: Keycode.DOWN_ARROW,
+            0xBA: Keycode.SEMICOLON, 0xBB: Keycode.EQUALS, 0xBC: Keycode.COMMA,
+            0xBD: Keycode.MINUS, 0xBE: Keycode.PERIOD, 0xBF: Keycode.FORWARD_SLASH,
+            0xC0: Keycode.GRAVE_ACCENT, 0xDB: Keycode.LEFT_BRACKET,
+            0xDC: Keycode.BACKSLASH, 0xDD: Keycode.RIGHT_BRACKET,
+            0xDE: Keycode.QUOTE, 0xFF: Keycode.SEMICOLON,
         }
+        _colon_down = False
+        _shift_vk_down = False
+        _semicolon_vk_down = False
         # modifiers too, so KCOMBO shortcuts (Ctrl/Shift/Alt/Win + key) work on the Pico
         MOD_VK = {
             0xA0: Keycode.LEFT_SHIFT, 0xA1: Keycode.RIGHT_SHIFT,
@@ -781,11 +792,21 @@ public static class PicoFirmwareExporter
             return median(window)
         
         
+        def release_temporary_keycodes(codes):
+            for code in reversed(codes):
+                if code == Keycode.LEFT_SHIFT and (_shift_vk_down or _colon_down):
+                    continue
+                if code == Keycode.SEMICOLON and (_semicolon_vk_down or _colon_down):
+                    continue
+                kbd.release(code)
+
+
         def press(vk, hold_ms):
-            code = keycode_for_vk(vk)
-            kbd.press(code)
+            codes = (Keycode.LEFT_SHIFT, Keycode.SEMICOLON) if vk == 0xFF else (keycode_for_vk(vk),)
+            for code in codes:
+                kbd.press(code)
             time.sleep(max(10, hold_ms) / 1000)
-            kbd.release(code)
+            release_temporary_keycodes(codes)
         
         
         def tap_key(code):
@@ -887,11 +908,39 @@ public static class PicoFirmwareExporter
         
         def handle_keyboard(line, head, plan_mode=False):
             # The Pico owns the keyboard (final contract) - always local execution.
+            global _colon_down, _shift_vk_down, _semicolon_vk_down
             if head == "KDOWN":
-                kbd.press(keycode_for_vk(int(line.split("|")[1])))
+                vk = int(line.split("|")[1])
+                if vk == 0xFF:
+                    _colon_down = True
+                    kbd.press(Keycode.LEFT_SHIFT, Keycode.SEMICOLON)
+                elif vk == 0xA0:
+                    _shift_vk_down = True
+                    kbd.press(Keycode.LEFT_SHIFT)
+                elif vk == 0xBA:
+                    _semicolon_vk_down = True
+                    kbd.press(Keycode.SEMICOLON)
+                else:
+                    kbd.press(keycode_for_vk(vk))
                 return "OK|KDOWN"
             if head == "KUP":
-                kbd.release(keycode_for_vk(int(line.split("|")[1])))
+                vk = int(line.split("|")[1])
+                if vk == 0xFF:
+                    _colon_down = False
+                    if not _semicolon_vk_down:
+                        kbd.release(Keycode.SEMICOLON)
+                    if not _shift_vk_down:
+                        kbd.release(Keycode.LEFT_SHIFT)
+                elif vk == 0xA0:
+                    _shift_vk_down = False
+                    if not _colon_down:
+                        kbd.release(Keycode.LEFT_SHIFT)
+                elif vk == 0xBA:
+                    _semicolon_vk_down = False
+                    if not _colon_down:
+                        kbd.release(Keycode.SEMICOLON)
+                else:
+                    kbd.release(keycode_for_vk(vk))
                 return "OK|KUP"
             if head == "KCOMBO":
                 # KCOMBO|vk+vk+...[,hmin,hmax] - press in order, random hold, release in reverse
@@ -906,12 +955,19 @@ public static class PicoFirmwareExporter
                         hold = random.uniform(max(0, h0), max(0, h1)) if max(h0, h1) > 0 else 0.0
                     except Exception:
                         hold = 0.0
-                codes = [keycode_for_vk(int(v)) for v in body.split("+") if v]
+                codes = []
+                for value in body.split("+"):
+                    if not value:
+                        continue
+                    vk = int(value)
+                    if vk == 0xFF:
+                        codes.extend((Keycode.LEFT_SHIFT, Keycode.SEMICOLON))
+                    else:
+                        codes.append(keycode_for_vk(vk))
                 for c in codes:
                     kbd.press(c)
                 time.sleep(max(10.0, hold) / 1000)
-                for c in reversed(codes):
-                    kbd.release(c)
+                release_temporary_keycodes(codes)
                 return "OK|KCOMBO"
             if head == "KTEXT":
                 # KTEXT|hmin,hmax,text - v0.9.60d: type via press/release (kbd.write is absent on

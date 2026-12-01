@@ -88,8 +88,50 @@ int main(int argc,char **argv) {
     if(!require(guard_runtime_set_profile_photocell2_calibrations_mask(
                     0x01ffu,centers2,tolerances2),
                 "second-photocell profile calibration"))return 1;
+    uint16_t first_centers[9]={1000u},first_tolerances[9]={150u};
+    uint16_t second_centers[9]={2000u},second_tolerances[9]={150u};
+    if(!require(guard_runtime_set_profile_photocell_pair_calibrations_mask(
+                    1u,first_centers,first_tolerances,second_centers,
+                    second_tolerances),
+                "paired photocell update is accepted"))return 1;
+    second_tolerances[0]=0u;
+    if(!require(!guard_runtime_set_profile_photocell_pair_calibrations_mask(
+                    1u,first_centers,first_tolerances,second_centers,
+                    second_tolerances),
+                "invalid second channel rejects the entire update"))return 1;
+    bool photocell_calibrated=false;
+    uint16_t center=0u,tolerance=0u;
+    if(!require(guard_runtime_get_profile_photocell_calibration(1u,&center,
+                    &tolerance,&photocell_calibrated)&&photocell_calibrated&&
+                center==1000u&&tolerance==150u,
+                "rejected paired update leaves first channel unchanged")||
+       !require(guard_runtime_get_profile_photocell2_calibration(1u,&center,
+                    &tolerance,&photocell_calibrated)&&photocell_calibrated&&
+                center==2000u&&tolerance==150u,
+                "paired second channel remains unchanged"))
+        return 1;
     if(!require(make_pair_profiles_ambiguous(),
                 "overlapping BH1750 candidates are stored"))return 1;
+    uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
+    int32_t differences[9];
+    for(uint8_t id=1u;id<=9u;++id)
+        if(!require(guard_runtime_get_profile_pair_calibration(id,
+                &means[id-1u],&mean_tolerances[id-1u],
+                &differences[id-1u],&difference_tolerances[id-1u]),
+                "axis-gate profile snapshot"))return 1;
+    means[1]=2200u;differences[1]=300;
+    if(!require(guard_runtime_set_profile_pair_calibrations_mask(2u,means,
+                mean_tolerances,differences,difference_tolerances),
+                "axis-gate overlap fixture")||
+       !require(guard_runtime_unique_primary_profile(950u)==0u&&
+                !guard_runtime_profile_matches_primary(1u,950u),
+                "ambiguous primary axis is not a unique match")||
+       !require(guard_runtime_unique_secondary_profile(1050u)==1u&&
+                guard_runtime_profile_matches_secondary(1u,1050u),
+                "secondary axis uniquely identifies P1")||
+       !require(make_pair_profiles_ambiguous(),
+                "paired overlap fixture restored"))
+        return 1;
     if(!require(guard_runtime_start(0u),"runtime starts with fresh pair"))
         return 1;
     pair_snapshot.primary_lux_tenths=957u;

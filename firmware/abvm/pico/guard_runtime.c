@@ -377,6 +377,55 @@ bool guard_runtime_profile_matches_pair(uint8_t profile_id,
                                        lux2_tenths,true,&matches);
     return matches==1u&&profile&&profile->id==profile_id;
 }
+static bool project_pair_profile(const GuardProfile *profile,bool secondary,
+                                 uint32_t *center,uint32_t *radius) {
+    if(!profile||!profile->dual_calibrated||!center||!radius)return false;
+    int64_t sum=(int64_t)profile->mean_center_half_tenths;
+    int64_t difference=(int64_t)profile->difference_center_tenths;
+    int64_t doubled=secondary?sum+difference:sum-difference;
+    if(doubled<0)return false;
+    *center=(uint32_t)((doubled+1)/2);
+    /* The paired classifier uses an ellipse in (L1+L2,L2-L1).  This
+     * conservative projection encloses the full ellipse on either raw sensor
+     * axis, with one extra tenth for integer rounding. */
+    uint64_t axis_sum=(uint64_t)profile->mean_tolerance_half_tenths+
+                      profile->difference_tolerance_tenths;
+    uint64_t projected=(axis_sum+1u)/2u+1u;
+    if(projected>UINT32_MAX)return false;
+    *radius=(uint32_t)projected;
+    return true;
+}
+static uint8_t unique_axis_profile(bool secondary,uint32_t lux_tenths) {
+    uint8_t matches=0u,match_id=0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        GuardProfile *profile=&guard.profiles[i];
+        uint32_t center,radius;
+        if(!project_pair_profile(profile,secondary,&center,&radius))continue;
+        uint64_t low=center>radius?(uint64_t)center-radius:0u;
+        uint64_t high=(uint64_t)center+radius;
+        if((uint64_t)lux_tenths>=low&&(uint64_t)lux_tenths<=high) {
+            match_id=profile->id;
+            ++matches;
+        }
+    }
+    return matches==1u?match_id:0u;
+}
+bool guard_runtime_profile_matches_primary(uint8_t profile_id,
+                                           uint32_t lux1_tenths) {
+    return guard.dual_sensor&&profile_id>0u&&profile_id<=GUARD_PROFILE_COUNT&&
+           unique_axis_profile(false,lux1_tenths)==profile_id;
+}
+bool guard_runtime_profile_matches_secondary(uint8_t profile_id,
+                                             uint32_t lux2_tenths) {
+    return guard.dual_sensor&&profile_id>0u&&profile_id<=GUARD_PROFILE_COUNT&&
+           unique_axis_profile(true,lux2_tenths)==profile_id;
+}
+uint8_t guard_runtime_unique_primary_profile(uint32_t lux1_tenths) {
+    return guard.dual_sensor?unique_axis_profile(false,lux1_tenths):0u;
+}
+uint8_t guard_runtime_unique_secondary_profile(uint32_t lux2_tenths) {
+    return guard.dual_sensor?unique_axis_profile(true,lux2_tenths):0u;
+}
 bool guard_runtime_dual_sensor_enabled(void) { return guard.dual_sensor; }
 bool guard_runtime_photocell_enabled(void) {
     return guard.dual_sensor&&guard.photocell_experiment;
@@ -424,6 +473,36 @@ bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
     *calibrated=profile->photocell_calibrated;
     return true;
 }
+bool guard_runtime_get_profile_photocell2_calibration(uint8_t profile_id,
+    uint16_t *center,uint16_t *tolerance,bool *calibrated) {
+    GuardProfile *profile=profile_by_id(profile_id);
+    if(!guard_runtime_photocell_enabled()||!profile||!center||!tolerance||
+       !calibrated)return false;
+    *center=profile->photocell2_center;
+    *tolerance=profile->photocell2_tolerance;
+    *calibrated=profile->photocell2_calibrated;
+    return true;
+}
+bool guard_runtime_profile_matches_photocells(uint8_t profile_id,
+    uint16_t adc1,uint16_t adc2) {
+    if(!guard_runtime_photocell_enabled()||profile_id<1u||
+       profile_id>GUARD_PROFILE_COUNT)return false;
+    uint8_t matches=0u,match_id=0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        GuardProfile *profile=&guard.profiles[i];
+        if(!profile->dual_calibrated)continue;
+        /* A missing calibration could hide another valid match, so it cannot
+         * be treated as evidence that the observed photocell pair is unique. */
+        if(!profile->photocell_calibrated||
+           !profile->photocell2_calibrated)return false;
+        if(adc1>=profile->photocell_low&&adc1<=profile->photocell_high&&
+           adc2>=profile->photocell2_low&&adc2<=profile->photocell2_high) {
+            match_id=profile->id;
+            ++matches;
+        }
+    }
+    return matches==1u&&match_id==profile_id;
+}
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask,const uint16_t centers[GUARD_PROFILE_COUNT]) {
     if(!guard_runtime_photocell_enabled()||!update_mask||
@@ -452,6 +531,37 @@ bool guard_runtime_set_profile_photocell2_calibrations_mask(
         guard.profiles[i].photocell2_tolerance=tolerances[i];
         guard.profiles[i].photocell2_calibrated=true;
     }
+    fit_photocell_ranges(true);
+    return true;
+}
+bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
+    uint16_t update_mask,const uint16_t centers[GUARD_PROFILE_COUNT],
+    const uint16_t tolerances[GUARD_PROFILE_COUNT],
+    const uint16_t centers2[GUARD_PROFILE_COUNT],
+    const uint16_t tolerances2[GUARD_PROFILE_COUNT]) {
+    if(!guard_runtime_photocell_enabled()||!update_mask||
+       (update_mask&(uint16_t)~0x01ffu)||!centers||!tolerances||
+       !centers2||!tolerances2)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        if(!(update_mask&(uint16_t)(1u<<i)))continue;
+        if(centers[i]>GUARD_PHOTOCELL_ADC_MAX||!tolerances[i]||
+           tolerances[i]>GUARD_PHOTOCELL_ADC_MAX||
+           centers2[i]>GUARD_PHOTOCELL_ADC_MAX||!tolerances2[i]||
+           tolerances2[i]>GUARD_PHOTOCELL_ADC_MAX)return false;
+    }
+    /* Validate every requested value before changing either channel, so a
+     * malformed second LDR can never leave a half-updated RAM calibration. */
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        if(!(update_mask&(uint16_t)(1u<<i)))continue;
+        GuardProfile *profile=&guard.profiles[i];
+        profile->photocell_center=centers[i];
+        profile->photocell_tolerance=tolerances[i];
+        profile->photocell_calibrated=true;
+        profile->photocell2_center=centers2[i];
+        profile->photocell2_tolerance=tolerances2[i];
+        profile->photocell2_calibrated=true;
+    }
+    fit_photocell_ranges(false);
     fit_photocell_ranges(true);
     return true;
 }
