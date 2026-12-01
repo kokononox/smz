@@ -598,11 +598,32 @@ int main(void){
   calibration_runtime_service(now);
  calibration_runtime_service(8000u);
  assert(pair_mean[0]==2010u&&pair_difference[0]==90);
+ assert((pair_mean[0]+pair_difference[0]+1u)/2u==1050u);
  assert(pair_mean_tolerance[0]==100u&&pair_difference_tolerance[0]==50u);
  assert(pair_saved_mask==0u);
  guard_running=false;calibration_runtime_service(8010u);
  assert(calibration_store_dual_light_get(1,&restored_mean,&restored_difference));
  assert(restored_mean==2010u&&restored_difference==90);
+
+ /* Recovery is symmetric: with L2 ambiguous, unique L1 plus the same
+  * photocell pair moves only L2 and preserves the primary center. */
+ pair_saved_mask=pair_tolerance_saved_mask=0u;
+ pair_mean[0]=2000u;pair_difference[0]=100;
+ pair_mean_tolerance[0]=100u;pair_difference_tolerance[0]=50u;
+ photocell_pair_unique=true;unique_primary_result=1u;
+ unique_secondary_result=0u;live_pair.primary_lux_tenths=950u;
+ live_pair.secondary_lux_tenths=1200u;
+ guard_running=true;active_profile=1u;calibration_runtime_init(NULL);
+ calibration_runtime_service(9000u);
+ for(uint32_t now=9130u;now<11000u;now+=130u)
+  calibration_runtime_service(now);
+ calibration_runtime_service(11000u);
+ assert(pair_mean[0]==2010u&&pair_difference[0]==110);
+ assert((pair_mean[0]-pair_difference[0]+1u)/2u==950u);
+ assert(pair_mean_tolerance[0]==100u&&pair_difference_tolerance[0]==50u);
+ guard_running=false;calibration_runtime_service(11010u);
+ assert(calibration_store_dual_light_get(1,&restored_mean,&restored_difference));
+ assert(restored_mean==2010u&&restored_difference==110);
 
  /* A stale/misaligned photocell pair cannot seed or move either center. */
  pair_saved_mask=pair_tolerance_saved_mask=0u;
@@ -619,6 +640,6 @@ int main(void){
  assert(photocell_centers[0]==275u&&photocell2_centers[0]==375u);
  guard_running=false;
 
- puts("physical calibration: bounded supervised photocell/primary learning passed");
+ puts("physical calibration: bounded supervised photocell and dual-axis recovery passed");
  return 0;
 }

@@ -25,7 +25,7 @@
 #define PHOTO_INITIAL_MAX_MAD 12u
 #define PHOTO_INITIAL_MAX_P80 30u
 #define PHOTO_LEARN_MAX_STEP 8
-#define PRIMARY_LEARN_MAX_STEP 10
+#define AXIS_LEARN_MAX_STEP 10
 /*
  * Persistent profile IDs stay ABI-stable. The physical calibration selector
  * has its own user-facing order so the four classifiers after Game are:
@@ -72,6 +72,7 @@ typedef struct AdaptiveCapture {
 } AdaptiveCapture;
 static AdaptiveCapture photocell_learning;
 static AdaptiveCapture primary_learning;
+static AdaptiveCapture secondary_learning;
 static uint16_t photocell_pending_mask;
 static bool photocell_persist_attempted;
 static uint32_t photocell_last_persist_at;
@@ -325,7 +326,8 @@ static void apply_photocell_capture(const AdaptiveCapture *capture) {
     photocell_pending_mask|=mask;
 }
 
-static void apply_primary_recovery_capture(const AdaptiveCapture *capture) {
+static void apply_axis_recovery_capture(const AdaptiveCapture *capture,
+                                       bool secondary_recovery) {
     if(capture->count<DRIFT_MIN_SAMPLES||!guard_runtime_running()||
        guard_runtime_paused()||guard_runtime_active_profile()!=capture->profile)
         return;
@@ -339,8 +341,12 @@ static void apply_primary_recovery_capture(const AdaptiveCapture *capture) {
     uint32_t observed2=median_u32(lux2_values,capture->count);
     uint16_t photo1=median_u16_samples(capture->photocell1,capture->count);
     uint16_t photo2=median_u16_samples(capture->photocell2,capture->count);
-    if(guard_runtime_unique_primary_profile(observed1)!=0u||
-       guard_runtime_unique_secondary_profile(observed2)!=capture->profile||
+    if((secondary_recovery
+            ? guard_runtime_unique_primary_profile(observed1)!=capture->profile
+            : guard_runtime_unique_primary_profile(observed1)!=0u)||
+       (secondary_recovery
+            ? guard_runtime_unique_secondary_profile(observed2)!=0u
+            : guard_runtime_unique_secondary_profile(observed2)!=capture->profile)||
        !guard_runtime_profile_matches_photocells(capture->profile,photo1,photo2))
         return;
 
@@ -363,13 +369,18 @@ static void apply_primary_recovery_capture(const AdaptiveCapture *capture) {
     if(current1_twice<0||current2_twice<0)return;
     int64_t current1=(current1_twice+1)/2;
     int64_t current2=(current2_twice+1)/2;
-    int32_t step=clamp_i32(quarter_delta((int64_t)observed1-current1),
-                           -PRIMARY_LEARN_MAX_STEP,PRIMARY_LEARN_MAX_STEP);
+    int64_t current_selected=secondary_recovery?current2:current1;
+    uint32_t observed_selected=secondary_recovery?observed2:observed1;
+    int32_t step=clamp_i32(quarter_delta(
+                               (int64_t)observed_selected-current_selected),
+                           -AXIS_LEARN_MAX_STEP,AXIS_LEARN_MAX_STEP);
     if(!step)return;
-    int64_t next1=current1+step;
-    int64_t next_mean=next1+current2;
-    int64_t next_difference=current2-next1;
-    if(next1<0||next1>10000000||next_mean<0||next_mean>20000000||
+    int64_t next1=secondary_recovery?current1:current1+step;
+    int64_t next2=secondary_recovery?current2+step:current2;
+    int64_t next_mean=next1+next2;
+    int64_t next_difference=next2-next1;
+    if(next1<0||next1>10000000||next2<0||next2>10000000||
+       next_mean<0||next_mean>20000000||
        next_difference<-10000000||next_difference>10000000)
         return;
 
@@ -400,7 +411,7 @@ static void apply_primary_recovery_capture(const AdaptiveCapture *capture) {
 static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
     uint8_t profile,uint32_t now,const uint32_t timestamps[4],
     const LightSensorSnapshot *light,uint16_t photocell1,uint16_t photocell2,
-    bool primary_recovery) {
+    bool primary_recovery,bool secondary_recovery) {
     if(!eligible) {
         reset_adaptive_capture(capture);
         return;
@@ -413,7 +424,9 @@ static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
         return;
     }
     if((uint32_t)(now-capture->started_at)>=DRIFT_CAPTURE_MS) {
-        if(primary_recovery)apply_primary_recovery_capture(capture);
+        if(primary_recovery)apply_axis_recovery_capture(capture,false);
+        else if(secondary_recovery)
+            apply_axis_recovery_capture(capture,true);
         else apply_photocell_capture(capture);
         reset_adaptive_capture(capture);
         return;
@@ -438,6 +451,7 @@ static void collect_supervised_learning(uint32_t now) {
        light_sensor_calibration_active()) {
         reset_adaptive_capture(&photocell_learning);
         reset_adaptive_capture(&primary_learning);
+        reset_adaptive_capture(&secondary_learning);
         return;
     }
     uint8_t profile=guard_runtime_active_profile();
@@ -445,6 +459,7 @@ static void collect_supervised_learning(uint32_t now) {
        !guard_runtime_profile_pair_calibrated(profile)) {
         reset_adaptive_capture(&photocell_learning);
         reset_adaptive_capture(&primary_learning);
+        reset_adaptive_capture(&secondary_learning);
         return;
     }
     LightSensorSnapshot light;
@@ -458,6 +473,7 @@ static void collect_supervised_learning(uint32_t now) {
        age1>1000u||age2>1000u) {
         reset_adaptive_capture(&photocell_learning);
         reset_adaptive_capture(&primary_learning);
+        reset_adaptive_capture(&secondary_learning);
         return;
     }
     uint32_t ages[4]={light.primary_age_ms,light.secondary_age_ms,age1,age2};
@@ -471,6 +487,7 @@ static void collect_supervised_learning(uint32_t now) {
        light.secondary_lux_tenths>10000000u) {
         reset_adaptive_capture(&photocell_learning);
         reset_adaptive_capture(&primary_learning);
+        reset_adaptive_capture(&secondary_learning);
         return;
     }
     uint32_t timestamps[4]={now-light.primary_age_ms,
@@ -485,10 +502,14 @@ static void collect_supervised_learning(uint32_t now) {
         profile,photocell1,photocell2);
     bool recover_primary=primary_unique==0u&&
         secondary_unique==profile&&photocells_confirm;
+    bool recover_secondary=secondary_unique==0u&&
+        primary_unique==profile&&photocells_confirm;
     capture_adaptive_window(&photocell_learning,pair_unique,profile,now,
-        timestamps,&light,photocell1,photocell2,false);
+        timestamps,&light,photocell1,photocell2,false,false);
     capture_adaptive_window(&primary_learning,recover_primary,profile,now,
-        timestamps,&light,photocell1,photocell2,true);
+        timestamps,&light,photocell1,photocell2,true,false);
+    capture_adaptive_window(&secondary_learning,recover_secondary,profile,now,
+        timestamps,&light,photocell1,photocell2,false,true);
 }
 
 static void collect_dual_drift(uint32_t now) {
@@ -709,7 +730,7 @@ static void apply_saved_light(void){
     for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i)
         (void)guard_runtime_set_profile_range((uint8_t)(i+1u),fitted_low[i],fitted_high[i]);
 }
-void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;calibration_store_init(vm);apply_saved_light();}
+void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;calibration_store_init(vm);apply_saved_light();}
 bool calibration_runtime_active(void){return cal.mode!=CAL_MODE_NONE;}
 CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
