@@ -236,6 +236,29 @@ static uint16_t dual_pair_candidate_mask(uint32_t lux1_tenths,
             candidates |= (uint16_t)(1u << i);
     return candidates;
 }
+static bool inside_secondary_projection(const GuardProfile *profile,
+                                        uint32_t lux2_tenths) {
+    if (!profile->dual_calibrated) return false;
+    /* Project the calibrated M/Δ ellipse onto sensor 2. The projection radius
+     * is sqrt(M_tol^2 + Δ_tol^2); this provides real BH1750 evidence without
+     * allowing the photocells to invent a candidate. */
+    int64_t center_twice=(int64_t)profile->mean_center_half_tenths+
+                         profile->difference_center_tenths;
+    int64_t delta=(int64_t)lux2_tenths*2-center_twice;
+    uint64_t magnitude=magnitude_i64(delta);
+    uint64_t mean_tolerance=profile->mean_tolerance_half_tenths;
+    uint64_t difference_tolerance=profile->difference_tolerance_tenths;
+    uint64_t projection_squared=mean_tolerance*mean_tolerance+
+                                difference_tolerance*difference_tolerance;
+    return magnitude*magnitude<=projection_squared;
+}
+static uint16_t dual_secondary_candidate_mask(uint32_t lux2_tenths) {
+    uint16_t candidates=0u;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if(inside_secondary_projection(&guard.profiles[i],lux2_tenths))
+            candidates|=(uint16_t)(1u<<i);
+    return candidates;
+}
 static uint8_t candidate_count(uint16_t candidates) {
     uint8_t count = 0u;
     for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i)
@@ -358,6 +381,23 @@ static GuardProfile *unique_pair_or_photocell_match(
             return photo;
         }
     }
+    /* If sensor 1 has drifted outside or across pair candidates, sensor 2 can
+     * still identify one calibrated state. Both calibrated photocells must
+     * independently confirm that state; otherwise remain unresolved. */
+    if(guard.photocell_experiment&&photocell1_valid&&photocell2_valid) {
+        uint16_t secondary_candidates=
+            dual_secondary_candidate_mask(lux2_tenths);
+        if(candidate_count(secondary_candidates)==1u) {
+            uint8_t photo_matches=0u;
+            GuardProfile *photo=unique_dual_photocell_match(
+                photocell1_adc,photocell2_adc,secondary_candidates,
+                &photo_matches);
+            if(photo_matches==1u&&photo) {
+                if(matches_out)*matches_out=1u;
+                return photo;
+            }
+        }
+    }
     if(matches_out)*matches_out=matches;
     return NULL;
 }
@@ -376,6 +416,28 @@ bool guard_runtime_profile_matches_pair(uint8_t profile_id,
     GuardProfile *profile=unique_match(mean_tenths,lux1_tenths,
                                        lux2_tenths,true,&matches);
     return matches==1u&&profile&&profile->id==profile_id;
+}
+bool guard_runtime_profile_matches_unique_pair(uint8_t profile_id,
+                                               uint32_t lux1_tenths,
+                                               uint32_t lux2_tenths) {
+    if(!guard.dual_sensor)return false;
+    uint16_t candidates=dual_pair_candidate_mask(lux1_tenths,lux2_tenths);
+    if(candidate_count(candidates)!=1u)return false;
+    GuardProfile *profile=single_candidate(candidates);
+    return profile&&profile->id==profile_id;
+}
+bool guard_runtime_profile_matches_secondary_with_photocells(
+    uint8_t profile_id,uint32_t lux2_tenths,uint16_t photocell1_adc,
+    uint16_t photocell2_adc) {
+    if(!guard_runtime_photocell_enabled())return false;
+    uint16_t candidates=dual_secondary_candidate_mask(lux2_tenths);
+    if(candidate_count(candidates)!=1u)return false;
+    GuardProfile *secondary=single_candidate(candidates);
+    if(!secondary||secondary->id!=profile_id)return false;
+    uint8_t photo_matches=0u;
+    GuardProfile *photo=unique_dual_photocell_match(
+        photocell1_adc,photocell2_adc,candidates,&photo_matches);
+    return photo_matches==1u&&photo&&photo->id==profile_id;
 }
 bool guard_runtime_dual_sensor_enabled(void) { return guard.dual_sensor; }
 bool guard_runtime_photocell_enabled(void) {
@@ -424,6 +486,21 @@ bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
     *calibrated=profile->photocell_calibrated;
     return true;
 }
+bool guard_runtime_get_profile_photocell_pair_calibration(uint8_t profile_id,
+    uint16_t *center1,uint16_t *tolerance1,bool *calibrated1,
+    uint16_t *center2,uint16_t *tolerance2,bool *calibrated2) {
+    GuardProfile *profile=profile_by_id(profile_id);
+    if(!guard_runtime_photocell_enabled()||!profile||!center1||
+       !tolerance1||!calibrated1||!center2||!tolerance2||!calibrated2)
+        return false;
+    *center1=profile->photocell_center;
+    *tolerance1=profile->photocell_tolerance;
+    *calibrated1=profile->photocell_calibrated;
+    *center2=profile->photocell2_center;
+    *tolerance2=profile->photocell2_tolerance;
+    *calibrated2=profile->photocell2_calibrated;
+    return true;
+}
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask,const uint16_t centers[GUARD_PROFILE_COUNT]) {
     if(!guard_runtime_photocell_enabled()||!update_mask||
@@ -436,6 +513,49 @@ bool guard_runtime_set_profile_photocell_centers_mask(
         guard.profiles[i].photocell_calibrated=true;
     }
     fit_photocell_ranges(false);
+    return true;
+}
+bool guard_runtime_set_profile_photocell_pair_centers_mask(
+    uint16_t update_mask,const uint16_t centers1[GUARD_PROFILE_COUNT],
+    const uint16_t centers2[GUARD_PROFILE_COUNT]) {
+    if(!guard_runtime_photocell_enabled()||!update_mask||
+       (update_mask&(uint16_t)~0x01ffu)||!centers1||!centers2)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if((update_mask&(uint16_t)(1u<<i))&&
+           (centers1[i]>GUARD_PHOTOCELL_ADC_MAX||
+            centers2[i]>GUARD_PHOTOCELL_ADC_MAX))return false;
+    /* A single LDR is allowed to overlap; reject only a duplicate two-LDR
+     * fingerprint, which would make the affected states indistinguishable. */
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        bool i_calibrated=(guard.profiles[i].photocell_calibrated&&
+                           guard.profiles[i].photocell2_calibrated)||
+                          (update_mask&(uint16_t)(1u<<i));
+        if(!i_calibrated)continue;
+        uint16_t i_center1=(update_mask&(uint16_t)(1u<<i))
+            ?centers1[i]:guard.profiles[i].photocell_center;
+        uint16_t i_center2=(update_mask&(uint16_t)(1u<<i))
+            ?centers2[i]:guard.profiles[i].photocell2_center;
+        for(uint8_t j=(uint8_t)(i+1u);j<GUARD_PROFILE_COUNT;++j) {
+            bool j_calibrated=(guard.profiles[j].photocell_calibrated&&
+                               guard.profiles[j].photocell2_calibrated)||
+                              (update_mask&(uint16_t)(1u<<j));
+            if(!j_calibrated)continue;
+            uint16_t j_center1=(update_mask&(uint16_t)(1u<<j))
+                ?centers1[j]:guard.profiles[j].photocell_center;
+            uint16_t j_center2=(update_mask&(uint16_t)(1u<<j))
+                ?centers2[j]:guard.profiles[j].photocell2_center;
+            if(i_center1==j_center1&&i_center2==j_center2)return false;
+        }
+    }
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if(update_mask&(uint16_t)(1u<<i)) {
+            guard.profiles[i].photocell_center=centers1[i];
+            guard.profiles[i].photocell2_center=centers2[i];
+            guard.profiles[i].photocell_calibrated=true;
+            guard.profiles[i].photocell2_calibrated=true;
+        }
+    fit_photocell_ranges(false);
+    fit_photocell_ranges(true);
     return true;
 }
 bool guard_runtime_set_profile_photocell2_calibrations_mask(

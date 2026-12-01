@@ -122,6 +122,21 @@ static bool vk_to_hid(uint8_t vk, uint8_t *modifier, uint8_t *keycode) {
         case 39: *keycode = HID_KEY_ARROW_RIGHT; return true;
         case 40: *keycode = HID_KEY_ARROW_DOWN; return true;
         case 91: *modifier = KEYBOARD_MODIFIER_LEFTGUI; return true;
+        case 186: *keycode = HID_KEY_SEMICOLON; return true;
+        case 187: *keycode = HID_KEY_EQUAL; return true;
+        case 188: *keycode = HID_KEY_COMMA; return true;
+        case 189: *keycode = HID_KEY_MINUS; return true;
+        case 190: *keycode = HID_KEY_PERIOD; return true;
+        case 191: *keycode = HID_KEY_SLASH; return true;
+        case 219: *keycode = HID_KEY_BRACKET_LEFT; return true;
+        case 220: *keycode = HID_KEY_BACKSLASH; return true;
+        case 221: *keycode = HID_KEY_BRACKET_RIGHT; return true;
+        case 222: *keycode = HID_KEY_APOSTROPHE; return true;
+        /* Private ABVM selector for ':' (Shift+Semicolon on US HID). */
+        case 0xF0:
+            *modifier = KEYBOARD_MODIFIER_LEFTSHIFT;
+            *keycode = HID_KEY_SEMICOLON;
+            return true;
         case 106: *keycode = HID_KEY_KEYPAD_MULTIPLY; return true;
         case 107: *keycode = HID_KEY_KEYPAD_ADD; return true;
         case 109: *keycode = HID_KEY_KEYPAD_SUBTRACT; return true;

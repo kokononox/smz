@@ -48,6 +48,12 @@ latency.
 
 The image exposes TinyUSB CDC and a real HID keyboard actor. `RMOUSE` is routed to the ARM board over UART0 on GP16/GP17 at 57600 baud with checksum framing. Relative motion completes only after `OK|MMOVE`; malformed replies, ARM errors, RX overflow, and ACK timeout fail closed. Release-all emits a zero keyboard report and framed `HALT`. `TYPE` is a real allocation-free, nonblocking TinyUSB actor: it preserves held modifiers, supports printable US-ASCII plus Enter/Tab, applies per-key, word, punctuation and thinking delays, and performs bounded typo/backspace correction. Clipboard, secret, malformed JSON, and non-ASCII payloads fail closed instead of being silently typed.
 
+Native `KEY`, `KDOWN`, and `KUP` also map the Studio punctuation choices
+comma, hyphen, period, slash, semicolon, equals, square brackets, backslash,
+apostrophe, and colon to HID usages. Colon uses Shift+Semicolon on a US layout;
+the Studio curly-apostrophe choice aliases the physical apostrophe key rather
+than representing a Unicode character.
+
 Human `RMOUSE` paths enforce physical pixel continuity before UART transport:
 every Pico-authored `MMOVE` satisfies `dx*dx + dy*dy <= 9`. A farther Bezier
 point is drained through ACK-paced Pico substeps before authored progress
@@ -58,6 +64,17 @@ restoring the hidden ARM-side 1 ms subdivision.
 `WATCH` carries typed descriptors. Sound descriptors contain profile ID, threshold, and sustained-duration requirements; Pico arms ARM 2.8 with framed `ASND`, continues mouse service while the ADC listener runs, consumes `EVT|ASND|DETECTED/TIMEOUT`, and feeds detections directly into `abvm_sound_detected()`. Light descriptors contain the BH1750 lux range, stable duration, and high/low-resolution mode. The native I2C0 actor on GP20/GP21 samples without sleeping, requires an uninterrupted in-range window, and resumes the exact VM lane through `abvm_light_detected()`. Missing sensors fail closed instead of skipping a guard.
 
 The same native BH1750 actor serves read-only `LUX?` telemetry and asynchronous `LCAL|ms` calibration. Calibration accumulates min/max/average in fixed state while USB, HID, ARM UART, buttons, and the VM continue to run. Pause/Stop/route boundaries cancel active watches; ARM sound is additionally cancelled through framed `HALT`.
+
+During a running dual-sensor Guard, two seconds of stable, uniquely matched
+BH1750 readings may supervise both photocell centers. Existing photocell
+centers move by at most eight ADC counts per accepted window; uncalibrated
+centers initialize from its medians. Both channels update atomically, photo
+tolerances remain unchanged, and a duplicate two-channel fingerprint is
+rejected. If sensor 1 drifts, sensor 2 can justify a bounded correction only
+when its own projection uniquely identifies a profile and both photocells
+confirm it; this moves only sensor 1's derived center, by at most 0.8 Lux per
+window. These learned centers stay in RAM until Guard stops, when the firmware
+persists them to calibration flash.
 
 Classroom direct-run diagnostics retain bounded compatibility commands:
 `SETRES|w,h` is acknowledged as metadata because Native mouse movement is

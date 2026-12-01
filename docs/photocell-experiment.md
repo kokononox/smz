@@ -49,17 +49,40 @@ subsequent captures.
   calibration is not rejected merely because the primary sensors are
   ambiguous.
 - At runtime, the two BH1750 readings form the primary candidate set. A single
-  matching profile wins without consulting the LDRs. If multiple BH1750
-  profiles match, both fresh photocell readings may narrow only that candidate
-  set; every remaining candidate must have both LDRs calibrated, and exactly
-  one must match both photocell ranges. If no BH1750 profile matches, the
-  photocells cannot invent one. Missing, stale, incomplete, or disagreeing
-  photocell evidence leaves the result unresolved; one LDR alone never
-  resolves ambiguity.
+  matching profile wins without consulting the LDRs. If multiple profiles
+  match, both fresh photocell readings may narrow only that candidate set;
+  every remaining candidate must have both LDRs calibrated, and exactly one
+  must match both photocell ranges.
+- If sensor 1 has drifted outside or across the pair candidates, the projected
+  sensor-2 reading may recover a state only when it independently identifies
+  exactly one calibrated profile and both fresh photocells confirm that same
+  profile. Photocells alone, or a sensor-2 value shared by multiple projected
+  profiles, cannot invent a state. Missing, stale, incomplete, or disagreeing
+  evidence remains unresolved; one LDR alone never resolves ambiguity.
+- While Guard remains on a state uniquely identified by both BH1750 sensors,
+  a stable two-second window may supervise both photocell centers. New centers
+  initialize from the window median; existing centers move gradually by at
+  most 8 ADC counts per accepted window. The two photocells are updated
+  together, their tolerances stay fixed, and an update that would make their
+  complete two-channel fingerprints identical is rejected.
+- When sensor 1 is recovered through unique sensor-2 evidence plus both
+  photocells, a stable two-second window nudges only sensor 1's projected
+  center by at most 0.8 Lux; sensor 2's center and all tolerances stay fixed.
+  Updates are held in RAM during Guard and persisted only after Guard stops.
 
 ## Acceptance boundary
 
-Host-side tests cover dual-channel telemetry, paired manual capture, and joint
-adjudication (including disagreement, missing input, and BH1750 precedence).
-The second-channel wiring, divider noise, and usefulness for separating any of
-the nine positions still require measurement on the actual Pico and LDRs.
+Host-side tests cover dual-channel telemetry, paired manual capture, joint
+adjudication (including disagreement, missing input, BH1750 precedence, and
+sensor-1 rescue), supervised center learning, bounded drift correction, and
+deferred persistence. The second-channel wiring, divider noise, and usefulness
+for separating any of the nine positions still require measurement on the
+actual Pico and LDRs.
+
+## Pico key punctuation
+
+Native `Keystroke`, `KeyDown`, and `KeyUp` commands accept the selected comma,
+hyphen, period, slash, semicolon, equals sign, square brackets, backslash,
+apostrophe, and colon. Colon is sent as Shift+Semicolon on a US HID layout.
+The curly apostrophe option (`’`) aliases the physical apostrophe key; USB HID
+does not emit the Unicode right-single-quotation-mark character itself.

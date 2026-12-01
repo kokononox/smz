@@ -90,6 +90,12 @@ int main(int argc,char **argv) {
                 "second-photocell profile calibration"))return 1;
     if(!require(make_pair_profiles_ambiguous(),
                 "overlapping BH1750 candidates are stored"))return 1;
+    if(!require(!guard_runtime_profile_matches_unique_pair(
+                    1u,957u,1043u)&&
+                guard_runtime_profile_matches_unique_pair(
+                    1u,950u,1050u),
+                "pair uniqueness distinguishes overlap from a single match"))
+        return 1;
     if(!require(guard_runtime_start(0u),"runtime starts with fresh pair"))
         return 1;
     pair_snapshot.primary_lux_tenths=957u;
@@ -187,6 +193,38 @@ int main(int argc,char **argv) {
                 event.profile_id==1u,
                 "unique dual-sensor result ignores conflicting photocells"))
         return 1;
+
+    /* Sensor 2 may rescue a drifted sensor 1 only when its projected BH
+     * candidate is unique and both photocells confirm that same profile. */
+    guard_runtime_stop();
+    photocell1_sample=1000u;photocell2_sample=2000u;
+    photocell1_age=photocell2_age=0u;
+    if(!require(guard_runtime_start(90u),
+                "runtime starts before sensor-1 rescue"))return 1;
+    guard_runtime_observe_pair_with_photocells(
+        &vm,1250u,1070u,true,1000u,true,2000u,91u);
+    if(!require(guard_runtime_take_event(&event)&&
+                event.type==GUARD_EVENT_STATE&&event.profile_id==1u,
+                "secondary sensor plus both photocells rescues state"))
+        return 1;
+    guard_runtime_stop();
+    if(!require(guard_runtime_start(92u),
+                "runtime restarts for missing secondary candidate"))return 1;
+    guard_runtime_observe_pair_with_photocells(
+        &vm,1250u,1250u,true,1000u,true,2000u,93u);
+    if(!require(!guard_runtime_take_event(&event)&&
+                guard_runtime_active_profile()==0u,
+                "photocells cannot rescue without secondary BH evidence"))
+        return 1;
+    uint16_t pair_centers1[9]={1200u};
+    uint16_t pair_centers2[9]={2000u};
+    if(!require(guard_runtime_set_profile_photocell_pair_centers_mask(
+                    0x0001u,pair_centers1,pair_centers2),
+                "overlap in only one photocell remains allowed"))return 1;
+    pair_centers2[0]=2200u;
+    if(!require(!guard_runtime_set_profile_photocell_pair_centers_mask(
+                    0x0001u,pair_centers1,pair_centers2),
+                "identical two-photocell fingerprints are rejected"))return 1;
     free(image);
     puts("ABVM photocell ambiguity and overlap-split contracts passed");
     return 0;

@@ -61,8 +61,14 @@ bool guard_runtime_get_profile_pair_calibration(uint8_t profile_id,
     int32_t *difference_center_tenths, uint32_t *difference_tolerance_tenths);
 bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
     uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
+bool guard_runtime_get_profile_photocell_pair_calibration(uint8_t profile_id,
+    uint16_t *adc1_center, uint16_t *adc1_tolerance, bool *adc1_calibrated,
+    uint16_t *adc2_center, uint16_t *adc2_tolerance, bool *adc2_calibrated);
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask, const uint16_t adc_centers[9]);
+bool guard_runtime_set_profile_photocell_pair_centers_mask(
+    uint16_t update_mask, const uint16_t adc1_centers[9],
+    const uint16_t adc2_centers[9]);
 bool guard_runtime_set_profile_photocell_tolerances_mask(
     uint16_t update_mask, const uint16_t adc_tolerances[9]);
 bool guard_runtime_set_profile_photocell2_calibrations_mask(
@@ -127,6 +133,12 @@ bool guard_runtime_profile_matches(uint8_t profile_id, uint32_t lux_tenths);
 bool guard_runtime_profile_matches_pair(uint8_t profile_id,
                                         uint32_t lux1_tenths,
                                         uint32_t lux2_tenths);
+bool guard_runtime_profile_matches_unique_pair(uint8_t profile_id,
+                                               uint32_t lux1_tenths,
+                                               uint32_t lux2_tenths);
+bool guard_runtime_profile_matches_secondary_with_photocells(
+    uint8_t profile_id, uint32_t lux2_tenths,
+    uint16_t photocell1_adc, uint16_t photocell2_adc);
 bool guard_runtime_set_profile_range(uint8_t profile_id, uint32_t low_tenths, uint32_t high_tenths);
 
 #endif

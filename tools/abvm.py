@@ -323,7 +323,18 @@ def ordered(a: Any, b: Any, da: int = 0, db: int = 0) -> tuple[int, int]:
 
 
 def vk(value: Any) -> int:
-    text = str(value or "").strip().upper()
+    raw = str(value or "").strip()
+    # Classroom Studio stores the selected printable key, not only its
+    # Windows VK name. Keep this map aligned with the Pico HID actor.
+    punctuation = {
+        ",": 188, "-": 189, ".": 190, "/": 191, ";": 186, "=": 187,
+        "[": 219, "]": 221, "\\": 220, "'": 222, "’": 222,
+        # Private ABVM VK: a selected colon is Shift+Semicolon on US HID.
+        ":": 0xF0,
+    }
+    if raw in punctuation:
+        return punctuation[raw]
+    text = raw.upper()
     aliases = {
         "ENTER": 13, "RETURN": 13, "ESC": 27, "ESCAPE": 27,
         "BACKSPACE": 8, "TAB": 9, "SPACE": 32,

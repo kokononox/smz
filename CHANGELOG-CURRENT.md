@@ -1,3 +1,24 @@
+## Native Pico punctuation and supervised optical recalibration
+
+The Studio key picker’s punctuation choices now compile into Native UF2
+`Keystroke`, `KeyDown`, and `KeyUp` instructions and map to Pico HID usages.
+Colon maps to Shift+Semicolon; the curly apostrophe is an alias for the
+physical apostrophe key, not Unicode text.
+
+Dual-sensor Guard can recover a drifted sensor 1 only when sensor 2’s projected
+BH1750 signature uniquely identifies one profile and both photocells confirm
+it. A stable two-second window then nudges only sensor 1’s center, by at most
+0.8 Lux. Separately, a uniquely matched BH1750 pair supervises both photocell
+centers: an uncalibrated pair initializes from stable medians, while existing
+centers move by at most eight ADC counts per accepted window. Pair updates are
+atomic; tolerances remain fixed, duplicate photocell fingerprints are refused,
+and pending changes persist only after Guard stops.
+
+Host smoke coverage now exercises punctuation compilation and emitted HID
+reports, sensor-2/photocell rescue, bounded sensor-1 correction, supervised
+photocell learning, and deferred persistence. Hardware behavior still needs
+acceptance on the target Pico and actual LDR wiring.
+
 ## Build {{BUILD_NUMBER}} — Classroom Studio dual-sensor tolerance controls
 
 **Previous build:** `classroom-current-11`; this update fixes stale profile-row refresh after applying calibration and preserves canonical board IDs during sparse dual-profile sync.

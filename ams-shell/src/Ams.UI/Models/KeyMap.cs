@@ -34,7 +34,11 @@ public static class KeyMap
         for (int i = 0; i <= 9; i++) d["NUMPAD" + i] = 96 + i;        // 96-105
         d[","] = 188; d["-"] = 189; d["."] = 190; d["/"] = 191;
         d[";"] = 186; d["="] = 187; d["["] = 219; d["]"] = 221;
-        d["\\"] = 220; d["'"] = 222; d["`"] = 192;
+        // Curly quote aliases the physical apostrophe key. Colon has no
+        // standalone Windows VK; Native UF2 preserves the authored symbol and
+        // compiles it to Shift+Semicolon in the Pico HID actor.
+        d["\\"] = 220; d["'"] = 222; d["’"] = 222; d[":"] = 186;
+        d["`"] = 192;
         return d;
     }
 }
