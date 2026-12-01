@@ -44,12 +44,18 @@ profile's existing LDR1 tolerance and retains its own saved tolerance on
 subsequent captures.
 - Calibration completion reports `photocell-adc` / `photocell-tolerance` and
 `photocell2-adc` / `photocell2-tolerance` separately.
-- During operation, a unique BH1750-pair match always wins. Only if the pair
-has no unique profile may the two photocells adjudicate: both samples must be
-fresh; all nine profiles must be calibrated for both LDRs, and both windows
-must select the same unique profile. A missing, stale, incomplete, or
-disagreeing photocell means there is no photocell-based decision; one LDR
-alone never resolves ambiguity.
+- An on-device calibration stores the measured BH1750-pair center even when
+  its M/Δ ellipse overlaps another profile. The overlap is retained as data;
+  calibration is not rejected merely because the primary sensors are
+  ambiguous.
+- At runtime, the two BH1750 readings form the primary candidate set. A single
+  matching profile wins without consulting the LDRs. If multiple BH1750
+  profiles match, both fresh photocell readings may narrow only that candidate
+  set; every remaining candidate must have both LDRs calibrated, and exactly
+  one must match both photocell ranges. If no BH1750 profile matches, the
+  photocells cannot invent one. Missing, stale, incomplete, or disagreeing
+  photocell evidence leaves the result unresolved; one LDR alone never
+  resolves ambiguity.
 
 ## Acceptance boundary
 

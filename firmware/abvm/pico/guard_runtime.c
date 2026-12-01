@@ -228,6 +228,27 @@ static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
     if (matches_out) *matches_out = matches;
     return matches == 1u ? match : NULL;
 }
+static uint16_t dual_pair_candidate_mask(uint32_t lux1_tenths,
+                                         uint32_t lux2_tenths) {
+    uint16_t candidates = 0u;
+    for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i)
+        if (inside_dual(&guard.profiles[i], lux1_tenths, lux2_tenths, false))
+            candidates |= (uint16_t)(1u << i);
+    return candidates;
+}
+static uint8_t candidate_count(uint16_t candidates) {
+    uint8_t count = 0u;
+    for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i)
+        if (candidates & (uint16_t)(1u << i)) ++count;
+    return count;
+}
+static GuardProfile *single_candidate(uint16_t candidates) {
+    if (candidate_count(candidates) != 1u) return NULL;
+    for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i)
+        if (candidates & (uint16_t)(1u << i))
+            return &guard.profiles[i];
+    return NULL;
+}
 static void fit_photocell_ranges(bool second) {
     uint8_t order[GUARD_PROFILE_COUNT];
     uint8_t count=0u;
@@ -285,18 +306,25 @@ static void fit_photocell_ranges(bool second) {
     }
 }
 static GuardProfile *unique_dual_photocell_match(
-    uint16_t adc1,uint16_t adc2,uint8_t *matches_out) {
+    uint16_t adc1,uint16_t adc2,uint16_t candidates,
+    uint8_t *matches_out) {
     GuardProfile *match=NULL;
     uint8_t matches=0u;
-    /* Without calibration for every possible profile, an uncalibrated profile
-     * could also match; fail closed rather than calling a partial set unique. */
+    /* LDRs may only narrow a non-empty BH1750 candidate set. If any remaining
+     * candidate lacks either LDR calibration, do not silently drop it. */
+    if(!candidates) {
+        if(matches_out)*matches_out=0u;
+        return NULL;
+    }
     for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i)
-        if(!guard.profiles[i].photocell_calibrated||
-           !guard.profiles[i].photocell2_calibrated) {
+        if((candidates&(uint16_t)(1u<<i))&&
+           (!guard.profiles[i].photocell_calibrated||
+            !guard.profiles[i].photocell2_calibrated)) {
             if(matches_out)*matches_out=0u;
             return NULL;
         }
     for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        if(!(candidates&(uint16_t)(1u<<i)))continue;
         GuardProfile *profile=&guard.profiles[i];
         if(adc1>=profile->photocell_low&&adc1<=profile->photocell_high&&
            adc2>=profile->photocell2_low&&adc2<=profile->photocell2_high) {
@@ -311,21 +339,24 @@ static GuardProfile *unique_pair_or_photocell_match(
     uint32_t lux,uint32_t lux1_tenths,uint32_t lux2_tenths,
     bool photocell1_valid,uint16_t photocell1_adc,
     bool photocell2_valid,uint16_t photocell2_adc,uint8_t *matches_out) {
-    uint8_t matches=0u;
-    GuardProfile *match=unique_match(lux,lux1_tenths,lux2_tenths,true,&matches);
+    (void)lux;
+    uint16_t candidates=dual_pair_candidate_mask(lux1_tenths,lux2_tenths);
+    uint8_t matches=candidate_count(candidates);
+    GuardProfile *match=single_candidate(candidates);
     if(matches==1u) {
         if(matches_out)*matches_out=1u;
         return match;
     }
-    if(guard.photocell_experiment&&photocell1_valid&&photocell2_valid) {
+    /* A no-match BH1750 reading is unknown, not a photocell fallback case. */
+    if(matches>1u&&guard.photocell_experiment&&
+       photocell1_valid&&photocell2_valid) {
         uint8_t photo_matches=0u;
         GuardProfile *photo=unique_dual_photocell_match(
-            photocell1_adc,photocell2_adc,&photo_matches);
+            photocell1_adc,photocell2_adc,candidates,&photo_matches);
         if(photo_matches==1u) {
             if(matches_out)*matches_out=1u;
             return photo;
         }
-        if(matches==0u&&photo_matches>1u)matches=photo_matches;
     }
     if(matches_out)*matches_out=matches;
     return NULL;
@@ -453,7 +484,7 @@ bool guard_runtime_validate_profile_pair_centers_mask(uint16_t calibrated_mask,
         calibrated_mask, mean_centers, mean_tolerances, difference_centers,
         difference_tolerances);
 }
-bool guard_runtime_validate_profile_pair_calibrations_mask(
+bool guard_runtime_validate_profile_pair_calibration_values_mask(
     uint16_t calibrated_mask,
     const uint32_t mean_centers[GUARD_PROFILE_COUNT],
     const uint32_t mean_tolerances[GUARD_PROFILE_COUNT],
@@ -472,6 +503,18 @@ bool guard_runtime_validate_profile_pair_calibrations_mask(
             difference_tolerances[i] > 10000000u)
             return false;
     }
+    return true;
+}
+bool guard_runtime_validate_profile_pair_calibrations_mask(
+    uint16_t calibrated_mask,
+    const uint32_t mean_centers[GUARD_PROFILE_COUNT],
+    const uint32_t mean_tolerances[GUARD_PROFILE_COUNT],
+    const int32_t difference_centers[GUARD_PROFILE_COUNT],
+    const uint32_t difference_tolerances[GUARD_PROFILE_COUNT]) {
+    if (!guard_runtime_validate_profile_pair_calibration_values_mask(
+            calibrated_mask, mean_centers, mean_tolerances,
+            difference_centers, difference_tolerances))
+        return false;
     for (uint8_t i = 0; i < GUARD_PROFILE_COUNT; ++i) {
         if (!(calibrated_mask & (uint16_t)(1u << i))) continue;
         for (uint8_t j = (uint8_t)(i + 1u); j < GUARD_PROFILE_COUNT; ++j) {
@@ -534,7 +577,9 @@ bool guard_runtime_set_profile_pair_calibrations_mask(
         return false;
     uint16_t calibrated_mask =
         (uint16_t)(guard_runtime_dual_calibration_mask() | update_mask);
-    if (!guard_runtime_validate_profile_pair_calibrations_mask(
+    /* Keep measured/imported overlaps. The classifier treats them as multiple
+     * primary candidates; it never lets the LDRs select outside that set. */
+    if (!guard_runtime_validate_profile_pair_calibration_values_mask(
             calibrated_mask, mean_centers, mean_tolerances,
             difference_centers, difference_tolerances))
         return false;
@@ -1320,25 +1365,16 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
     }
     GuardProfile *active = profile_by_id(guard.active);
     uint8_t matches = 0u;
-    GuardProfile *match = unique_match(
-        lux,lux1_tenths,lux2_tenths,dual,&matches);
+    GuardProfile *match = dual
+        ?unique_pair_or_photocell_match(lux,lux1_tenths,lux2_tenths,
+            photocell1_valid,photocell1_adc,photocell2_valid,
+            photocell2_adc,&matches)
+        :unique_match(lux,lux1_tenths,lux2_tenths,false,&matches);
     if (matches != 1u) {
         if (active && inside(active,lux,lux1_tenths,lux2_tenths,
                              dual,true)) {
             guard.candidate = 0u;
             return;
-        }
-        if(dual&&guard.photocell_experiment&&photocell1_valid&&
-           photocell2_valid) {
-            uint8_t photo_matches=0u;
-            GuardProfile *photo=unique_dual_photocell_match(
-                photocell1_adc,photocell2_adc,&photo_matches);
-            if(photo_matches==1u) {
-                match=photo;
-                matches=1u;
-            } else if(matches==0u&&photo_matches>1u) {
-                matches=photo_matches;
-            }
         }
     }
     if (matches != 1u) {

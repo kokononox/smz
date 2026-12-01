@@ -509,39 +509,39 @@ static bool fit_and_save_light(uint32_t center,uint32_t low,uint32_t high,
 }
 static bool save_dual_light(const LightCalibrationResult *result){
     uint8_t selected=(uint8_t)(cal.profile-1u);
-    uint32_t previous_mean,mean_tolerance;
-    int32_t previous_difference;
-    uint32_t difference_tolerance;
-    if(!guard_runtime_get_profile_pair_calibration(cal.profile,&previous_mean,
-           &mean_tolerance,&previous_difference,&difference_tolerance)){
-        emit("ERR|CAL|DUAL-PROFILE|id=%s",guard_runtime_profile_name(cal.profile));
-        return false;
-    }
-    /* Keep the project's two-axis tolerance ellipse, and move only its measured
-     * center. The runtime rejects centers that would remove the 1 Lux clearance. */
-    if(!guard_runtime_validate_profile_pair_center(cal.profile,
-            result->mean_center_half_tenths,
-            result->difference_center_tenths)){
-        emit("ERR|CAL|DUAL-FIT|id=%s|reason=centers-too-close",
+    uint32_t means[LIGHT_PROFILE_COUNT];
+    uint32_t mean_tolerances[LIGHT_PROFILE_COUNT];
+    int32_t differences[LIGHT_PROFILE_COUNT];
+    uint32_t difference_tolerances[LIGHT_PROFILE_COUNT];
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)
+        if(!guard_runtime_get_profile_pair_calibration((uint8_t)(i+1u),
+                &means[i],&mean_tolerances[i],&differences[i],
+                &difference_tolerances[i])){
+            emit("ERR|CAL|DUAL-PROFILE|id=%s",
+                 guard_runtime_profile_name(cal.profile));
+            return false;
+        }
+    means[selected]=result->mean_center_half_tenths;
+    differences[selected]=result->difference_center_tenths;
+    uint16_t update_mask=(uint16_t)(1u<<selected);
+    uint16_t calibrated_mask=(uint16_t)(
+        guard_runtime_dual_calibration_mask()|update_mask);
+    if(!guard_runtime_validate_profile_pair_calibration_values_mask(
+            calibrated_mask,means,mean_tolerances,differences,
+            difference_tolerances)){
+        emit("ERR|CAL|DUAL-FIT|id=%s|reason=out-of-range",
              guard_runtime_profile_name(cal.profile));
         return false;
     }
-    uint32_t means[LIGHT_PROFILE_COUNT]={0};
-    uint32_t mean_tolerances[LIGHT_PROFILE_COUNT]={0};
-    int32_t differences[LIGHT_PROFILE_COUNT]={0};
-    uint32_t difference_tolerances[LIGHT_PROFILE_COUNT]={0};
-    means[selected]=result->mean_center_half_tenths;
-    mean_tolerances[selected]=mean_tolerance;
-    differences[selected]=result->difference_center_tenths;
-    difference_tolerances[selected]=difference_tolerance;
     if(!calibration_store_dual_light_sync((uint16_t)(1u<<selected),means,
             mean_tolerances,differences,difference_tolerances)){
         emit("ERR|CAL|SAVE|kind=light|id=%s",guard_runtime_profile_name(cal.profile));
         return false;
     }
-    if(!guard_runtime_set_profile_pair_centers(cal.profile,
-            result->mean_center_half_tenths,
-            result->difference_center_tenths)){
+    /* Keep the measured center even when the BH1750 pair overlaps another
+     * profile. Runtime adjudication will use the LDRs only among BH matches. */
+    if(!guard_runtime_set_profile_pair_calibrations_mask(update_mask,means,
+            mean_tolerances,differences,difference_tolerances)){
         emit("ERR|CAL|DUAL-STATE|id=%s",guard_runtime_profile_name(cal.profile));
         return false;
     }
@@ -601,8 +601,8 @@ static bool save_dual_light(const LightCalibrationResult *result){
          (unsigned long)(((result->mean_center_half_tenths+1u)/2u)/10u),
          (unsigned long)(((result->mean_center_half_tenths+1u)/2u)%10u),
          (long)result->difference_center_tenths,
-         (unsigned long)mean_tolerance,
-         (unsigned long)difference_tolerance,
+         (unsigned long)mean_tolerances[selected],
+         (unsigned long)difference_tolerances[selected],
          photocell_calibrated?1u:0u,
          (unsigned)photocell_center,(unsigned)photocell_tolerance,
          photocell2_calibrated?1u:0u,

@@ -30,6 +30,11 @@ bool photocell_sensor_latest(uint16_t *adc_raw,uint32_t *millivolts,
     (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;
     return false;
 }
+bool photocell_sensor_latest_second(uint16_t *adc_raw,uint32_t *millivolts,
+                                    uint32_t *age_ms,uint32_t now) {
+    (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;
+    return false;
+}
 
 int main(int argc,char **argv) {
     if(argc!=2)return 2;
@@ -110,8 +115,14 @@ int main(int argc,char **argv) {
     if(!require(guard_runtime_get_profile_pair_calibration(2u,&other_mean,
                  &other_mean_tolerance,&other_difference,
                  &other_difference_tolerance),"second profile metadata")||
-       !require(!guard_runtime_set_profile_pair_centers(1u,other_mean,
-                 other_difference),"overlapping paired centers rejected")||
+       !require(!guard_runtime_validate_profile_pair_center(1u,other_mean,
+                 other_difference),
+                "strict drift validation still detects overlap"))
+        return 1;
+    means[0]=other_mean;
+    differences[0]=other_difference;
+    if(!require(guard_runtime_set_profile_pair_centers_mask(1u,means,
+                 differences),"manual paired calibration may overlap")||
        !require(guard_runtime_set_profile_pair_centers(1u,mean_center,
                  difference_center),"original paired center remains valid"))
         return 1;
@@ -134,12 +145,15 @@ int main(int argc,char **argv) {
         return 1;
     batch_means[1]=batch_means[0];
     batch_differences[1]=batch_differences[0];
-    if(!require(!guard_runtime_set_profile_pair_centers_batch(batch_means,
-                 batch_differences),"overlapping paired batch rejected")||
+    if(!require(!guard_runtime_validate_profile_pair_centers(batch_means,
+                 batch_differences),
+                "strict clearance check reports overlap")||
+       !require(guard_runtime_set_profile_pair_centers_batch(batch_means,
+                 batch_differences),"overlapping saved calibration is accepted")||
        !require(guard_runtime_get_profile_pair_calibration(1u,&mean_center,
                  &mean_tolerance,&difference_center,&difference_tolerance)&&
                  mean_center==saved_means[0]+100u,
-                "rejected batch leaves active profiles unchanged"))
+                "overlap update keeps calibrated centers"))
         return 1;
     if(!require(guard_runtime_set_profile_pair_centers_batch(saved_means,
                  saved_differences),"paired batch restores original centers"))

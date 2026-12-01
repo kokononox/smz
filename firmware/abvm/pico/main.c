@@ -768,7 +768,7 @@ static void set_dual_light_sync(char *p){
     }
     uint16_t calibrated_mask=(uint16_t)(
         guard_runtime_dual_calibration_mask()|mask);
-    if(!guard_runtime_validate_profile_pair_calibrations_mask(
+    if(!guard_runtime_validate_profile_pair_calibration_values_mask(
            calibrated_mask,means,mean_tolerances,differences,
            difference_tolerances)){
         printf("ERR|FIT|CALSYNC|DUAL\n");return;
@@ -1657,7 +1657,7 @@ static void service_light(uint32_t now) {
         guard_runtime_stop(); abvm_stop(&vm, now);
     }
     calibration_runtime_service(now);
-    char calibration_event[256];
+    char calibration_event[512];
     if (calibration_runtime_take_event(calibration_event,sizeof(calibration_event))) {
         printf("%s\n",calibration_event);
         service_calibration_cue(calibration_event, now);

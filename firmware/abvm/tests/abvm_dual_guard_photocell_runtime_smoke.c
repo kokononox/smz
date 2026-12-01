@@ -43,6 +43,22 @@ static int require(bool condition,const char *message) {
     return condition;
 }
 
+static bool make_pair_profiles_ambiguous(void) {
+    uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
+    int32_t differences[9];
+    for(uint8_t i=1u;i<=9u;++i)
+        if(!guard_runtime_get_profile_pair_calibration(i,&means[i-1u],
+                &mean_tolerances[i-1u],&differences[i-1u],
+                &difference_tolerances[i-1u]))
+            return false;
+    /* P1 and P2 overlap in the joint BH1750 signature, but remain distinct
+     * in their LDR centers. P3 is intentionally outside this candidate set. */
+    means[1]=means[0];
+    differences[1]=70;
+    return guard_runtime_set_profile_pair_calibrations_mask(
+        0x01ffu,means,mean_tolerances,differences,difference_tolerances);
+}
+
 int main(int argc,char **argv) {
     if(argc!=2)return 2;
     FILE *file=fopen(argv[1],"rb");
@@ -72,27 +88,32 @@ int main(int argc,char **argv) {
     if(!require(guard_runtime_set_profile_photocell2_calibrations_mask(
                     0x01ffu,centers2,tolerances2),
                 "second-photocell profile calibration"))return 1;
+    if(!require(make_pair_profiles_ambiguous(),
+                "overlapping BH1750 candidates are stored"))return 1;
     if(!require(guard_runtime_start(0u),"runtime starts with fresh pair"))
         return 1;
-    pair_snapshot.primary_lux_tenths=1250u;
-    pair_snapshot.secondary_lux_tenths=1250u;
+    pair_snapshot.primary_lux_tenths=957u;
+    pair_snapshot.secondary_lux_tenths=1043u;
     photocell1_sample_valid=photocell2_sample_valid=true;
     photocell1_sample=1100u;photocell2_sample=2100u;
     photocell1_age=photocell2_age=0u;
 
-    /* BH1750s have no unique result at 125 Lux. All nine profiles are
-     * calibrated independently for both LDRs; adjacent splits are 1100/1101
-     * and 2100/2101. Both windows must select the same unique profile. */
+    /* Both BH1750 profiles remain candidates. The paired LDR ranges split
+     * 1100/1101 and 2100/2101, so only P1 fits the first pair. */
     guard_runtime_service(&vm,10u);
     GuardRuntimeEvent event;
     if(!require(guard_runtime_take_event(&event)&&event.type==GUARD_EVENT_STATE&&
-                event.profile_id==1u,"both photocells agree on the lower profile"))
+                event.profile_id==1u,
+                "photocells select one of the BH1750 candidates"))
         return 1;
 
+    pair_snapshot.primary_lux_tenths=957u;
+    pair_snapshot.secondary_lux_tenths=1043u;
     photocell1_sample=1101u;photocell2_sample=2101u;
     guard_runtime_service(&vm,20u);
     if(!require(guard_runtime_take_event(&event)&&event.type==GUARD_EVENT_STATE&&
-                event.profile_id==2u,"both photocells agree on the adjacent profile"))
+                event.profile_id==2u,
+                "photocells select the other BH1750 candidate"))
         return 1;
 
     guard_runtime_stop();
@@ -108,10 +129,15 @@ int main(int argc,char **argv) {
     guard_runtime_stop();
     photocell1_sample_valid=photocell2_sample_valid=false;
     if(!require(guard_runtime_init(&vm),"runtime reinitializes without LDR2 data")||
+       !require(make_pair_profiles_ambiguous(),
+                "overlapping BH1750 candidates restore")||
+       !require(guard_runtime_set_profile_photocell2_calibrations_mask(
+                    0x0001u,centers2,tolerances2),
+                "only one remaining BH candidate has LDR2 calibration")||
        !require(guard_runtime_start(30u),"runtime starts before full LDR2 calibration"))
         return 1;
     guard_runtime_observe_pair_with_photocells(
-        &vm,1250u,1250u,true,1100u,true,2100u,35u);
+        &vm,957u,1043u,true,1100u,true,2100u,35u);
     if(!require(!guard_runtime_take_event(&event),
                 "partial LDR2 calibration cannot claim a unique profile"))return 1;
     if(!require(guard_runtime_set_profile_photocell2_calibrations_mask(
@@ -121,13 +147,33 @@ int main(int argc,char **argv) {
     if(!require(guard_runtime_start(40u),"runtime restarts for disagreement"))
         return 1;
     guard_runtime_observe_pair_with_photocells(
-        &vm,1250u,1250u,true,1100u,true,2101u,50u);
+        &vm,957u,1043u,true,1100u,true,2101u,50u);
     if(!require(!guard_runtime_take_event(&event),
                 "disagreeing photocells cannot adjudicate"))return 1;
     guard_runtime_observe_pair_with_photocells(
-        &vm,1250u,1250u,true,1100u,false,0u,60u);
+        &vm,957u,1043u,true,1100u,false,0u,60u);
     if(!require(!guard_runtime_take_event(&event),
                 "one missing photocell cannot adjudicate"))return 1;
+
+    /* A photocell signature for P3 cannot escape the BH1750 P1/P2 set. */
+    guard_runtime_stop();
+    if(!require(guard_runtime_start(65u),
+                "runtime restarts for candidate restriction"))return 1;
+    guard_runtime_observe_pair_with_photocells(
+        &vm,957u,1043u,true,1600u,true,2400u,66u);
+    if(!require(!guard_runtime_take_event(&event)&&
+                guard_runtime_active_profile()==0u,
+                "photocells cannot choose outside BH1750 candidates"))return 1;
+
+    /* With no BH1750 candidate, even a perfect photocell match is not enough. */
+    guard_runtime_stop();
+    if(!require(guard_runtime_start(68u),
+                "runtime restarts for BH1750 no-match"))return 1;
+    guard_runtime_observe_pair_with_photocells(
+        &vm,1250u,1250u,true,1000u,true,2000u,69u);
+    if(!require(!guard_runtime_take_event(&event)&&
+                guard_runtime_active_profile()==0u,
+                "photocells cannot invent a missing BH1750 candidate"))return 1;
 
     /* A unique BH1750 result still wins even when both photocells indicate P2. */
     guard_runtime_stop();
