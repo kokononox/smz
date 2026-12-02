@@ -26,6 +26,9 @@
 #define PHOTO_INITIAL_MAX_P80 30u
 #define PHOTO_LEARN_MAX_STEP 8
 #define AXIS_LEARN_MAX_STEP 10
+#ifndef ABVM_ALPHA_MODE
+#define ABVM_ALPHA_MODE 0
+#endif
 /*
  * Persistent profile IDs stay ABI-stable. The physical calibration selector
  * has its own user-facing order so the four classifiers after Game are:
@@ -76,6 +79,8 @@ static AdaptiveCapture secondary_learning;
 static uint16_t photocell_pending_mask;
 static bool photocell_persist_attempted;
 static uint32_t photocell_last_persist_at;
+static uint16_t alpha_primary_recovery_latch;
+static uint16_t alpha_secondary_recovery_latch;
 
 static void reset_drift_capture(void) {
     memset(&drift, 0, sizeof(drift));
@@ -408,6 +413,111 @@ static void apply_axis_recovery_capture(const AdaptiveCapture *capture,
     drift_pending_mask|=mask;
 }
 
+/*
+ * Alpha is the temporary no-photocell build.  If one axis no longer maps
+ * uniquely while the other independently identifies the active profile,
+ * replace only the ambiguous axis center with this fresh sample.  The paired
+ * tolerance ellipse and the healthy axis center are preserved.  Persistence
+ * remains deferred until Guard stops, avoiding flash writes in the live loop.
+ */
+static bool apply_alpha_axis_recovery(uint8_t profile,uint32_t lux1,
+                                      uint32_t lux2,bool secondary_recovery) {
+    if(profile<1u||profile>LIGHT_PROFILE_COUNT||
+       lux1>10000000u||lux2>10000000u)
+        return false;
+    uint32_t current_mean,mean_tolerance;
+    int32_t current_difference;
+    uint32_t difference_tolerance;
+    if(!guard_runtime_get_profile_pair_calibration(profile,&current_mean,
+            &mean_tolerance,&current_difference,&difference_tolerance))
+        return false;
+
+    int64_t current1_twice=(int64_t)current_mean-current_difference;
+    int64_t current2_twice=(int64_t)current_mean+current_difference;
+    if(current1_twice<0||current2_twice<0)return false;
+    int64_t current1=(current1_twice+1)/2;
+    int64_t current2=(current2_twice+1)/2;
+    int64_t next1=secondary_recovery?current1:(int64_t)lux1;
+    int64_t next2=secondary_recovery?(int64_t)lux2:current2;
+    int64_t next_mean=next1+next2;
+    int64_t next_difference=next2-next1;
+    if(next1<0||next1>10000000||next2<0||next2>10000000||
+       next_mean<0||next_mean>20000000||
+       next_difference<-10000000||next_difference>10000000)
+        return false;
+
+    uint32_t means[LIGHT_PROFILE_COUNT];
+    uint32_t mean_tolerances[LIGHT_PROFILE_COUNT];
+    int32_t differences[LIGHT_PROFILE_COUNT];
+    uint32_t difference_tolerances[LIGHT_PROFILE_COUNT];
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)
+        if(!guard_runtime_get_profile_pair_calibration((uint8_t)(i+1u),
+                &means[i],&mean_tolerances[i],&differences[i],
+                &difference_tolerances[i]))
+            return false;
+
+    uint8_t index=(uint8_t)(profile-1u);
+    means[index]=(uint32_t)next_mean;
+    differences[index]=(int32_t)next_difference;
+    uint16_t mask=(uint16_t)(1u<<index);
+    uint16_t calibrated_mask=(uint16_t)(
+        guard_runtime_dual_calibration_mask()|mask);
+    if(!guard_runtime_validate_profile_pair_calibration_values_mask(
+            calibrated_mask,means,mean_tolerances,differences,
+            difference_tolerances)||
+       !guard_runtime_set_profile_pair_calibrations_mask(mask,means,
+            mean_tolerances,differences,difference_tolerances))
+        return false;
+    drift_pending_mask|=mask;
+    return true;
+}
+
+static void collect_alpha_axis_recovery(uint32_t now) {
+    if(!guard_runtime_running()||guard_runtime_paused()||
+       !guard_runtime_dual_sensor_enabled()||cal.mode!=CAL_MODE_NONE||
+       light_sensor_calibration_active()) {
+        alpha_primary_recovery_latch=0u;
+        alpha_secondary_recovery_latch=0u;
+        return;
+    }
+    uint8_t profile=guard_runtime_active_profile();
+    if(profile<1u||profile>LIGHT_PROFILE_COUNT||
+       !guard_runtime_profile_pair_calibrated(profile)) {
+        alpha_primary_recovery_latch=0u;
+        alpha_secondary_recovery_latch=0u;
+        return;
+    }
+    LightSensorSnapshot light;
+    if(!light_sensor_latest_pair(&light,now)||!light.primary_valid||
+       !light.secondary_present||!light.secondary_valid||
+       light.primary_age_ms>1000u||light.secondary_age_ms>1000u)
+        return;
+    uint32_t skew=light.primary_age_ms>light.secondary_age_ms
+        ?light.primary_age_ms-light.secondary_age_ms
+        :light.secondary_age_ms-light.primary_age_ms;
+    if(skew>250u)return;
+
+    uint8_t primary=guard_runtime_unique_primary_profile(
+        light.primary_lux_tenths);
+    uint8_t secondary=guard_runtime_unique_secondary_profile(
+        light.secondary_lux_tenths);
+    uint16_t mask=(uint16_t)(1u<<(profile-1u));
+    if(primary==profile)alpha_primary_recovery_latch&=(uint16_t)~mask;
+    if(secondary==profile)alpha_secondary_recovery_latch&=(uint16_t)~mask;
+
+    if(primary==0u&&secondary==profile&&
+       !(alpha_primary_recovery_latch&mask)) {
+        if(apply_alpha_axis_recovery(profile,light.primary_lux_tenths,
+                                     light.secondary_lux_tenths,false))
+            alpha_primary_recovery_latch|=mask;
+    } else if(secondary==0u&&primary==profile&&
+              !(alpha_secondary_recovery_latch&mask)) {
+        if(apply_alpha_axis_recovery(profile,light.primary_lux_tenths,
+                                     light.secondary_lux_tenths,true))
+            alpha_secondary_recovery_latch|=mask;
+    }
+}
+
 static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
     uint8_t profile,uint32_t now,const uint32_t timestamps[4],
     const LightSensorSnapshot *light,uint16_t photocell1,uint16_t photocell2,
@@ -445,6 +555,10 @@ static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
 }
 
 static void collect_supervised_learning(uint32_t now) {
+    if(ABVM_ALPHA_MODE) {
+        collect_alpha_axis_recovery(now);
+        return;
+    }
     if(!guard_runtime_running()||guard_runtime_paused()||
        !guard_runtime_dual_sensor_enabled()||
        !guard_runtime_photocell_enabled()||cal.mode!=CAL_MODE_NONE||
@@ -730,7 +844,7 @@ static void apply_saved_light(void){
     for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i)
         (void)guard_runtime_set_profile_range((uint8_t)(i+1u),fitted_low[i],fitted_high[i]);
 }
-void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;calibration_store_init(vm);apply_saved_light();}
+void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;alpha_primary_recovery_latch=0u;alpha_secondary_recovery_latch=0u;calibration_store_init(vm);apply_saved_light();}
 bool calibration_runtime_active(void){return cal.mode!=CAL_MODE_NONE;}
 CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
