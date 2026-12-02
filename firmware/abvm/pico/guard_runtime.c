@@ -19,6 +19,9 @@
 #define GUARD_PROFILE_SIZE_V6 92u
 #define GUARD_PROFILE_SIZE_V8 96u
 #define GUARD_PHOTOCELL_ADC_MAX 4095u
+#ifndef ABVM_ALPHA_MODE
+#define ABVM_ALPHA_MODE 0
+#endif
 #define GUARD_BUZZER_CUE_COUNT 23u
 #define GUARD_BUZZER_CUE_SIZE 52u
 #define GUARD_PAIR_MAX_AGE_SKEW_MS 250u
@@ -949,7 +952,7 @@ bool guard_runtime_init(const AbvmVm *vm) {
         return false;
     guard.dual_sensor=version==GUARD_VERSION_V6||version==GUARD_VERSION_V7||
                       version==GUARD_VERSION_V8;
-    guard.photocell_experiment=version==GUARD_VERSION_V8;
+    guard.photocell_experiment=version==GUARD_VERSION_V8&&!ABVM_ALPHA_MODE;
     guard.sample_mode = payload[2];
     guard.watchdog_timeout_ms=version>=GUARD_VERSION_V3?
         (uint32_t)payload[3]*60000u:0u;
