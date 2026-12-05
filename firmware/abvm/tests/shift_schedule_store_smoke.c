@@ -73,6 +73,23 @@ static void load_v9(AbvmVm *vm){
  old.crc32=crc32_bytes(bytes,sizeof(bytes));
  memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
 }
+static void load_v12(AbvmVm *vm){
+ LegacyCalibrationRecordV12 old={0};old.magic=CAL_MAGIC;old.version=12;
+ old.size=sizeof(old.payload);old.sequence=70;
+ memcpy(old.payload.binding,vm->header.program_sha256,32);
+ old.payload.light_mask=1;old.payload.light_low[0]=80;old.payload.light_high[0]=120;
+ old.payload.photocell_center_mask=1u;old.payload.photocell_tolerance_mask=1u;
+ old.payload.photocell_adc_center[0]=1234u;
+ old.payload.photocell_adc_tolerance[0]=101u;
+ old.payload.photocell2_center_mask=1u;old.payload.photocell2_tolerance_mask=1u;
+ old.payload.photocell2_adc_center[0]=2345u;
+ old.payload.photocell2_adc_tolerance[0]=102u;
+ uint8_t bytes[sizeof(old.sequence)+sizeof(old.payload)];
+ memcpy(bytes,&old.sequence,sizeof(old.sequence));
+ memcpy(bytes+sizeof(old.sequence),&old.payload,sizeof(old.payload));
+ old.crc32=crc32_bytes(bytes,sizeof(bytes));
+ memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
+}
 int main(void){
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);memset(test_flash,255,PICO_FLASH_SIZE_BYTES);
  AbvmVm vm={0};memset(vm.header.program_sha256,0x11,32);load_v4(&vm);calibration_store_init(&vm);
@@ -180,5 +197,22 @@ int main(void){
  assert(calibration_store_dual_light_tolerance_get(
         1,&saved_mean_tolerance,&saved_difference_tolerance)&&
         saved_mean_tolerance==90u&&saved_difference_tolerance==50u);
+ memset(test_flash,255,PICO_FLASH_SIZE_BYTES);load_v12(&vm);
+ calibration_store_init(&vm);
+ uint16_t photo1=0u,photo2=0u,photo3=0u;
+ assert(calibration_store_photocell_center_get(1,&photo1)&&photo1==1234u);
+ assert(calibration_store_photocell2_center_get(1,&photo2)&&photo2==2345u);
+ assert(!calibration_store_photocell3_center_get(1,&photo3));
+ uint16_t c1[9]={1235u},t1[9]={103u},c2[9]={2346u},t2[9]={104u};
+ uint16_t c3[9]={3456u},t3[9]={105u};
+ assert(calibration_store_photocell_triple_sync(1u,c1,t1,c2,t2,c3,t3));
+ calibration_store_init(&vm);
+ assert(calibration_store_photocell_center_get(1,&photo1)&&photo1==1235u);
+ assert(calibration_store_photocell2_center_get(1,&photo2)&&photo2==2346u);
+ assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ assert(calibration_store_photocell3_tolerance_get(1,&photo3)&&photo3==105u);
+ c3[0]=4096u;
+ assert(!calibration_store_photocell_triple_sync(1u,c1,t1,c2,t2,c3,t3));
+ assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
  free(test_flash);puts("actual NVM migration, paired centers/tolerances, atomic save and rollback passed");return 0;
 }

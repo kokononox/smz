@@ -93,6 +93,7 @@ jobs:
           python firmware/abvm/tests/test_dual_guard.py
           python firmware/abvm/tests/test_light_range_fit.py
           python firmware/abvm/tests/test_abvm_shift_wake.py
+          python firmware/abvm/tests/test_shift_schedule.py
           cc -std=c11 -Wall -Wextra -Werror \
             -Ifirmware/abvm/tests/pico_stub -Ifirmware/abvm/pico \
             firmware/abvm/pico/photocell_sensor.c \

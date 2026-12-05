@@ -123,7 +123,8 @@ class ShiftWakeTests(unittest.TestCase):
 
     def test_persisted_wake_record_is_versioned(self):
         store=(ROOT/'firmware/abvm/pico/calibration_store.c').read_text()
-        self.assertIn('#define CAL_VERSION 12u',store)
+        self.assertIn('#define CAL_VERSION 13u',store)
+        self.assertIn('LegacyCalibrationRecordV12',store)
         self.assertIn('legacy_v7_record_valid(v7a,binding)',store)
         self.assertIn('typedef struct LegacyCalibrationPayloadV5',store)
         self.assertIn('legacy_v5_record_valid(v5a,binding)',store)

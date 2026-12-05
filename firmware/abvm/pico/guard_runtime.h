@@ -63,6 +63,8 @@ bool guard_runtime_get_profile_photocell_calibration(uint8_t profile_id,
     uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
 bool guard_runtime_get_profile_photocell2_calibration(uint8_t profile_id,
     uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
+bool guard_runtime_get_profile_photocell3_calibration(uint8_t profile_id,
+    uint16_t *adc_center, uint16_t *adc_tolerance, bool *calibrated);
 /* Supervised-learning gates: each returns true only for a unique profile. */
 bool guard_runtime_profile_matches_primary(uint8_t profile_id,
                                            uint32_t lux1_tenths);

@@ -202,6 +202,28 @@ class DualGuardFormatTest(unittest.TestCase):
         self.assertTrue(abvm.Verifier.verify(
             abvm.Compiler().compile_amsj(dual_partial_source(), ROUTES).image))
 
+    def test_v9_runtime_reads_all_three_photocell_calibrations(self):
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("host C compiler is unavailable")
+        image = abvm.Compiler().compile_amsj(
+            triple_photocell_source(), ROUTES).image
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            binary = root / "triple-photocell-runtime-smoke"
+            program = root / "triple-photocell-runtime.abp"
+            program.write_bytes(image)
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}",
+                f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/tests/abvm_guard_v9_runtime_smoke.c"),
+                "-o", str(binary),
+            ], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
+
     def test_v7_requires_explicit_state_for_every_profile(self):
         source = dual_partial_source()
         del source["nativeGuard"]["profiles"][1]["dualSensorCalibrated"]

@@ -40,6 +40,15 @@ bool calibration_store_photocell2_center_get(uint8_t profile_id,
                                               uint16_t *adc_center);
 bool calibration_store_photocell2_tolerance_get(uint8_t profile_id,
                                                  uint16_t *adc_tolerance);
+bool calibration_store_photocell3_center_get(uint8_t profile_id,
+                                              uint16_t *adc_center);
+bool calibration_store_photocell3_tolerance_get(uint8_t profile_id,
+                                                 uint16_t *adc_tolerance);
+bool calibration_store_photocell_triple_sync(
+    uint16_t mask, const uint16_t adc_centers[9],
+    const uint16_t adc_tolerances[9], const uint16_t adc_centers2[9],
+    const uint16_t adc_tolerances2[9], const uint16_t adc_centers3[9],
+    const uint16_t adc_tolerances3[9]);
 bool calibration_store_photocell_pair_sync(
     uint16_t mask, const uint16_t adc_centers[9],
     const uint16_t adc_tolerances[9], const uint16_t adc_centers2[9],

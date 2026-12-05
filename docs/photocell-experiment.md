@@ -6,12 +6,17 @@ The completion work is tracked on `feat/three-photocell-completion`, based on
 `feat/bh1750-candidate-restricted-photocells` at `cd5d973`. Phase 0 baseline
 contracts pass. Phase 1 is complete: profile-model fields and editable UI for
 photocells 2 and 3, plus a persistence round-trip/legacy-compatibility contract,
-are implemented. Phase 2 has started with v9 compiler/verifier support for
-three independent center/tolerance/calibration records and passing descriptor
-contracts. Workflow run [47582357781](https://github.com/kokononox/smz/actions/runs/47582357781)
-passed Windows and Pico jobs; the Pico job still builds the older v8 smoke
-descriptor, not the v9 runtime reader. The C Guard reader, Flash migration,
-Studio export/synchronization, and runtime voting do not yet support v9. Workflow run
+are implemented. Phase 2 has started with v9 compiler/verifier and C Guard
+parsing, plus a v12→v13 Flash migration and atomic three-channel storage API.
+Host tests verify the v9 reader and migration. The v9 parser deliberately
+refuses to use the older two-photocell adjudication policy; the required 2-of-3
+vote is not implemented yet. Workflow run [47582357781](https://github.com/kokononox/smz/actions/runs/47582357781)
+passed Windows and Pico jobs before these latest parser/migration changes; its
+Pico job builds the older v8 smoke descriptor. The next Pico CI run now also
+executes the triple-photocell reader and Flash migration host smokes. CI for
+this step is pending.
+Studio export/synchronization, runtime voting, and on-device three-channel
+calibration are not yet connected. Workflow run
 [47581848529](https://github.com/kokononox/smz/actions/runs/47581848529)
 passed its Windows and Pico jobs. Its artifacts still use the old smoke-runtime
 contract and are not the final three-photocell build. Export and board
@@ -60,12 +65,14 @@ telemetry, not a sensor-presence check or Lux conversion.
 - The separate `Photocell Experiment` Classroom Studio build displays the
 channels available from the firmware in the read-only Status tab. Older
 firmware remains parseable and reports no third-channel data.
-- During the existing five-second paired-BH1750 manual light calibration, the
+- In the earlier baseline, during the existing five-second paired-BH1750 manual light calibration, the
 firmware currently captures a separate median ADC center for each of the first
 two LDRs (minimum 40 paired samples). Both centers and their tolerances are
 saved per profile in flash record version 12; version 11 records load with
-their existing calibration preserved, while the new LDR2 fields start empty.
-The third LDR's profile calibration is a later upgrade phase.
+  their existing calibration preserved, while the new LDR2 fields start empty.
+  The completion branch now defines Flash v13 with a v12-compatible migration
+  and storage API for all three channels; physical calibration and export do
+  not yet use this API, so the third LDR's profile workflow remains incomplete.
 - Calibration completion reports `photocell-adc` / `photocell-tolerance` and
 `photocell2-adc` / `photocell2-tolerance` separately.
 - An on-device calibration stores the measured BH1750-pair center even when
@@ -95,9 +102,12 @@ the nine positions still require measurement on the actual Pico and LDRs.
   three-channel replies, and display the channel in Classroom Studio's
   read-only **Status** tab. The GP26 mapping is provisional until wiring is
   checked on the actual board.
-- **Phase 2 — profiles and synchronization (not implemented):** add the third
-  photocell's per-environment calibration and editable tolerance; keep profile
-  values, saved project data, and firmware transfer/export in sync.
+- **Phase 2 — profiles and synchronization (in progress):** compiler/verifier
+  and Guard parsing support v9 with independent centers, tolerances, and
+  calibration flags for all three photocells. Flash v13 migration preserves
+  v12 data and adds atomic triple-channel storage; a C smoke ensures v9 does not
+  silently fall back to the older two-photocell policy. Studio export/sync,
+  physical calibration, and runtime integration remain incomplete.
 - **Phase 3 — adjudication and recovery (not implemented):** use a two-of-three
   photocell vote when a photocell is ambiguous, implement the requested
   five-second self-repair behavior, and address intermittent Game-environment
