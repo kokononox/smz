@@ -4,9 +4,12 @@
 
 The completion work is tracked on `feat/three-photocell-completion`, based on
 `feat/bh1750-candidate-restricted-photocells` at `cd5d973`. Phase 0 baseline
-contracts pass; Phase 1 (third-channel profile calibration, UI, persistence,
-synchronization, and export) is in progress. Phases 2–5 are not yet implemented
-or built. The Persian work order in
+contracts pass. Phase 1 is in progress: profile-model fields and editable UI
+for photocells 2 and 3, plus a persistence round-trip contract, are implemented
+and compile. Export and board synchronization are deferred to Phase 2; firmware
+calibration and runtime adjudication are not yet implemented. Windows runtime
+tests and a native application package have not yet been produced. Phases 2–5
+are not yet built. The Persian work order in
 [`docs/dual-bh1750-work-order-fa.md`](dual-bh1750-work-order-fa.md) is the
 upgrade ledger and must be updated after each phase. Do not describe the
 current artifact as a complete three-photocell build. Day/night mode remains

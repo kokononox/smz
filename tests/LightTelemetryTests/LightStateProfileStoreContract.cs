@@ -44,6 +44,15 @@ internal static class LightStateProfileStoreContract
             pairedCapture.Sensor2LuxMinimum = 19.9;
             pairedCapture.Sensor2LuxMaximum = 20.2;
             pairedCapture.DualSensorSampleCount = 5;
+            pairedCapture.PhotocellAdcCenter = 1000;
+            pairedCapture.PhotocellAdcTolerance = 140;
+            pairedCapture.HasPhotocellCalibration = true;
+            pairedCapture.Photocell2AdcCenter = 1500;
+            pairedCapture.Photocell2AdcTolerance = 160;
+            pairedCapture.HasPhotocell2Calibration = true;
+            pairedCapture.Photocell3AdcCenter = 2200;
+            pairedCapture.Photocell3AdcTolerance = 180;
+            pairedCapture.HasPhotocell3Calibration = true;
             LightStateProfileStore.Save(edited, path);
             var loaded = LightStateProfileStore.Load(path);
             Check(loaded.Single(x => x.Id == "targeted").LuxTolerance == 3.5
@@ -64,8 +73,39 @@ internal static class LightStateProfileStoreContract
                   && loaded.Single(x => x.Id == "desktop").Sensor2LuxMaximum == 20.2
                   && loaded.Single(x => x.Id == "desktop").MeanLuxTolerance == 4.25
                   && loaded.Single(x => x.Id == "desktop").DifferenceLuxTolerance == 3.7
+                  && loaded.Single(x => x.Id == "desktop").PhotocellAdcCenter == 1000
+                  && loaded.Single(x => x.Id == "desktop").PhotocellAdcTolerance == 140
+                  && loaded.Single(x => x.Id == "desktop").HasPhotocellCalibration
+                  && loaded.Single(x => x.Id == "desktop").Photocell2AdcCenter == 1500
+                  && loaded.Single(x => x.Id == "desktop").Photocell2AdcTolerance == 160
+                  && loaded.Single(x => x.Id == "desktop").HasPhotocell2Calibration
+                  && loaded.Single(x => x.Id == "desktop").Photocell3AdcCenter == 2200
+                  && loaded.Single(x => x.Id == "desktop").Photocell3AdcTolerance == 180
+                  && loaded.Single(x => x.Id == "desktop").HasPhotocell3Calibration
                   && loaded.Single(x => x.Id == "desktop").DualSensorSampleCount == 5,
-                "profile store round-trips cues, cooldowns and both paired sensor ranges");
+                "profile store round-trips cues, cooldowns, paired ranges and all photocell profiles");
+
+            var oldProfile = new LightStateProfile
+            {
+                Id = "desktop",
+                Name = "legacy",
+                LuxCenter = 59,
+                PhotocellAdcCenter = 900,
+                PhotocellAdcTolerance = 125,
+                HasPhotocellCalibration = true,
+            };
+            var migratedPhotocells = LightStateProfileStore.Normalize([oldProfile])
+                .Single(x => x.Id == "desktop");
+            Check(migratedPhotocells.HasPhotocellCalibration
+                  && migratedPhotocells.PhotocellAdcCenter == 900
+                  && migratedPhotocells.PhotocellAdcTolerance == 125
+                  && !migratedPhotocells.HasPhotocell2Calibration
+                  && migratedPhotocells.Photocell2AdcTolerance
+                    == LightStateProfile.DefaultPhotocellAdcTolerance
+                  && !migratedPhotocells.HasPhotocell3Calibration
+                  && migratedPhotocells.Photocell3AdcTolerance
+                    == LightStateProfile.DefaultPhotocellAdcTolerance,
+                "legacy profile calibration remains intact while new photocells start uncalibrated");
 
             File.WriteAllText(path, "{not-json");
             var recovered = LightStateProfileStore.Load(path);

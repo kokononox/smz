@@ -203,7 +203,7 @@ internal static class LightStateProfilesUiBootstrap
     {
         const int labelWidth = 100;
         const int profileWidth = 108;
-        const int rowCount = 17;
+        const int rowCount = 21;
         var table = new Grid
         {
             FlowDirection = FlowDirection.RightToLeft,
@@ -236,6 +236,14 @@ internal static class LightStateProfilesUiBootstrap
             "مرکز خام فتوسل که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
         AddTableCell(table, Text("φ ± ADC", 10, "#AAB3C2"), 16, 0, "#292E36",
             "تلورانس قابل تنظیم فتوسل بر حسب شمارش ADC؛ مقدار پیش‌فرض ۱۵۰.");
+        AddTableCell(table, Text("ADC φ۲", 10, "#AAB3C2"), 17, 0, "#292E36",
+            "مرکز خام فتوسل دوم که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+        AddTableCell(table, Text("φ۲ ± ADC", 10, "#AAB3C2"), 18, 0, "#292E36",
+            "تلورانس مستقل فتوسل دوم؛ شمارش ADC، پیش‌فرض ۱۵۰.");
+        AddTableCell(table, Text("ADC φ۳", 10, "#AAB3C2"), 19, 0, "#292E36",
+            "مرکز خام فتوسل سوم که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+        AddTableCell(table, Text("φ۳ ± ADC", 10, "#AAB3C2"), 20, 0, "#292E36",
+            "تلورانس مستقل فتوسل سوم؛ شمارش ADC، پیش‌فرض ۱۵۰.");
 
         for (var index = 0; index < profiles.Count; index++)
         {
@@ -362,6 +370,28 @@ internal static class LightStateProfilesUiBootstrap
                     ? CompactEditor(profile, nameof(profile.PhotocellAdcTolerance))
                     : Text("—", 10, "#777F8C"), 16, column,
                 tooltip: "تلورانس هر پروفایل فتوسل بر حسب شمارش خام ADC؛ پیش‌فرض ۱۵۰، بازهٔ مجاز ۱ تا ۴۰۹۵.");
+            AddTableCell(table, Text(profile.HasPhotocell2Calibration
+                    ? profile.Photocell2AdcCenter.ToString(CultureInfo.InvariantCulture)
+                    : dualProfile ? "◌" : "—", 10,
+                profile.HasPhotocell2Calibration ? "#D9DEE7" : "#777F8C"), 17, column,
+                tooltip: profile.HasPhotocell2Calibration
+                    ? "مرکز ثبت‌شدهٔ فتوسل دوم."
+                    : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
+            AddTableCell(table, dualProfile
+                    ? CompactEditor(profile, nameof(profile.Photocell2AdcTolerance))
+                    : Text("—", 10, "#777F8C"), 18, column,
+                tooltip: "تلورانس مستقل فتوسل دوم؛ شمارش ADC، بازهٔ مجاز ۱ تا ۴۰۹۵.");
+            AddTableCell(table, Text(profile.HasPhotocell3Calibration
+                    ? profile.Photocell3AdcCenter.ToString(CultureInfo.InvariantCulture)
+                    : dualProfile ? "◌" : "—", 10,
+                profile.HasPhotocell3Calibration ? "#D9DEE7" : "#777F8C"), 19, column,
+                tooltip: profile.HasPhotocell3Calibration
+                    ? "مرکز ثبت‌شدهٔ فتوسل سوم."
+                    : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
+            AddTableCell(table, dualProfile
+                    ? CompactEditor(profile, nameof(profile.Photocell3AdcTolerance))
+                    : Text("—", 10, "#777F8C"), 20, column,
+                tooltip: "تلورانس مستقل فتوسل سوم؛ شمارش ADC، بازهٔ مجاز ۱ تا ۴۰۹۵.");
 
             var automaticTolerance = new CheckBox
             {
@@ -670,7 +700,9 @@ internal static class LightStateProfilesUiBootstrap
                 : "حداقل ۲ لوکس؛ گام قابل‌ارسال به برد ۰٫۱ لوکس";
             box.LostFocus += (_, _) => profile.UseAutomaticDualTolerance = false;
         }
-        else if (path == nameof(LightStateProfile.PhotocellAdcTolerance))
+        else if (path is nameof(LightStateProfile.PhotocellAdcTolerance)
+            or nameof(LightStateProfile.Photocell2AdcTolerance)
+            or nameof(LightStateProfile.Photocell3AdcTolerance))
         {
             binding.ValidationRules.Add(new PhotocellToleranceValidationRule());
             box.ToolTip = "تلورانس فتوسل بر حسب ADC؛ عدد صحیح از ۱ تا ۴۰۹۵، پیش‌فرض ۱۵۰.";

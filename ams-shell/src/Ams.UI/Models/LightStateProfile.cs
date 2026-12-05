@@ -62,6 +62,22 @@ public class LightStateProfile
     /// <summary>True only after the board has captured a physical photocell center.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasPhotocellCalibration { get; set; }
+    /// <summary>Raw ADC center for the second fixed-position photocell.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Photocell2AdcCenter { get; set; }
+    /// <summary>Second photocell's per-profile half-width, in raw ADC counts.</summary>
+    public int Photocell2AdcTolerance { get; set; } = DefaultPhotocellAdcTolerance;
+    /// <summary>True only after the second photocell has a stored center.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasPhotocell2Calibration { get; set; }
+    /// <summary>Raw ADC center for the third fixed-position photocell.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Photocell3AdcCenter { get; set; }
+    /// <summary>Third photocell's per-profile half-width, in raw ADC counts.</summary>
+    public int Photocell3AdcTolerance { get; set; } = DefaultPhotocellAdcTolerance;
+    /// <summary>True only after the third photocell has a stored center.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasPhotocell3Calibration { get; set; }
     /// <summary>
     /// When true, dual calibration derives tolerances from robust sample spread and
     /// reduces them only as far as the observed-noise floor permits separation.
@@ -169,6 +185,10 @@ public class LightStateProfile
                 && double.IsFinite(DifferenceLuxTolerance) && DifferenceLuxTolerance > 0))
         && PhotocellAdcTolerance is >= 1 and <= 4095
         && PhotocellAdcCenter is >= 0 and <= 4095
+        && Photocell2AdcTolerance is >= 1 and <= 4095
+        && Photocell2AdcCenter is >= 0 and <= 4095
+        && Photocell3AdcTolerance is >= 1 and <= 4095
+        && Photocell3AdcCenter is >= 0 and <= 4095
         && DualSensorSampleSummaryIsValid
         && StableDurationMs >= 0
         && double.IsFinite(HysteresisLux) && HysteresisLux >= 0
