@@ -66,16 +66,29 @@ Check(secondaryWarming.HasDualSensorData && secondaryWarming.Lux2 is null
 var photocellAt = new DateTimeOffset(2026, 11, 26, 17, 0, 0, TimeSpan.Zero);
 var photocell = LightTelemetryParser.ParsePhotocell(
     "OK|PHOTO|adc=2048|mv=1650|age=25", photocellAt);
-Check(photocell.IsSuccess && photocell.AdcRaw == 2048
-      && photocell.Millivolts == 1650 && photocell.AgeMs == 25
+Check(photocell.IsSuccess && photocell.Channels.Count == 1
+      && photocell.GetChannel(1) is { Gpio: 28, AdcRaw: 2048, Millivolts: 1650, AgeMs: 25 }
       && photocell.ReceivedAt == photocellAt,
-    "photocell parser exposes bounded raw ADC, estimated millivolts, age, and time");
-Check(LightTelemetryParser.ParsePhotocell("ERR|NOSAMPLE|PHOTO").Status
+    "legacy photocell parser exposes the GP28 raw ADC, voltage estimate, age, and time");
+var threePhotocells = LightTelemetryParser.ParsePhotocell(
+    "OK|PHOTO3|ch1_gpio=28|ch1_adc=2048|ch1_mv=1650|ch1_age=25"
+    + "|ch2_gpio=27|ch2_adc=1024|ch2_mv=825|ch2_age=30"
+    + "|ch3_gpio=26|ch3_adc=4095|ch3_mv=3300|ch3_age=35",
+    photocellAt);
+Check(threePhotocells.IsSuccess && threePhotocells.Channels.Count == 3
+      && threePhotocells.GetChannel(1) is { Gpio: 28, AdcRaw: 2048, Millivolts: 1650, AgeMs: 25 }
+      && threePhotocells.GetChannel(2) is { Gpio: 27, AdcRaw: 1024, Millivolts: 825, AgeMs: 30 }
+      && threePhotocells.GetChannel(3) is { Gpio: 26, AdcRaw: 4095, Millivolts: 3300, AgeMs: 35 },
+    "three-photocell parser exposes all mapped ADC inputs independently");
+Check(LightTelemetryParser.ParsePhotocell("ERR|NOSAMPLE|PHOTO3").Status
       == PhotocellTelemetryStatus.NoSample,
     "photocell parser preserves a not-yet-ready sample state");
 Check(LightTelemetryParser.ParsePhotocell("ERR|COMMAND|unknown=PHOTO?").Status
       == PhotocellTelemetryStatus.Unsupported,
     "photocell parser identifies legacy firmware without PHOTO?");
+Check(LightTelemetryParser.ParsePhotocell("ERR|COMMAND|unknown=PHOTO3?").Status
+      == PhotocellTelemetryStatus.Unsupported,
+    "photocell parser identifies firmware without three-channel telemetry");
 try
 {
     LightTelemetryParser.ParsePhotocell("OK|PHOTO|adc=4096|mv=3300|age=0");
@@ -88,6 +101,15 @@ try
     Check(false, "photocell parser rejects voltage outside the 3.3 V range");
 }
 catch (LightTelemetryProtocolException) { Check(true, "photocell parser rejects voltage outside the 3.3 V range"); }
+try
+{
+    LightTelemetryParser.ParsePhotocell(
+        "OK|PHOTO3|ch1_gpio=28|ch1_adc=1|ch1_mv=1|ch1_age=1"
+        + "|ch2_gpio=28|ch2_adc=1|ch2_mv=1|ch2_age=1"
+        + "|ch3_gpio=26|ch3_adc=1|ch3_mv=1|ch3_age=1");
+    Check(false, "three-photocell parser rejects mismatched GPIO mapping");
+}
+catch (LightTelemetryProtocolException) { Check(true, "three-photocell parser rejects mismatched GPIO mapping"); }
 Check(LightTelemetryParser.Parse("ERR|NOSENSOR|LUX2|sensor1").HasDualSensorData,
     "dual protocol remains identifiable when primary sensor is missing");
 Rejects("OK|LUX2|lux1=NaN|sensor1=ok|age1=40|sensor2=missing",
@@ -380,7 +402,9 @@ Check(stoppedCalls - samples.Count is 0 or 1,
 await watch.DisposeAsync();
 
 var photocellBridge = new FakeBridge(Enumerable.Range(1, 20)
-    .Select(i => $"OK|PHOTO|adc={2000 + i}|mv={1612 + i}|age=5")) { DelayMs = 35 };
+    .Select(i => $"OK|PHOTO3|ch1_gpio=28|ch1_adc={2000 + i}|ch1_mv={1612 + i}|ch1_age=5"
+        + $"|ch2_gpio=27|ch2_adc={1000 + i}|ch2_mv={806 + i}|ch2_age=6"
+        + $"|ch3_gpio=26|ch3_adc={3000 + i}|ch3_mv={2418 + i}|ch3_age=7")) { DelayMs = 35 };
 var photocellWatch = new PhotocellWatchService(photocellBridge);
 var photocellSamples = new List<PhotocellTelemetrySample>();
 photocellWatch.SampleReceived += sample => { lock (photocellSamples) photocellSamples.Add(sample); };
@@ -388,19 +412,19 @@ await photocellWatch.StartAsync(TimeSpan.FromMilliseconds(100));
 await Task.Delay(330);
 await photocellWatch.StopAsync();
 Check(photocellBridge.Commands.Count >= 3
-      && photocellBridge.Commands.All(command => command == "PHOTO?")
+      && photocellBridge.Commands.All(command => command == "PHOTO3?")
       && photocellBridge.MaxInFlight == 1,
-    "photocell Watch polls only the read-only PHOTO? command serially");
+    "photocell Watch polls all three read-only ADC channels serially");
 Check(photocellSamples.Count >= 3
-      && photocellSamples.All(sample => sample.IsSuccess && sample.AdcRaw is not null)
-      && photocellSamples.Select(sample => sample.AdcRaw)
+      && photocellSamples.All(sample => sample.IsSuccess && sample.Channels.Count == 3)
+      && photocellSamples.Select(sample => sample.GetChannel(1)?.AdcRaw)
           .SequenceEqual(Enumerable.Range(1, photocellSamples.Count)
               .Select(i => (ushort?)(2000 + i))),
-    "photocell Watch publishes ordered raw ADC samples");
+    "photocell Watch publishes ordered samples for all mapped channels");
 await photocellWatch.DisposeAsync();
 
 var unsupportedPhotocellBridge = new FakeBridge(
-    new[] { "ERR|COMMAND|unknown=PHOTO?" }) { DelayMs = 5 };
+    new[] { "ERR|COMMAND|unknown=PHOTO3?", "ERR|COMMAND|unknown=PHOTO?" }) { DelayMs = 5 };
 var unsupportedPhotocellWatch = new PhotocellWatchService(unsupportedPhotocellBridge);
 var unsupportedPhotocell = new TaskCompletionSource<PhotocellTelemetrySample>(
     TaskCreationOptions.RunContinuationsAsynchronously);
@@ -409,9 +433,27 @@ await unsupportedPhotocellWatch.StartAsync(TimeSpan.FromMilliseconds(100));
 var unsupportedPhotoSample = await unsupportedPhotocell.Task.WaitAsync(TimeSpan.FromSeconds(1));
 await unsupportedPhotocellWatch.StopAsync();
 Check(unsupportedPhotoSample.Status == PhotocellTelemetryStatus.Unsupported
-      && unsupportedPhotocellBridge.Commands.SequenceEqual(new[] { "PHOTO?" }),
-    "photocell Watch probes old firmware once and stops cleanly");
+      && unsupportedPhotocellBridge.Commands.SequenceEqual(new[] { "PHOTO3?", "PHOTO?" }),
+    "photocell Watch falls back to legacy telemetry and stops if both commands are unsupported");
 await unsupportedPhotocellWatch.DisposeAsync();
+
+var legacyPhotocellBridge = new FakeBridge(
+    new[] { "ERR|COMMAND|unknown=PHOTO3?" }
+        .Concat(Enumerable.Range(1, 20)
+            .Select(i => $"OK|PHOTO|adc={1500 + i}|mv={1210 + i}|age=9")))
+    { DelayMs = 5 };
+var legacyPhotocellWatch = new PhotocellWatchService(legacyPhotocellBridge);
+var legacyPhotocellSample = new TaskCompletionSource<PhotocellTelemetrySample>(
+    TaskCreationOptions.RunContinuationsAsynchronously);
+legacyPhotocellWatch.SampleReceived += sample => legacyPhotocellSample.TrySetResult(sample);
+await legacyPhotocellWatch.StartAsync(TimeSpan.FromMilliseconds(100));
+var legacyPhoto = await legacyPhotocellSample.Task.WaitAsync(TimeSpan.FromSeconds(1));
+await legacyPhotocellWatch.StopAsync();
+Check(legacyPhoto.IsSuccess && legacyPhoto.Channels.Count == 1
+      && legacyPhoto.GetChannel(1)?.Gpio == 28
+      && legacyPhotocellBridge.Commands.Take(2).SequenceEqual(new[] { "PHOTO3?", "PHOTO?" }),
+    "photocell Watch preserves the legacy GP28-only fallback");
+await legacyPhotocellWatch.DisposeAsync();
 
 var legacyBridge = new FakeBridge(new[]
 {

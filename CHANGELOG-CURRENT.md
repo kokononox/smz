@@ -1,3 +1,9 @@
+## Build {{BUILD_NUMBER}} — Classroom Studio three-photocell telemetry experiment
+
+**Base:** `feat/photocell-status-experiment`; experimental, side-by-side Windows x64 build.
+**Change:** Added independent read-only ADC sampling for photocells 1–3 on GP28/ADC2, GP27/ADC1, and GP26/ADC0. The new `PHOTO3?` response reports each channel's GPIO, raw ADC count, estimated millivolts, and sample age; `PHOTO?` remains compatible with the original GP28 channel. Classroom Studio now shows three distinct photocell cards in the Status tab. This change is telemetry-only: the extra inputs do not yet participate in majority voting, profile calibration, or five-second self-repair.
+**Validation:** The three-channel C ADC smoke passed; all 8 dual-Guard tests passed; the C# telemetry-contract project compiled with 0 errors (6 existing warnings). Windows execution/CI and physical wiring/board acceptance remain pending.
+
 ## Build {{BUILD_NUMBER}} — Classroom Studio dual-sensor tolerance controls
 
 **Previous build:** `classroom-current-11`; this update fixes stale profile-row refresh after applying calibration and preserves canonical board IDs during sparse dual-profile sync.

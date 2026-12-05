@@ -15,15 +15,17 @@ public static class LightTelemetryParser
         var raw = reply.Trim();
         var at = receivedAt ?? DateTimeOffset.UtcNow;
 
-        if (raw == "ERR|COMMAND|unknown=PHOTO?")
-            return new(PhotocellTelemetryStatus.Unsupported, null, null, null, at, raw);
-        if (raw == "ERR|NOSAMPLE|PHOTO")
-            return new(PhotocellTelemetryStatus.NoSample, null, null, null, at, raw);
-
         var parts = raw.Split('|', StringSplitOptions.None);
-        if (parts.Length != 5 || parts[0] != "OK" || parts[1] != "PHOTO")
+        if (raw is "ERR|COMMAND|unknown=PHOTO?" or "ERR|COMMAND|unknown=PHOTO3?")
+            return new(PhotocellTelemetryStatus.Unsupported, Array.Empty<PhotocellChannelSample>(), at, raw);
+        if (raw is "ERR|NOSAMPLE|PHOTO" or "ERR|NOSAMPLE|PHOTO3")
+            return new(PhotocellTelemetryStatus.NoSample, Array.Empty<PhotocellChannelSample>(), at, raw);
+
+        if (parts.Length >= 2 && parts[0] == "OK" && parts[1] == "PHOTO")
+            return ParseLegacyPhotocell(parts, raw, at);
+        if (parts.Length != 14 || parts[0] != "OK" || parts[1] != "PHOTO3")
             throw new LightTelemetryProtocolException(
-                raw, "Expected an OK|PHOTO or exact PHOTO error response.");
+                raw, "Expected an OK|PHOTO3, legacy OK|PHOTO, or exact photocell error response.");
 
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 2; i < parts.Length; i++)
@@ -35,6 +37,48 @@ public static class LightTelemetryParser
                 throw new LightTelemetryProtocolException(raw, "Photocell field is duplicated.");
         }
 
+        if (fields.Count != 12)
+            throw new LightTelemetryProtocolException(raw, "PHOTO3 must contain exactly four fields per channel.");
+
+        int[] expectedGpios = { 28, 27, 26 };
+        var channels = new List<PhotocellChannelSample>(3);
+        for (var number = 1; number <= expectedGpios.Length; number++)
+        {
+            var prefix = $"ch{number}_";
+            if (!fields.TryGetValue(prefix + "gpio", out var gpioText)
+                || !int.TryParse(gpioText, NumberStyles.None, CultureInfo.InvariantCulture, out var gpio)
+                || gpio != expectedGpios[number - 1]
+                || !fields.TryGetValue(prefix + "adc", out var adcText)
+                || !ushort.TryParse(adcText, NumberStyles.None, CultureInfo.InvariantCulture, out var adc)
+                || adc > 4095
+                || !fields.TryGetValue(prefix + "mv", out var mvText)
+                || !uint.TryParse(mvText, NumberStyles.None, CultureInfo.InvariantCulture, out var millivolts)
+                || millivolts > 3300
+                || !fields.TryGetValue(prefix + "age", out var ageText)
+                || !uint.TryParse(ageText, NumberStyles.None, CultureInfo.InvariantCulture, out var age))
+                throw new LightTelemetryProtocolException(raw, $"PHOTO3 channel {number} fields are invalid.");
+
+            channels.Add(new PhotocellChannelSample(number, gpio, adc, millivolts, age));
+        }
+
+        return new(PhotocellTelemetryStatus.Ok, channels, at, raw);
+    }
+
+    private static PhotocellTelemetrySample ParseLegacyPhotocell(
+        string[] parts, string raw, DateTimeOffset receivedAt)
+    {
+        if (parts.Length != 5)
+            throw new LightTelemetryProtocolException(raw, "Legacy PHOTO must contain exactly three fields.");
+
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 2; i < parts.Length; i++)
+        {
+            var separator = parts[i].IndexOf('=');
+            if (separator <= 0 || separator == parts[i].Length - 1
+                || !fields.TryAdd(parts[i][..separator], parts[i][(separator + 1)..]))
+                throw new LightTelemetryProtocolException(raw, "Legacy PHOTO fields are malformed or duplicated.");
+        }
+
         if (fields.Count != 3
             || !fields.TryGetValue("adc", out var adcText)
             || !ushort.TryParse(adcText, NumberStyles.None, CultureInfo.InvariantCulture, out var adc)
@@ -44,9 +88,13 @@ public static class LightTelemetryParser
             || millivolts > 3300
             || !fields.TryGetValue("age", out var ageText)
             || !uint.TryParse(ageText, NumberStyles.None, CultureInfo.InvariantCulture, out var age))
-            throw new LightTelemetryProtocolException(raw, "Photocell fields are invalid.");
+            throw new LightTelemetryProtocolException(raw, "Legacy PHOTO fields are invalid.");
 
-        return new(PhotocellTelemetryStatus.Ok, adc, millivolts, age, at, raw);
+        return new(
+            PhotocellTelemetryStatus.Ok,
+            new[] { new PhotocellChannelSample(1, 28, adc, millivolts, age) },
+            receivedAt,
+            raw);
     }
 
     public static LightTelemetrySample Parse(string reply, DateTimeOffset? receivedAt = null)

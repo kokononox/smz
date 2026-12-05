@@ -20,10 +20,18 @@ public partial class MainViewModel
     private IBoardBridge? _lightWatchBridge;
 #if PHOTOCELL_EXPERIMENT
     private PhotocellWatchService? _photocellWatch;
-    private string _photocellAdcDisplay = "—";
-    private string _photocellVoltageDisplay = "—";
-    private string _photocellAgeDisplay = "—";
-    private string _photocellStatusDisplay = "در انتظار نمونهٔ زنده";
+    private string _photocell1AdcDisplay = "—";
+    private string _photocell1VoltageDisplay = "—";
+    private string _photocell1AgeDisplay = "—";
+    private string _photocell1StatusDisplay = "در انتظار نمونهٔ زنده";
+    private string _photocell2AdcDisplay = "—";
+    private string _photocell2VoltageDisplay = "—";
+    private string _photocell2AgeDisplay = "—";
+    private string _photocell2StatusDisplay = "در انتظار نمونهٔ زنده";
+    private string _photocell3AdcDisplay = "—";
+    private string _photocell3VoltageDisplay = "—";
+    private string _photocell3AgeDisplay = "—";
+    private string _photocell3StatusDisplay = "در انتظار نمونهٔ زنده";
 #endif
     private System.Windows.Threading.DispatcherTimer? _lightFreshnessTimer;
     private DateTimeOffset? _lastSuccessfulLightAt;
@@ -179,25 +187,65 @@ public partial class MainViewModel
         private set => SetProperty(ref _lightSensor2SampleAgeDisplay, value);
     }
 #if PHOTOCELL_EXPERIMENT
-    public string PhotocellAdcDisplay
+    public string Photocell1AdcDisplay
     {
-        get => _photocellAdcDisplay;
-        private set => SetProperty(ref _photocellAdcDisplay, value);
+        get => _photocell1AdcDisplay;
+        private set => SetProperty(ref _photocell1AdcDisplay, value);
     }
-    public string PhotocellVoltageDisplay
+    public string Photocell1VoltageDisplay
     {
-        get => _photocellVoltageDisplay;
-        private set => SetProperty(ref _photocellVoltageDisplay, value);
+        get => _photocell1VoltageDisplay;
+        private set => SetProperty(ref _photocell1VoltageDisplay, value);
     }
-    public string PhotocellAgeDisplay
+    public string Photocell1AgeDisplay
     {
-        get => _photocellAgeDisplay;
-        private set => SetProperty(ref _photocellAgeDisplay, value);
+        get => _photocell1AgeDisplay;
+        private set => SetProperty(ref _photocell1AgeDisplay, value);
     }
-    public string PhotocellStatusDisplay
+    public string Photocell1StatusDisplay
     {
-        get => _photocellStatusDisplay;
-        private set => SetProperty(ref _photocellStatusDisplay, value);
+        get => _photocell1StatusDisplay;
+        private set => SetProperty(ref _photocell1StatusDisplay, value);
+    }
+    public string Photocell2AdcDisplay
+    {
+        get => _photocell2AdcDisplay;
+        private set => SetProperty(ref _photocell2AdcDisplay, value);
+    }
+    public string Photocell2VoltageDisplay
+    {
+        get => _photocell2VoltageDisplay;
+        private set => SetProperty(ref _photocell2VoltageDisplay, value);
+    }
+    public string Photocell2AgeDisplay
+    {
+        get => _photocell2AgeDisplay;
+        private set => SetProperty(ref _photocell2AgeDisplay, value);
+    }
+    public string Photocell2StatusDisplay
+    {
+        get => _photocell2StatusDisplay;
+        private set => SetProperty(ref _photocell2StatusDisplay, value);
+    }
+    public string Photocell3AdcDisplay
+    {
+        get => _photocell3AdcDisplay;
+        private set => SetProperty(ref _photocell3AdcDisplay, value);
+    }
+    public string Photocell3VoltageDisplay
+    {
+        get => _photocell3VoltageDisplay;
+        private set => SetProperty(ref _photocell3VoltageDisplay, value);
+    }
+    public string Photocell3AgeDisplay
+    {
+        get => _photocell3AgeDisplay;
+        private set => SetProperty(ref _photocell3AgeDisplay, value);
+    }
+    public string Photocell3StatusDisplay
+    {
+        get => _photocell3StatusDisplay;
+        private set => SetProperty(ref _photocell3StatusDisplay, value);
     }
 #endif
 
@@ -278,7 +326,7 @@ public partial class MainViewModel
                 photocell.SampleReceived -= OnPhotocellSampleReceived;
                 photocell.WatchFaulted -= OnPhotocellWatchFaulted;
                 await photocell.DisposeAsync();
-                PhotocellStatusDisplay = "شروع پایش فوتوسل ناموفق";
+                SetPhotocellStatusDisplays("شروع پایش فوتوسل ناموفق");
                 Log("photocell watch start failed: " + ex.Message);
             }
 #endif
@@ -351,33 +399,78 @@ public partial class MainViewModel
 
     private void OnPhotocellWatchFaulted(Exception ex) => RunOnUi(() =>
     {
-        PhotocellStatusDisplay = "خطای دریافت دادهٔ فوتوسل";
+        SetPhotocellStatusDisplays("خطای دریافت دادهٔ فوتوسل");
         Log("photocell watch: " + ex.Message);
     });
 
     private void ApplyPhotocellSample(PhotocellTelemetrySample sample)
     {
-        switch (sample.Status)
+        if (sample.Status == PhotocellTelemetryStatus.Unsupported)
         {
-            case PhotocellTelemetryStatus.Ok:
-                PhotocellAdcDisplay = sample.AdcRaw?.ToString() ?? "—";
-                PhotocellVoltageDisplay = sample.Millivolts is uint millivolts
-                    ? $"{millivolts / 1000.0:0.000} V"
-                    : "—";
-                PhotocellAgeDisplay = sample.AgeMs is uint age ? $"{age} ms" : "—";
-                PhotocellStatusDisplay = "نمونهٔ زندهٔ ADC · بدون تبدیل به Lux";
+            SetPhotocellDisplays(1, null, "فریمور PHOTO? را پشتیبانی نمی‌کند", null, null);
+            SetPhotocellDisplays(2, null, "فریمور PHOTO3? را پشتیبانی نمی‌کند", null, null);
+            SetPhotocellDisplays(3, null, "فریمور PHOTO3? را پشتیبانی نمی‌کند", null, null);
+            return;
+        }
+        if (sample.Status == PhotocellTelemetryStatus.NoSample)
+        {
+            SetPhotocellDisplays(1, null, "هنوز نمونهٔ ADC آماده نیست", null, null);
+            SetPhotocellDisplays(2, null, "هنوز نمونهٔ ADC آماده نیست", null, null);
+            SetPhotocellDisplays(3, null, "هنوز نمونهٔ ADC آماده نیست", null, null);
+            return;
+        }
+
+        for (var number = 1; number <= 3; number++)
+        {
+            var channel = sample.GetChannel(number);
+            if (channel is null)
+            {
+                SetPhotocellDisplays(
+                    number, null, "این فریمور فقط کانال GP28 را گزارش می‌کند.", null, null);
+                continue;
+            }
+
+            SetPhotocellDisplays(
+                number,
+                channel.AdcRaw,
+                $"نمونهٔ زندهٔ ADC · GP{channel.Gpio} · بدون تبدیل به Lux",
+                channel.Millivolts,
+                channel.AgeMs);
+        }
+    }
+
+    private void SetPhotocellStatusDisplays(string status)
+    {
+        Photocell1StatusDisplay = status;
+        Photocell2StatusDisplay = status;
+        Photocell3StatusDisplay = status;
+    }
+
+    private void SetPhotocellDisplays(
+        int number, ushort? adc, string status, uint? millivolts, uint? age)
+    {
+        var adcText = adc?.ToString() ?? "—";
+        var voltageText = millivolts is uint mv ? $"{mv / 1000.0:0.000} V" : "—";
+        var ageText = age is uint ageMs ? $"{ageMs} ms" : "—";
+        switch (number)
+        {
+            case 1:
+                Photocell1AdcDisplay = adcText;
+                Photocell1VoltageDisplay = voltageText;
+                Photocell1AgeDisplay = ageText;
+                Photocell1StatusDisplay = status;
                 break;
-            case PhotocellTelemetryStatus.NoSample:
-                PhotocellAdcDisplay = "—";
-                PhotocellVoltageDisplay = "—";
-                PhotocellAgeDisplay = "—";
-                PhotocellStatusDisplay = "هنوز نمونهٔ ADC آماده نیست";
+            case 2:
+                Photocell2AdcDisplay = adcText;
+                Photocell2VoltageDisplay = voltageText;
+                Photocell2AgeDisplay = ageText;
+                Photocell2StatusDisplay = status;
                 break;
-            case PhotocellTelemetryStatus.Unsupported:
-                PhotocellAdcDisplay = "—";
-                PhotocellVoltageDisplay = "—";
-                PhotocellAgeDisplay = "—";
-                PhotocellStatusDisplay = "فریمور PHOTO? را پشتیبانی نمی‌کند";
+            case 3:
+                Photocell3AdcDisplay = adcText;
+                Photocell3VoltageDisplay = voltageText;
+                Photocell3AgeDisplay = ageText;
+                Photocell3StatusDisplay = status;
                 break;
         }
     }

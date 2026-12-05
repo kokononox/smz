@@ -10,14 +10,18 @@
 #define PHOTOCELL_CAPTURE_CAPACITY 240u
 #define PHOTOCELL_CAPTURE_MIN_SAMPLES 40u
 
-static uint16_t sample_window[PHOTOCELL_AVERAGE_COUNT];
-static uint32_t sample_sum;
+static const uint8_t adc_gpios[PHOTOCELL_SENSOR_COUNT] = {
+    PHOTOCELL_1_GPIO, PHOTOCELL_2_GPIO, PHOTOCELL_3_GPIO
+};
+static const uint8_t adc_channels[PHOTOCELL_SENSOR_COUNT] = {2u, 1u, 0u};
+static uint16_t sample_window[PHOTOCELL_SENSOR_COUNT][PHOTOCELL_AVERAGE_COUNT];
+static uint32_t sample_sum[PHOTOCELL_SENSOR_COUNT];
 static uint32_t next_sample_at;
-static uint32_t latest_sample_at;
-static uint16_t latest_adc_raw;
-static uint8_t sample_count;
-static uint8_t sample_cursor;
-static bool sample_valid;
+static uint32_t latest_sample_at[PHOTOCELL_SENSOR_COUNT];
+static uint16_t latest_adc_raw[PHOTOCELL_SENSOR_COUNT];
+static uint8_t sample_count[PHOTOCELL_SENSOR_COUNT];
+static uint8_t sample_cursor[PHOTOCELL_SENSOR_COUNT];
+static bool sample_valid[PHOTOCELL_SENSOR_COUNT];
 static uint16_t capture_samples[PHOTOCELL_CAPTURE_CAPACITY];
 static uint16_t capture_count;
 static bool capture_active;
@@ -27,56 +31,83 @@ static bool reached(uint32_t now, uint32_t due) {
 }
 
 void photocell_sensor_init(uint32_t now) {
-    for (uint8_t i = 0u; i < PHOTOCELL_AVERAGE_COUNT; ++i)
-        sample_window[i] = 0u;
-    sample_sum = 0u;
-    sample_count = 0u;
-    sample_cursor = 0u;
-    sample_valid = false;
+    for (uint8_t sensor = 0u; sensor < PHOTOCELL_SENSOR_COUNT; ++sensor) {
+        for (uint8_t i = 0u; i < PHOTOCELL_AVERAGE_COUNT; ++i)
+            sample_window[sensor][i] = 0u;
+        sample_sum[sensor] = 0u;
+        sample_count[sensor] = 0u;
+        sample_cursor[sensor] = 0u;
+        sample_valid[sensor] = false;
+        latest_adc_raw[sensor] = 0u;
+        latest_sample_at[sensor] = 0u;
+    }
     capture_count = 0u;
     capture_active = false;
-    latest_adc_raw = 0u;
-    latest_sample_at = 0u;
     next_sample_at = now;
 
     adc_init();
-    adc_gpio_init(PHOTOCELL_ADC_GPIO);
+    for (uint8_t sensor = 0u; sensor < PHOTOCELL_SENSOR_COUNT; ++sensor)
+        adc_gpio_init(adc_gpios[sensor]);
     adc_select_input(PHOTOCELL_ADC_CHANNEL);
+}
+
+static void record_sample(uint8_t sensor, uint16_t value, uint32_t now) {
+    if (sample_count[sensor] < PHOTOCELL_AVERAGE_COUNT) {
+        sample_window[sensor][sample_cursor[sensor]] = value;
+        sample_sum[sensor] += value;
+        ++sample_count[sensor];
+    } else {
+        sample_sum[sensor] -= sample_window[sensor][sample_cursor[sensor]];
+        sample_window[sensor][sample_cursor[sensor]] = value;
+        sample_sum[sensor] += value;
+    }
+    sample_cursor[sensor] =
+        (uint8_t)((sample_cursor[sensor] + 1u) % PHOTOCELL_AVERAGE_COUNT);
+    latest_adc_raw[sensor] = (uint16_t)(
+        (sample_sum[sensor] + sample_count[sensor] / 2u) / sample_count[sensor]);
+    if (sensor == 0u && capture_active &&
+        capture_count < PHOTOCELL_CAPTURE_CAPACITY)
+        capture_samples[capture_count++] = latest_adc_raw[sensor];
+    latest_sample_at[sensor] = now;
+    sample_valid[sensor] = true;
 }
 
 void photocell_sensor_service(uint32_t now) {
     if (!reached(now, next_sample_at)) return;
 
-    uint16_t value = (uint16_t)(adc_read() & PHOTOCELL_ADC_MAX);
-    if (sample_count < PHOTOCELL_AVERAGE_COUNT) {
-        sample_window[sample_cursor] = value;
-        sample_sum += value;
-        ++sample_count;
-    } else {
-        sample_sum -= sample_window[sample_cursor];
-        sample_window[sample_cursor] = value;
-        sample_sum += value;
+    for (uint8_t sensor = 0u; sensor < PHOTOCELL_SENSOR_COUNT; ++sensor) {
+        adc_select_input(adc_channels[sensor]);
+        /* Discard the first conversion after switching ADC inputs. */
+        (void)adc_read();
+        uint16_t value = (uint16_t)(adc_read() & PHOTOCELL_ADC_MAX);
+        record_sample(sensor, value, now);
     }
-    sample_cursor = (uint8_t)((sample_cursor + 1u) % PHOTOCELL_AVERAGE_COUNT);
-    latest_adc_raw = (uint16_t)((sample_sum + sample_count / 2u) / sample_count);
-    if(capture_active&&capture_count<PHOTOCELL_CAPTURE_CAPACITY)
-        capture_samples[capture_count++]=latest_adc_raw;
-    latest_sample_at = now;
-    sample_valid = true;
     next_sample_at = now + PHOTOCELL_SAMPLE_INTERVAL_MS;
+}
+
+bool photocell_sensor_latest_channel(uint8_t channel, uint16_t *adc_raw,
+                                     uint32_t *millivolts, uint32_t *age_ms,
+                                     uint32_t now) {
+    if (channel == 0u || channel > PHOTOCELL_SENSOR_COUNT ||
+        !adc_raw || !millivolts || !age_ms)
+        return false;
+
+    uint8_t sensor = (uint8_t)(channel - 1u);
+    if (!sample_valid[sensor] ||
+        (uint32_t)(now - latest_sample_at[sensor]) > PHOTOCELL_FRESH_MS)
+        return false;
+
+    *adc_raw = latest_adc_raw[sensor];
+    *millivolts = (latest_adc_raw[sensor] * PHOTOCELL_REFERENCE_MV +
+                   PHOTOCELL_ADC_MAX / 2u) / PHOTOCELL_ADC_MAX;
+    *age_ms = now - latest_sample_at[sensor];
+    return true;
 }
 
 bool photocell_sensor_latest(uint16_t *adc_raw, uint32_t *millivolts,
                              uint32_t *age_ms, uint32_t now) {
-    if (!sample_valid || !adc_raw || !millivolts || !age_ms ||
-        (uint32_t)(now - latest_sample_at) > PHOTOCELL_FRESH_MS)
-        return false;
-
-    *adc_raw = latest_adc_raw;
-    *millivolts = (latest_adc_raw * PHOTOCELL_REFERENCE_MV +
-                   PHOTOCELL_ADC_MAX / 2u) / PHOTOCELL_ADC_MAX;
-    *age_ms = now - latest_sample_at;
-    return true;
+    return photocell_sensor_latest_channel(
+        1u, adc_raw, millivolts, age_ms, now);
 }
 
 void photocell_sensor_capture_start(void) {

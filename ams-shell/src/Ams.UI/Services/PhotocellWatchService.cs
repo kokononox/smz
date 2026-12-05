@@ -5,8 +5,8 @@ using Ams.UI.Models;
 namespace Ams.UI.Services;
 
 /// <summary>
-/// Serially polls the experimental PHOTO? command. BoardBridge serializes this with
-/// the existing light watch so the two read-only monitors never overlap on USB CDC.
+/// Serially polls all experimental photocell inputs. Older boards fall back to the
+/// original single-channel PHOTO? response.
 /// </summary>
 public sealed class PhotocellWatchService : IAsyncDisposable
 {
@@ -105,8 +105,13 @@ public sealed class PhotocellWatchService : IAsyncDisposable
 
     private async Task<PhotocellTelemetrySample> ReadSampleAsync(CancellationToken ct)
     {
-        var reply = await _bridge.SendAsync("PHOTO?", timeoutSeconds: 2, ct).ConfigureAwait(false);
-        return LightTelemetryParser.ParsePhotocell(reply);
+        var reply = await _bridge.SendAsync("PHOTO3?", timeoutSeconds: 2, ct).ConfigureAwait(false);
+        var sample = LightTelemetryParser.ParsePhotocell(reply);
+        if (sample.Status != PhotocellTelemetryStatus.Unsupported)
+            return sample;
+
+        var legacyReply = await _bridge.SendAsync("PHOTO?", timeoutSeconds: 2, ct).ConfigureAwait(false);
+        return LightTelemetryParser.ParsePhotocell(legacyReply);
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);

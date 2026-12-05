@@ -249,26 +249,37 @@ internal static class PipelineTabsUiBootstrap
         });
 
         var summary = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-#if PHOTOCELL_EXPERIMENT
-        const int summaryColumnCount = 5;
-#else
-        const int summaryColumnCount = 4;
-#endif
-        for (var i = 0; i < summaryColumnCount; i++) summary.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < 4; i++) summary.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var connection = Card("اتصال", Bound(nameof(MainViewModel.StatusText), 14), Bound(nameof(MainViewModel.LightFreshnessText), 12));
         var freshness = Card("آخرین نمونه", Bound(nameof(MainViewModel.LastLightSampleText), 17, FontWeights.SemiBold), Bound(nameof(MainViewModel.LightSensorMode), 12));
         var sensor1 = Card("سنسور ۱ · 0x23", Bound(nameof(MainViewModel.CurrentLuxDisplay), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensorStatus), 12), Bound(nameof(MainViewModel.LightSensor1SampleAgeDisplay), 11));
         var sensor2 = Card("سنسور ۲ · 0x5C", Bound(nameof(MainViewModel.CurrentLux2Display), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensor2StatusDisplay), 12), Bound(nameof(MainViewModel.LightSensor2SampleAgeDisplay), 11));
-#if PHOTOCELL_EXPERIMENT
-        var photocell = Card("فوتوسل · GP28", Bound(nameof(MainViewModel.PhotocellAdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.PhotocellVoltageDisplay), 15), Bound(nameof(MainViewModel.PhotocellStatusDisplay), 11), Bound(nameof(MainViewModel.PhotocellAgeDisplay), 10));
-#endif
         Grid.SetColumn(connection, 0); Grid.SetColumn(freshness, 1); Grid.SetColumn(sensor1, 2); Grid.SetColumn(sensor2, 3);
         summary.Children.Add(connection); summary.Children.Add(freshness); summary.Children.Add(sensor1); summary.Children.Add(sensor2);
 #if PHOTOCELL_EXPERIMENT
-        Grid.SetColumn(photocell, 4);
-        summary.Children.Add(photocell);
-#endif
+        var photocellHeading = new TextBlock
+        {
+            Text = "وضعیت سه فتوسل (ADC خام)",
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush("#F5F7FA"),
+            Margin = new Thickness(0, 2, 0, 8),
+        };
         body.Children.Add(summary);
+        body.Children.Add(photocellHeading);
+        var photocellSummary = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (var i = 0; i < 3; i++)
+            photocellSummary.ColumnDefinitions.Add(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var photocell1 = Card("فتوسل ۱ · GP28", Bound(nameof(MainViewModel.Photocell1AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell1VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell1StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell1AgeDisplay), 10));
+        var photocell2 = Card("فتوسل ۲ · GP27", Bound(nameof(MainViewModel.Photocell2AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell2VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell2StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell2AgeDisplay), 10));
+        var photocell3 = Card("فتوسل ۳ · GP26", Bound(nameof(MainViewModel.Photocell3AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell3VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell3StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell3AgeDisplay), 10));
+        Grid.SetColumn(photocell1, 0); Grid.SetColumn(photocell2, 1); Grid.SetColumn(photocell3, 2);
+        photocellSummary.Children.Add(photocell1); photocellSummary.Children.Add(photocell2); photocellSummary.Children.Add(photocell3);
+        body.Children.Add(photocellSummary);
+#else
+        body.Children.Add(summary);
+#endif
 
         var controls = new Border
         {
