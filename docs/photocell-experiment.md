@@ -11,10 +11,11 @@ parsing, plus a v12→v13 Flash migration and atomic three-channel storage API.
 Host tests verify the v9 reader and migration. The v9 parser deliberately
 refuses to use the older two-photocell adjudication policy; the required 2-of-3
 vote is not implemented yet. Workflow run [47582357781](https://github.com/kokononox/smz/actions/runs/47582357781)
-passed Windows and Pico jobs before these latest parser/migration changes; its
-Pico job builds the older v8 smoke descriptor. The next Pico CI run now also
-executes the triple-photocell reader and Flash migration host smokes. CI for
-this step is pending.
+passed Windows and Pico jobs before these latest parser/migration changes. The
+latest Windows/Pico workflow run [47583301095](https://github.com/kokononox/smz/actions/runs/47583301095)
+passed both jobs; the Pico job now executes the triple-photocell reader and
+Flash migration host smokes. Its 30-file UF2 batch still uses the older v8
+smoke descriptor, not a final three-photocell runtime.
 Studio export/synchronization, runtime voting, and on-device three-channel
 calibration are not yet connected. Workflow run
 [47581848529](https://github.com/kokononox/smz/actions/runs/47581848529)

@@ -62,8 +62,10 @@
   API ذخیرهٔ اتمیک سه‌کاناله و آزمون مهاجرت/round-trip/رد دادهٔ خارج از محدوده
   اضافه شدند. همهٔ ۱۷ مجموعه‌تست Python/host در Linux گذشتند و `git diff
   --check` پاک است؛ مرحلهٔ CI Pico نیز برای اجرای smoke ذخیرهٔ Flash به
-  `test_shift_schedule.py` گسترش یافت. CI ویندوز/Pico پس از push هنوز باید اجرا
-  شود. v9 فعلاً فقط
+  `test_shift_schedule.py` گسترش یافت. workflow شمارهٔ ۱۳ با موفقیت در هر دو
+  job ویندوز و Pico گذشت: [run 47583301095](https://github.com/kokononox/smz/actions/runs/47583301095).
+  CI در Pico آزمون reader v9 و مهاجرت v13 را اجرا کرد؛ firmware سی‌تایی خروجی
+  آن همچنان smoke descriptor v8 است، نه محصول سه‌فتوسلهٔ نهایی. v9 فعلاً فقط
   parse می‌شود: رأی ۲ از ۳، کالیبراسیون فیزیکی و Export/Sync اپ هنوز وصل نیستند
   و خروجی قابل فلش یا تأیید سخت‌افزاری نیست.
 
