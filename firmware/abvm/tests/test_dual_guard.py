@@ -66,6 +66,22 @@ def dual_photocell_source():
     return source
 
 
+def triple_photocell_source():
+    source = dual_photocell_source()
+    centers2 = [900, 1100, 1500, 1900, 2300, 2700, 3100, 3500, 3900]
+    centers3 = [800, 1000, 1400, 1800, 2200, 2600, 3000, 3400, 3800]
+    for index, profile in enumerate(source["nativeGuard"]["profiles"]):
+        profile.update({
+            "photocell2AdcCalibrated": True,
+            "photocell2AdcCenter": centers2[index],
+            "photocell2AdcTolerance": 125,
+            "photocell3AdcCalibrated": True,
+            "photocell3AdcCenter": centers3[index],
+            "photocell3AdcTolerance": 175,
+        })
+    return source
+
+
 class DualGuardFormatTest(unittest.TestCase):
     def compile_descriptor(self, source):
         image = abvm.Verifier.verify(
@@ -125,6 +141,40 @@ class DualGuardFormatTest(unittest.TestCase):
         self.assertEqual(flags, 3)
         self.assertEqual(abvm.GUARD_PHOTOCELL_AXIS.unpack_from(raw, photo_offset),
                          (1000, 150))
+
+    def test_v9_serializes_three_independent_photocell_profiles(self):
+        raw = self.compile_descriptor(triple_photocell_source())
+        version, count, *_ = abvm.GUARD_HEADER.unpack_from(raw)
+        self.assertEqual((version, count), (9, 9))
+        profile_size = (abvm.GUARD_PROFILE.size + abvm.GUARD_CUE_META.size
+                        + abvm.GUARD_CUSTOM_TONES * abvm.GUARD_CUE_TONE.size
+                        + abvm.GUARD_DUAL_AXES.size
+                        + abvm.GUARD_PHOTOCELL_TRIPLE.size)
+        self.assertEqual(profile_size, 104)
+        self.assertEqual(len(raw), abvm.GUARD_HEADER.size + count * profile_size
+                         + abvm.GUARD_CUE_META.size
+                         + abvm.BUZZER_SYSTEM_CUE_COUNT
+                         * (abvm.GUARD_CUE_META.size
+                            + abvm.GUARD_CUSTOM_TONES * abvm.GUARD_CUE_TONE.size))
+        first = abvm.GUARD_HEADER.size
+        flags = raw[first + abvm.GUARD_PROFILE.size + 3]
+        photo_offset = first + profile_size - abvm.GUARD_PHOTOCELL_TRIPLE.size
+        self.assertEqual(flags, 15)
+        self.assertEqual(abvm.GUARD_PHOTOCELL_TRIPLE.unpack_from(raw, photo_offset),
+                         (1000, 150, 900, 125, 800, 175))
+        self.assertTrue(abvm.Verifier.verify(
+            abvm.Compiler().compile_amsj(triple_photocell_source(), ROUTES).image))
+
+    def test_v9_rejects_partial_or_invalid_channel_fields(self):
+        source = triple_photocell_source()
+        del source["nativeGuard"]["profiles"][4]["photocell3AdcTolerance"]
+        with self.assertRaisesRegex(abvm.AbvmError, "Third photocell fields"):
+            abvm.Compiler().compile_amsj(source, ROUTES)
+
+        source = triple_photocell_source()
+        source["nativeGuard"]["profiles"][2]["photocell2AdcCenter"] = 4096
+        with self.assertRaisesRegex(abvm.AbvmError, "photocell 2 ADC fields"):
+            abvm.Compiler().compile_amsj(source, ROUTES)
 
     def test_v8_runtime_uses_photo_only_for_ambiguous_dual_match(self):
         cc = shutil.which("cc") or shutil.which("gcc")

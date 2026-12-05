@@ -6,7 +6,10 @@ The completion work is tracked on `feat/three-photocell-completion`, based on
 `feat/bh1750-candidate-restricted-photocells` at `cd5d973`. Phase 0 baseline
 contracts pass. Phase 1 is complete: profile-model fields and editable UI for
 photocells 2 and 3, plus a persistence round-trip/legacy-compatibility contract,
-are implemented. Workflow run
+are implemented. Phase 2 has started with v9 compiler/verifier support for
+three independent center/tolerance/calibration records and passing descriptor
+contracts. The C Guard reader, Flash migration, Studio export/synchronization,
+and runtime voting do not yet support v9. Workflow run
 [47581848529](https://github.com/kokononox/smz/actions/runs/47581848529)
 passed its Windows and Pico jobs. Its artifacts still use the old smoke-runtime
 contract and are not the final three-photocell build. Export and board

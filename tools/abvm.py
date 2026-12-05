@@ -39,6 +39,7 @@ GUARD_CUE_META = struct.Struct("<BBBB")                # custom count/volume/env
 GUARD_CUE_TONE = struct.Struct("<HHH")                 # frequency/duration/gap
 GUARD_DUAL_AXES = struct.Struct("<IIiI")               # mean center/tol (0.05 Lux), signed difference center/tol (0.1 Lux)
 GUARD_PHOTOCELL_AXIS = struct.Struct("<HH")             # raw ADC center/tolerance
+GUARD_PHOTOCELL_TRIPLE = struct.Struct("<HHHHHH")       # centers/tolerances for ADC 1/2/3
 GUARD_CUSTOM_TONES = 8
 BUZZER_SYSTEM_CUE_COUNT = 23
 CYCLE = struct.Struct("<BBBBIIHHI")                  # version/flags/limit/reserved/run range/routes/USB stable
@@ -1302,10 +1303,32 @@ class Compiler:
             "photocellAdcCenter", "photocellAdcTolerance",
             "photocellAdcCalibrated",
         )
+        photocell2_fields = (
+            "photocell2AdcCenter", "photocell2AdcTolerance",
+            "photocell2AdcCalibrated",
+        )
+        photocell3_fields = (
+            "photocell3AdcCenter", "photocell3AdcTolerance",
+            "photocell3AdcCalibrated",
+        )
         has_any_photocell_fields = any(
             any(key in item for key in photocell_fields) for item in by_id.values())
         has_all_photocell_fields = all(
             all(key in item for key in photocell_fields) for item in by_id.values())
+        has_any_photocell2_fields = any(
+            any(key in item for key in photocell2_fields) for item in by_id.values())
+        has_all_photocell2_fields = all(
+            all(key in item for key in photocell2_fields) for item in by_id.values())
+        has_any_photocell3_fields = any(
+            any(key in item for key in photocell3_fields) for item in by_id.values())
+        has_all_photocell3_fields = all(
+            all(key in item for key in photocell3_fields) for item in by_id.values())
+        if has_any_photocell2_fields != has_all_photocell2_fields:
+            raise AbvmError("Second photocell fields must be present for every profile")
+        if has_any_photocell3_fields != has_all_photocell3_fields:
+            raise AbvmError("Third photocell fields must be present for every profile")
+        if has_any_photocell2_fields != has_any_photocell3_fields:
+            raise AbvmError("Three-photocell Guard needs both second and third channel fields")
         if has_any_dual_fields and not dual_sensor:
             raise AbvmError("Dual-sensor Guard fields require dualSensor=true")
         if dual_sensor and not has_all_dual_fields:
@@ -1326,7 +1349,12 @@ class Compiler:
                 "Photocell Guard fields require paired calibration state for every profile")
         dual_partial_format = dual_sensor and has_all_calibration_flags
         photocell_format = dual_sensor and has_all_photocell_fields
-        version = (8 if photocell_format else
+        photocell_triple_format = (dual_sensor and has_all_calibration_flags
+                                   and has_all_photocell_fields
+                                   and has_all_photocell2_fields
+                                   and has_all_photocell3_fields)
+        version = (9 if photocell_triple_format else
+                   8 if photocell_format else
                    7 if dual_partial_format else
                    6 if dual_sensor else
                    5 if has_buzzer_cues else 4)
@@ -1407,6 +1435,12 @@ class Compiler:
             photocell_calibrated = False
             photocell_center = 0
             photocell_tolerance = 150
+            photocell2_calibrated = False
+            photocell2_center = 0
+            photocell2_tolerance = 150
+            photocell3_calibrated = False
+            photocell3_center = 0
+            photocell3_tolerance = 150
             if photocell_format:
                 photocell_calibrated = item["photocellAdcCalibrated"]
                 photocell_center = item["photocellAdcCenter"]
@@ -1420,11 +1454,34 @@ class Compiler:
                         not 1 <= photocell_tolerance <= 4095):
                     raise AbvmError(
                         "Native Guard photocell ADC fields are out of range: " + profile_id)
+            if photocell_triple_format:
+                photocell2_calibrated = item["photocell2AdcCalibrated"]
+                photocell2_center = item["photocell2AdcCenter"]
+                photocell2_tolerance = item["photocell2AdcTolerance"]
+                photocell3_calibrated = item["photocell3AdcCalibrated"]
+                photocell3_center = item["photocell3AdcCenter"]
+                photocell3_tolerance = item["photocell3AdcTolerance"]
+                for channel, calibrated, center, tolerance in (
+                    (2, photocell2_calibrated, photocell2_center, photocell2_tolerance),
+                    (3, photocell3_calibrated, photocell3_center, photocell3_tolerance),
+                ):
+                    if not isinstance(calibrated, bool):
+                        raise AbvmError(
+                            f"Native Guard photocell {channel} calibration state must be boolean: "
+                            + profile_id)
+                    if (type(center) is not int or type(tolerance) is not int
+                            or not 0 <= center <= 4095 or not 1 <= tolerance <= 4095):
+                        raise AbvmError(
+                            f"Native Guard photocell {channel} ADC fields are out of range: "
+                            + profile_id)
+            calibration_flags = int(paired_calibrated) if dual_partial_format else 0
+            if photocell_format:
+                calibration_flags |= int(photocell_calibrated) << 1
+            if photocell_triple_format:
+                calibration_flags |= int(photocell2_calibrated) << 2
+                calibration_flags |= int(photocell3_calibrated) << 3
             packed.extend(GUARD_CUE_META.pack(
-                len(custom), volume, envelopes[envelope_name],
-                ((int(paired_calibrated) | (int(photocell_calibrated) << 1))
-                 if photocell_format else
-                 int(paired_calibrated) if dual_partial_format else 0)))
+                len(custom), volume, envelopes[envelope_name], calibration_flags))
             for index in range(GUARD_CUSTOM_TONES):
                 packed.extend(GUARD_CUE_TONE.pack(*(custom[index] if index < len(custom) else (0, 0, 0))))
             if dual_sensor:
@@ -1456,8 +1513,14 @@ class Compiler:
                     mean_center, mean_tolerance,
                     difference_center, difference_tolerance))
                 if photocell_format:
-                    packed.extend(GUARD_PHOTOCELL_AXIS.pack(
-                        photocell_center, photocell_tolerance))
+                    if photocell_triple_format:
+                        packed.extend(GUARD_PHOTOCELL_TRIPLE.pack(
+                            photocell_center, photocell_tolerance,
+                            photocell2_center, photocell2_tolerance,
+                            photocell3_center, photocell3_tolerance))
+                    else:
+                        packed.extend(GUARD_PHOTOCELL_AXIS.pack(
+                            photocell_center, photocell_tolerance))
                 if paired_calibrated:
                     dual_ranges.append((
                         profile_id, mean_center_lux, mean_tolerance_lux,
@@ -1748,23 +1811,25 @@ class Verifier:
                 raise AbvmError("multiple Native Guard descriptors")
             raw = guard_constants[0]
             version, count, mode, reserved, timeout = GUARD_HEADER.unpack_from(raw)
-            profile_struct = GUARD_PROFILE if version in (2, 3, 4, 5, 6, 7, 8) else GUARD_PROFILE_V1
-            profile_size = profile_struct.size + (GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size if version in (4, 5, 6, 7, 8) else 0)
-            if version in (6, 7, 8):
+            profile_struct = GUARD_PROFILE if version in (2, 3, 4, 5, 6, 7, 8, 9) else GUARD_PROFILE_V1
+            profile_size = profile_struct.size + (GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size if version in (4, 5, 6, 7, 8, 9) else 0)
+            if version in (6, 7, 8, 9):
                 profile_size += GUARD_DUAL_AXES.size
             if version == 8:
                 profile_size += GUARD_PHOTOCELL_AXIS.size
+            if version == 9:
+                profile_size += GUARD_PHOTOCELL_TRIPLE.size
             base_size = GUARD_HEADER.size + 9 * profile_size
             cue_table_size = GUARD_CUE_META.size + BUZZER_SYSTEM_CUE_COUNT * (GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size)
             expected_size = base_size + (cue_table_size if version == 5 else 0)
-            dual_has_cue_table = version in (6, 7, 8) and len(raw) == base_size + cue_table_size
-            if version in (6, 7, 8) and len(raw) not in (base_size, base_size + cue_table_size):
+            dual_has_cue_table = version in (6, 7, 8, 9) and len(raw) == base_size + cue_table_size
+            if version in (6, 7, 8, 9) and len(raw) not in (base_size, base_size + cue_table_size):
                 raise AbvmError("invalid Native Guard descriptor size")
             if dual_has_cue_table:
                 expected_size = base_size + cue_table_size
             if len(raw) != expected_size:
                 raise AbvmError("invalid Native Guard descriptor size")
-            if version not in (1, 2, 3, 4, 5, 6, 7, 8) or count != 9 or mode not in (0, 1) or \
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9) or count != 9 or mode not in (0, 1) or \
                     (version < 3 and reserved) or \
                     (version >= 3 and reserved not in range(1, 61)) or timeout < 250:
                 raise AbvmError("invalid Native Guard descriptor header")
@@ -1772,7 +1837,7 @@ class Verifier:
             for index in range(count):
                 item = profile_struct.unpack_from(
                     raw, GUARD_HEADER.size + index * profile_size)
-                if version in (2, 3, 4, 5, 6, 7, 8):
+                if version in (2, 3, 4, 5, 6, 7, 8, 9):
                     profile_id, cue, route_id, low, high, stable, hysteresis, cooldown = item
                 else:
                     profile_id, enabled, route_id, low, high, stable, hysteresis = item
@@ -1785,12 +1850,13 @@ class Verifier:
                         hysteresis > 1_000_000 or cooldown > 3_600_000 or \
                         (profile_id not in (6, 7, 8, 9) and cooldown):
                     raise AbvmError("invalid Native Guard profile")
-                if version in (4, 5, 6, 7, 8):
+                if version in (4, 5, 6, 7, 8, 9):
                     custom_offset = GUARD_HEADER.size + index * profile_size + GUARD_PROFILE.size
                     custom_count, volume, envelope, cue_reserved = GUARD_CUE_META.unpack_from(raw, custom_offset)
                     if custom_count > GUARD_CUSTOM_TONES or volume not in range(1, 101) or envelope > 3 or \
                             (cue_reserved not in (0, 1) if version == 7 else
                              cue_reserved not in range(4) if version == 8 else
+                             cue_reserved not in range(16) if version == 9 else
                              cue_reserved != 0):
                         raise AbvmError("invalid Native Guard custom cue metadata")
                     if cue == 0 and custom_count == 0:
@@ -1800,7 +1866,7 @@ class Verifier:
                             raw, custom_offset + GUARD_CUE_META.size + tone_index * GUARD_CUE_TONE.size)
                         if frequency not in range(30, 20001) or not duration:
                             raise AbvmError("invalid Native Guard custom cue tone")
-                if version in (6, 7, 8):
+                if version in (6, 7, 8, 9):
                     axes_offset = custom_offset + GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size
                     mean_center, mean_tolerance, difference_center, difference_tolerance = \
                         GUARD_DUAL_AXES.unpack_from(raw, axes_offset)
@@ -1813,10 +1879,18 @@ class Verifier:
                             raw, axes_offset + GUARD_DUAL_AXES.size)
                         if photo_center > 4095 or not 1 <= photo_tolerance <= 4095:
                             raise AbvmError("invalid Native Guard photocell calibration")
+                    if version == 9:
+                        photo1, tolerance1, photo2, tolerance2, photo3, tolerance3 = \
+                            GUARD_PHOTOCELL_TRIPLE.unpack_from(
+                                raw, axes_offset + GUARD_DUAL_AXES.size)
+                        if any(center > 4095 for center in (photo1, photo2, photo3)) or \
+                                any(not 1 <= tolerance <= 4095
+                                    for tolerance in (tolerance1, tolerance2, tolerance3)):
+                            raise AbvmError("invalid Native Guard triple photocell calibration")
                 ids.add(profile_id)
             if ids != set(range(1, 10)):
                 raise AbvmError("Native Guard profile set mismatch")
-            if version == 5 or (version in (6, 7, 8) and dual_has_cue_table):
+            if version == 5 or (version in (6, 7, 8, 9) and dual_has_cue_table):
                 cue_count, r1, r2, r3 = GUARD_CUE_META.unpack_from(raw, base_size)
                 if cue_count != BUZZER_SYSTEM_CUE_COUNT or r1 or r2 or r3:
                     raise AbvmError("invalid Native system buzzer header")
