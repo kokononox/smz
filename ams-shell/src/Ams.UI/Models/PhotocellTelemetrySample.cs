@@ -13,8 +13,13 @@ public sealed record PhotocellTelemetrySample(
     public ushort? AdcRaw2 { get; init; }
     public uint? Millivolts2 { get; init; }
     public uint? AgeMs2 { get; init; }
+    public ushort? AdcRaw3 { get; init; }
+    public uint? Millivolts3 { get; init; }
+    public uint? AgeMs3 { get; init; }
     public bool HasSecondSensorData => AdcRaw2.HasValue
         && Millivolts2.HasValue && AgeMs2.HasValue;
+    public bool HasThirdSensorData => AdcRaw3.HasValue
+        && Millivolts3.HasValue && AgeMs3.HasValue;
 }
 
 public enum PhotocellTelemetryStatus

@@ -1,20 +1,23 @@
-# Dual-photocell experiment
+# Photocell experiment
 
-The firmware reads and manually calibrates two bare LDRs. They remain separate
-from the two BH1750 sensors; both LDRs are used together only as an ambiguity
-adjudicator and do not replace the nine-position BH1750 classifier.
+The firmware reads and manually calibrates bare LDRs. They remain separate
+from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
+do not replace the nine-position BH1750 classifier.
 
 ## Wiring
 
 The existing photocell remains on **GPIO GP28 / ADC2** (physical Pico pin 34).
-The second channel is proposed on **GPIO GP27 / ADC1** (physical Pico pin 32);
-confirm that this matches the actual board wiring before connecting hardware.
+The second channel is proposed on **GPIO GP27 / ADC1** (physical Pico pin 32).
+The third firmware channel is provisionally mapped to **GPIO GP26 / ADC0**
+(physical Pico pin 31); verify the actual board wiring before deployment.
 
 ```text
 Pico 3V3 OUT (physical pin 36) -> LDR 1 -> ADC junction 1 -> 10 kΩ -> GND
                                                         └-> GPIO GP28 (physical pin 34)
 Pico 3V3 OUT (physical pin 36) -> LDR 2 -> ADC junction 2 -> 10 kΩ -> GND
                                                         └-> GPIO GP27 (physical pin 32)
+Pico 3V3 OUT (physical pin 36) -> LDR 3 -> ADC junction 3 -> 10 kΩ -> GND
+                                                        └-> GPIO GP26 (physical pin 31)
 ```
 
 Do not confuse GPIO names with physical header numbers: physical pin 27 is GP21
@@ -24,24 +27,23 @@ wires.
 
 ## Telemetry and calibration
 
-- Firmware samples both ADC channels every 25 ms and keeps an independent
+- Firmware samples all three ADC channels every 25 ms and keeps an independent
 eight-sample moving average for each.
-- `PHOTO?` reports both 12-bit ADC counts, estimated millivolts based on 3.3 V,
-and sample ages. Millivolts are estimates, not calibrated measurements.
-The response fields are `adc`, `mv`, `age`, `adc2`, `mv2`, and `age2`; legacy
-single-channel replies remain accepted by Classroom Studio.
+- `PHOTO?` reports 12-bit ADC counts, estimated millivolts based on 3.3 V, and
+sample ages for the available channels. Millivolts are estimates, not
+calibrated measurements. The new reply adds `adc3`, `mv3`, and `age3`; previous
+single- and dual-channel replies remain accepted by Classroom Studio.
 - A bare LDR cannot report whether it is physically connected; this is raw ADC
 telemetry, not a sensor-presence check or Lux conversion.
-- The separate `Photocell Experiment` Classroom Studio build displays both
-channels in the read-only Status tab. Older firmware remains parseable but
-reports no data for the second channel.
+- The separate `Photocell Experiment` Classroom Studio build displays the
+channels available from the firmware in the read-only Status tab. Older
+firmware remains parseable and reports no third-channel data.
 - During the existing five-second paired-BH1750 manual light calibration, the
-firmware captures a separate median ADC center for each LDR (minimum 40 paired
-samples). Both centers and their tolerances are saved per profile in flash
-record version 12; version 11 records load with their existing calibration
-preserved, while the new LDR2 fields start empty. The second LDR starts with the
-profile's existing LDR1 tolerance and retains its own saved tolerance on
-subsequent captures.
+firmware currently captures a separate median ADC center for each of the first
+two LDRs (minimum 40 paired samples). Both centers and their tolerances are
+saved per profile in flash record version 12; version 11 records load with
+their existing calibration preserved, while the new LDR2 fields start empty.
+The third LDR's profile calibration is a later upgrade phase.
 - Calibration completion reports `photocell-adc` / `photocell-tolerance` and
 `photocell2-adc` / `photocell2-tolerance` separately.
 - An on-device calibration stores the measured BH1750-pair center even when
@@ -64,9 +66,22 @@ adjudication (including disagreement, missing input, and BH1750 precedence).
 The second-channel wiring, divider noise, and usefulness for separating any of
 the nine positions still require measurement on the actual Pico and LDRs.
 
-## Planned upgrade — three photocells and Classroom Studio sync
+## Three-photocell upgrade — phased implementation
 
-- Extend the photocell path from two channels to three; confirm the third channel's actual GPIO/ADC wiring before implementation rather than assuming a pin.
-- In Classroom Studio, synchronize the third photocell's live reading, freshness/status, and selected environment in the **Status** tab with the firmware telemetry.
-- In **Profiles**, expose the third photocell's per-environment calibration data and an editable tolerance, alongside the existing photocell profile fields; profile values, saved project data, and firmware transfer/export must stay in sync.
-- Add tests for three-channel telemetry parsing/display and profile/tolerance save-load-export round trips. This is a planned upgrade, not implemented or hardware-verified.
+- **Phase 1 — live telemetry (implemented in this branch):** sample the third
+  channel, include its ADC/millivolts/age in `PHOTO?`, parse legacy and
+  three-channel replies, and display the channel in Classroom Studio's
+  read-only **Status** tab. The GP26 mapping is provisional until wiring is
+  checked on the actual board.
+- **Phase 2 — profiles and synchronization (not implemented):** add the third
+  photocell's per-environment calibration and editable tolerance; keep profile
+  values, saved project data, and firmware transfer/export in sync.
+- **Phase 3 — adjudication and recovery (not implemented):** use a two-of-three
+  photocell vote when a photocell is ambiguous, implement the requested
+  five-second self-repair behavior, and address intermittent Game-environment
+  transitions in both firmware variants.
+- **Phase 4 — shift check (not implemented):** add the Status-tab shift-check
+  enable/disable control with default ON. The separate day/night shift-mode
+  switch remains deferred pending explicit authorization.
+- Add profile/tolerance save-load-export round-trip tests and verify all
+  channel wiring and behavior on the actual Pico before production use.

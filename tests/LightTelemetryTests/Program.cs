@@ -77,6 +77,13 @@ Check(dualPhotocell.IsSuccess && dualPhotocell.HasSecondSensorData
       && dualPhotocell.AdcRaw2 == 1000 && dualPhotocell.Millivolts2 == 806
       && dualPhotocell.AgeMs2 == 25,
     "photocell parser reads both ADC telemetry channels");
+var triplePhotocell = LightTelemetryParser.ParsePhotocell(
+    "OK|PHOTO|adc=2048|mv=1650|age=25|adc2=1000|mv2=806|age2=25|adc3=3000|mv3=2418|age3=25",
+    photocellAt);
+Check(triplePhotocell.IsSuccess && triplePhotocell.HasSecondSensorData
+      && triplePhotocell.HasThirdSensorData && triplePhotocell.AdcRaw3 == 3000
+      && triplePhotocell.Millivolts3 == 2418 && triplePhotocell.AgeMs3 == 25,
+    "photocell parser reads third ADC telemetry while preserving prior channels");
 Check(LightTelemetryParser.ParsePhotocell("ERR|NOSAMPLE|PHOTO").Status
       == PhotocellTelemetryStatus.NoSample,
     "photocell parser preserves a not-yet-ready sample state");
@@ -102,6 +109,13 @@ try
     Check(false, "photocell parser rejects second ADC values outside 12-bit range");
 }
 catch (LightTelemetryProtocolException) { Check(true, "photocell parser rejects second ADC values outside 12-bit range"); }
+try
+{
+    LightTelemetryParser.ParsePhotocell(
+        "OK|PHOTO|adc=1|mv=1|age=0|adc2=2|mv2=2|age2=0|adc3=4096|mv3=3300|age3=0");
+    Check(false, "photocell parser rejects third ADC values outside 12-bit range");
+}
+catch (LightTelemetryProtocolException) { Check(true, "photocell parser rejects third ADC values outside 12-bit range"); }
 Check(LightTelemetryParser.Parse("ERR|NOSENSOR|LUX2|sensor1").HasDualSensorData,
     "dual protocol remains identifiable when primary sensor is missing");
 Rejects("OK|LUX2|lux1=NaN|sensor1=ok|age1=40|sensor2=missing",

@@ -28,6 +28,10 @@ public partial class MainViewModel
     private string _photocell2VoltageDisplay = "—";
     private string _photocell2AgeDisplay = "—";
     private string _photocell2StatusDisplay = "در انتظار نمونهٔ زنده";
+    private string _photocell3AdcDisplay = "—";
+    private string _photocell3VoltageDisplay = "—";
+    private string _photocell3AgeDisplay = "—";
+    private string _photocell3StatusDisplay = "در انتظار نمونهٔ زنده";
 #endif
     private System.Windows.Threading.DispatcherTimer? _lightFreshnessTimer;
     private DateTimeOffset? _lastSuccessfulLightAt;
@@ -223,6 +227,26 @@ public partial class MainViewModel
         get => _photocell2StatusDisplay;
         private set => SetProperty(ref _photocell2StatusDisplay, value);
     }
+    public string Photocell3AdcDisplay
+    {
+        get => _photocell3AdcDisplay;
+        private set => SetProperty(ref _photocell3AdcDisplay, value);
+    }
+    public string Photocell3VoltageDisplay
+    {
+        get => _photocell3VoltageDisplay;
+        private set => SetProperty(ref _photocell3VoltageDisplay, value);
+    }
+    public string Photocell3AgeDisplay
+    {
+        get => _photocell3AgeDisplay;
+        private set => SetProperty(ref _photocell3AgeDisplay, value);
+    }
+    public string Photocell3StatusDisplay
+    {
+        get => _photocell3StatusDisplay;
+        private set => SetProperty(ref _photocell3StatusDisplay, value);
+    }
 #endif
 
     public string LightSensorStatus { get => _lightSensorStatus; private set => SetProperty(ref _lightSensorStatus, value); }
@@ -398,6 +422,14 @@ public partial class MainViewModel
                 Photocell2StatusDisplay = sample.HasSecondSensorData
                     ? "نمونهٔ زندهٔ ADC · بدون تبدیل به Lux"
                     : "فریمور دادهٔ فوتوسل دوم را نمی‌فرستد";
+                Photocell3AdcDisplay = sample.AdcRaw3?.ToString() ?? "—";
+                Photocell3VoltageDisplay = sample.Millivolts3 is uint millivolts3
+                    ? $"{millivolts3 / 1000.0:0.000} V"
+                    : "—";
+                Photocell3AgeDisplay = sample.AgeMs3 is uint age3 ? $"{age3} ms" : "—";
+                Photocell3StatusDisplay = sample.HasThirdSensorData
+                    ? "نمونهٔ زندهٔ ADC · بدون تبدیل به Lux"
+                    : "فریمور دادهٔ فوتوسل سوم را نمی‌فرستد";
                 break;
             case PhotocellTelemetryStatus.NoSample:
                 PhotocellAdcDisplay = "—";
@@ -408,6 +440,10 @@ public partial class MainViewModel
                 Photocell2VoltageDisplay = "—";
                 Photocell2AgeDisplay = "—";
                 Photocell2StatusDisplay = "هنوز نمونهٔ ADC آماده نیست";
+                Photocell3AdcDisplay = "—";
+                Photocell3VoltageDisplay = "—";
+                Photocell3AgeDisplay = "—";
+                Photocell3StatusDisplay = "هنوز نمونهٔ ADC آماده نیست";
                 break;
             case PhotocellTelemetryStatus.Unsupported:
                 PhotocellAdcDisplay = "—";
@@ -418,6 +454,10 @@ public partial class MainViewModel
                 Photocell2VoltageDisplay = "—";
                 Photocell2AgeDisplay = "—";
                 Photocell2StatusDisplay = "فریمور PHOTO? را پشتیبانی نمی‌کند";
+                Photocell3AdcDisplay = "—";
+                Photocell3VoltageDisplay = "—";
+                Photocell3AgeDisplay = "—";
+                Photocell3StatusDisplay = "فریمور PHOTO? را پشتیبانی نمی‌کند";
                 break;
         }
     }

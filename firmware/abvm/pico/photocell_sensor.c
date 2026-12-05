@@ -22,9 +22,11 @@ typedef struct {
 
 static PhotocellState first_sensor;
 static PhotocellState second_sensor;
+static PhotocellState third_sensor;
 static uint32_t next_sample_at;
 static uint16_t capture_samples_first[PHOTOCELL_CAPTURE_CAPACITY];
 static uint16_t capture_samples_second[PHOTOCELL_CAPTURE_CAPACITY];
+static uint16_t capture_samples_third[PHOTOCELL_CAPTURE_CAPACITY];
 static uint16_t capture_count;
 static bool capture_active;
 
@@ -86,6 +88,7 @@ static bool latest(const PhotocellState *sensor, uint16_t *adc_raw,
 void photocell_sensor_init(uint32_t now) {
     reset_sensor(&first_sensor);
     reset_sensor(&second_sensor);
+    reset_sensor(&third_sensor);
     capture_count = 0u;
     capture_active = false;
     next_sample_at = now;
@@ -93,6 +96,7 @@ void photocell_sensor_init(uint32_t now) {
     adc_init();
     adc_gpio_init(PHOTOCELL_ADC_GPIO);
     adc_gpio_init(PHOTOCELL_SECOND_ADC_GPIO);
+    adc_gpio_init(PHOTOCELL_THIRD_ADC_GPIO);
     adc_select_input(PHOTOCELL_ADC_CHANNEL);
 }
 
@@ -103,10 +107,13 @@ void photocell_sensor_service(uint32_t now) {
                   read_adc_channel(PHOTOCELL_ADC_CHANNEL), now);
     record_sample(&second_sensor,
                   read_adc_channel(PHOTOCELL_SECOND_ADC_CHANNEL), now);
+    record_sample(&third_sensor,
+                  read_adc_channel(PHOTOCELL_THIRD_ADC_CHANNEL), now);
     if (capture_active && first_sensor.sample_valid && second_sensor.sample_valid &&
-        capture_count < PHOTOCELL_CAPTURE_CAPACITY) {
+        third_sensor.sample_valid && capture_count < PHOTOCELL_CAPTURE_CAPACITY) {
         capture_samples_first[capture_count] = first_sensor.latest_adc_raw;
         capture_samples_second[capture_count] = second_sensor.latest_adc_raw;
+        capture_samples_third[capture_count] = third_sensor.latest_adc_raw;
         ++capture_count;
     }
     next_sample_at = now + PHOTOCELL_SAMPLE_INTERVAL_MS;
@@ -120,6 +127,11 @@ bool photocell_sensor_latest(uint16_t *adc_raw, uint32_t *millivolts,
 bool photocell_sensor_latest_second(uint16_t *adc_raw, uint32_t *millivolts,
                                     uint32_t *age_ms, uint32_t now) {
     return latest(&second_sensor, adc_raw, millivolts, age_ms, now);
+}
+
+bool photocell_sensor_latest_third(uint16_t *adc_raw, uint32_t *millivolts,
+                                   uint32_t *age_ms, uint32_t now) {
+    return latest(&third_sensor, adc_raw, millivolts, age_ms, now);
 }
 
 void photocell_sensor_capture_start(void) {
@@ -160,6 +172,21 @@ bool photocell_sensor_capture_finish_pair(uint16_t *first_center,
                                 first_center) &&
                  capture_median(capture_samples_second, capture_count,
                                 second_center);
+    capture_count = 0u;
+    return valid;
+}
+
+bool photocell_sensor_capture_finish_triple(uint16_t *first_center,
+                                            uint16_t *second_center,
+                                            uint16_t *third_center) {
+    if (!first_center || !second_center || !third_center) return false;
+    capture_active = false;
+    bool valid = capture_median(capture_samples_first, capture_count,
+                                first_center) &&
+                 capture_median(capture_samples_second, capture_count,
+                                second_center) &&
+                 capture_median(capture_samples_third, capture_count,
+                                third_center);
     capture_count = 0u;
     return valid;
 }

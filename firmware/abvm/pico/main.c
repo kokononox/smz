@@ -1309,14 +1309,17 @@ static void execute_command(char *line, uint32_t now) {
         else printf("ERR|NOSENSOR|LUX\n");
     }
     else if (!strcmp(line, "PHOTO?")) {
-        uint16_t adc_raw, adc_raw2;
-        uint32_t millivolts, millivolts2, age, age2;
+        uint16_t adc_raw, adc_raw2, adc_raw3;
+        uint32_t millivolts, millivolts2, millivolts3, age, age2, age3;
         if (photocell_sensor_latest(&adc_raw, &millivolts, &age, now) &&
-            photocell_sensor_latest_second(&adc_raw2, &millivolts2, &age2, now))
-            printf("OK|PHOTO|adc=%u|mv=%lu|age=%lu|adc2=%u|mv2=%lu|age2=%lu\n",
+            photocell_sensor_latest_second(&adc_raw2, &millivolts2, &age2, now) &&
+            photocell_sensor_latest_third(&adc_raw3, &millivolts3, &age3, now))
+            printf("OK|PHOTO|adc=%u|mv=%lu|age=%lu|adc2=%u|mv2=%lu|age2=%lu|adc3=%u|mv3=%lu|age3=%lu\n",
                    (unsigned)adc_raw, (unsigned long)millivolts,
                    (unsigned long)age, (unsigned)adc_raw2,
-                   (unsigned long)millivolts2, (unsigned long)age2);
+                   (unsigned long)millivolts2, (unsigned long)age2,
+                   (unsigned)adc_raw3, (unsigned long)millivolts3,
+                   (unsigned long)age3);
         else
             printf("ERR|NOSAMPLE|PHOTO\n");
     }

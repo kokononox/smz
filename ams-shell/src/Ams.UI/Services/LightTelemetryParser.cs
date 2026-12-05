@@ -4,7 +4,7 @@ using Ams.UI.Models;
 
 namespace Ams.UI.Services;
 
-/// <summary>Strict parser for single- and dual-sensor light telemetry contracts.</summary>
+/// <summary>Strict parser for light and up-to-three-channel photocell telemetry.</summary>
 public static class LightTelemetryParser
 {
     public static PhotocellTelemetrySample ParsePhotocell(
@@ -21,7 +21,7 @@ public static class LightTelemetryParser
             return new(PhotocellTelemetryStatus.NoSample, null, null, null, at, raw);
 
         var parts = raw.Split('|', StringSplitOptions.None);
-        if (parts.Length is not (5 or 8) || parts[0] != "OK" || parts[1] != "PHOTO")
+        if (parts.Length is not (5 or 8 or 11) || parts[0] != "OK" || parts[1] != "PHOTO")
             throw new LightTelemetryProtocolException(
                 raw, "Expected an OK|PHOTO or exact PHOTO error response.");
 
@@ -35,7 +35,7 @@ public static class LightTelemetryParser
                 throw new LightTelemetryProtocolException(raw, "Photocell field is duplicated.");
         }
 
-        if (fields.Count is not (3 or 6)
+        if (fields.Count is not (3 or 6 or 9)
             || !TryParsePhotocellFields(fields, "", out var adc, out var millivolts, out var age))
             throw new LightTelemetryProtocolException(raw, "Photocell fields are invalid.");
 
@@ -44,11 +44,20 @@ public static class LightTelemetryParser
         if (fields.Count == 3) return sample;
         if (!TryParsePhotocellFields(fields, "2", out var adc2, out var millivolts2, out var age2))
             throw new LightTelemetryProtocolException(raw, "Second photocell fields are invalid.");
-        return sample with
+        sample = sample with
         {
             AdcRaw2 = adc2,
             Millivolts2 = millivolts2,
             AgeMs2 = age2,
+        };
+        if (fields.Count == 6) return sample;
+        if (!TryParsePhotocellFields(fields, "3", out var adc3, out var millivolts3, out var age3))
+            throw new LightTelemetryProtocolException(raw, "Third photocell fields are invalid.");
+        return sample with
+        {
+            AdcRaw3 = adc3,
+            Millivolts3 = millivolts3,
+            AgeMs3 = age3,
         };
     }
 
