@@ -47,8 +47,11 @@
   شده است.
 - **۲۰۲۶-۱۲-۰۶ — فاز ۲، زیرمرحلهٔ descriptor:** `tools/abvm.py` اکنون قالب
   سه‌کانالهٔ v9 را serialize و verify می‌کند؛ کانال ۱/۲/۳ مرکز، تلورانس و
-  پرچم کالیبراسیون مستقل دارند. تست‌های compiler/verifier (۱۰ مورد) و
-  `py_compile` گذشتند. هنوز `guard_runtime`/Flash/کالیبراسیون فیزیکی این نسخه
+  پرچم کالیبراسیون مستقل دارند. تست‌های compiler/verifier (۱۰ مورد)،
+  `py_compile`، و workflow شمارهٔ ۱۲ (Windows و Pico jobs) گذشتند:
+  [run 47582357781](https://github.com/kokononox/smz/actions/runs/47582357781).
+  گیت Pico در این workflow هنوز smoke descriptor قدیمی v8 را می‌سازد و معادل
+  پذیرش reader v9 نیست. هنوز `guard_runtime`/Flash/کالیبراسیون فیزیکی این نسخه
   را نمی‌خوانند؛ Studio فعلاً v9 صادر نمی‌کند، پس این descriptor قابل فلش نیست.
 
 **مرزهای ثابت:** پروتکل‌های یک/دو فتوسل و firmwareهای قدیمی باید سازگار بمانند؛

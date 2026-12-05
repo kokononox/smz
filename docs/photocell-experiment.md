@@ -8,8 +8,10 @@ contracts pass. Phase 1 is complete: profile-model fields and editable UI for
 photocells 2 and 3, plus a persistence round-trip/legacy-compatibility contract,
 are implemented. Phase 2 has started with v9 compiler/verifier support for
 three independent center/tolerance/calibration records and passing descriptor
-contracts. The C Guard reader, Flash migration, Studio export/synchronization,
-and runtime voting do not yet support v9. Workflow run
+contracts. Workflow run [47582357781](https://github.com/kokononox/smz/actions/runs/47582357781)
+passed Windows and Pico jobs; the Pico job still builds the older v8 smoke
+descriptor, not the v9 runtime reader. The C Guard reader, Flash migration,
+Studio export/synchronization, and runtime voting do not yet support v9. Workflow run
 [47581848529](https://github.com/kokononox/smz/actions/runs/47581848529)
 passed its Windows and Pico jobs. Its artifacts still use the old smoke-runtime
 contract and are not the final three-photocell build. Export and board
