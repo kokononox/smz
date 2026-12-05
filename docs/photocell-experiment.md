@@ -1,5 +1,17 @@
 # Photocell experiment
 
+## Active upgrade status
+
+The completion work is tracked on `feat/three-photocell-completion`, based on
+`feat/bh1750-candidate-restricted-photocells` at `cd5d973`. Phase 0 baseline
+contracts pass; Phase 1 (third-channel profile calibration, UI, persistence,
+synchronization, and export) is in progress. Phases 2–5 are not yet implemented
+or built. The Persian work order in
+[`docs/dual-bh1750-work-order-fa.md`](dual-bh1750-work-order-fa.md) is the
+upgrade ledger and must be updated after each phase. Do not describe the
+current artifact as a complete three-photocell build. Day/night mode remains
+out of scope.
+
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
 do not replace the nine-position BH1750 classifier.
