@@ -212,3 +212,9 @@ bash firmware/abvm/pico/build_batch.sh "$OUT/program.abp" \
 - PR #19 (`feat/windows-identity-report`) is still open as a draft on its own
   base.
 - The legacy `apply-*` workflows stay untouched by explicit operator request.
+
+
+## Deferred Classroom Studio shift controls — operator request (2026-12-03)
+
+- Add a **Shift check** on/off control in the Classroom Studio **Status** tab. It is enabled by default. Turning it off temporarily disables shift-time checking and shift-boundary actions that can trigger an unwanted board/machine restart while the two-shift handling is being corrected; turning it on restores the normal check.
+- Keep a separate day/night shift-mode on/off control in the upgrade backlog only. Do not implement that control in Classroom Studio or firmware until the operator explicitly requests implementation. The current request records the requirement and deferral; it is not authorization to implement it now.

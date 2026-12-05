@@ -63,3 +63,10 @@ Host-side tests cover dual-channel telemetry, paired manual capture, and joint
 adjudication (including disagreement, missing input, and BH1750 precedence).
 The second-channel wiring, divider noise, and usefulness for separating any of
 the nine positions still require measurement on the actual Pico and LDRs.
+
+## Planned upgrade — three photocells and Classroom Studio sync
+
+- Extend the photocell path from two channels to three; confirm the third channel's actual GPIO/ADC wiring before implementation rather than assuming a pin.
+- In Classroom Studio, synchronize the third photocell's live reading, freshness/status, and selected environment in the **Status** tab with the firmware telemetry.
+- In **Profiles**, expose the third photocell's per-environment calibration data and an editable tolerance, alongside the existing photocell profile fields; profile values, saved project data, and firmware transfer/export must stay in sync.
+- Add tests for three-channel telemetry parsing/display and profile/tolerance save-load-export round trips. This is a planned upgrade, not implemented or hardware-verified.
