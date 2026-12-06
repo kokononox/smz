@@ -12,6 +12,7 @@ typedef enum GuardRuntimeEventType {
     GUARD_EVENT_DENIED = 3,
     GUARD_EVENT_FAULT = 4,
     GUARD_EVENT_WATCHDOG_TRIPPED = 5,
+    GUARD_EVENT_PHOTOCELL_TRIPPED = 6,
 } GuardRuntimeEventType;
 
 typedef struct GuardRuntimeEvent {
@@ -143,6 +144,15 @@ bool guard_runtime_set_profile_pair_centers(uint8_t profile_id,
 bool guard_runtime_running(void);
 bool guard_runtime_paused(void);
 bool guard_runtime_watchdog_tripped(void);
+bool guard_runtime_photocell_tripped(void);
+bool guard_runtime_photocells_recovered(void);
+bool guard_runtime_photocell_threshold_enabled(void);
+uint16_t guard_runtime_photocell_disconnect_threshold(void);
+uint8_t guard_runtime_photocell_trip_channel(void);
+uint16_t guard_runtime_photocell_trip_adc(void);
+bool guard_runtime_photocells_ready(uint32_t now, uint8_t *bad_channel,
+                                    uint16_t *bad_adc);
+void guard_runtime_photocell_safety_service(AbvmVm *vm, uint32_t now);
 uint8_t guard_runtime_active_profile(void);
 uint8_t guard_runtime_stage(void);
 uint8_t guard_runtime_expected_profile(void);

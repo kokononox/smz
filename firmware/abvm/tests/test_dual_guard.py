@@ -176,6 +176,58 @@ class DualGuardFormatTest(unittest.TestCase):
         with self.assertRaisesRegex(abvm.AbvmError, "photocell 2 ADC fields"):
             abvm.Compiler().compile_amsj(source, ROUTES)
 
+    def test_v10_serializes_disconnect_policy_and_rejects_bad_thresholds(self):
+        source = triple_photocell_source()
+        source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+        image = abvm.Compiler().compile_amsj(source, ROUTES).image
+        verified = abvm.Verifier.verify(image)
+        raw = next(payload for kind, _, payload in verified.constants
+                   if kind == abvm.CONST_GUARD)
+        version, count, *_ = abvm.GUARD_HEADER.unpack_from(raw)
+        self.assertEqual((version, count), (10, 9))
+        self.assertEqual(
+            abvm.GUARD_PHOTOCELL_POLICY.unpack_from(
+                raw, len(raw) - abvm.GUARD_PHOTOCELL_POLICY.size),
+            (40, 8, 0))
+        self.assertEqual(
+            len(raw),
+            abvm.GUARD_HEADER.size + 9 * 104
+            + abvm.GUARD_CUE_META.size
+            + abvm.BUZZER_SYSTEM_CUE_COUNT
+            * (abvm.GUARD_CUE_META.size
+               + abvm.GUARD_CUSTOM_TONES * abvm.GUARD_CUE_TONE.size)
+            + abvm.GUARD_PHOTOCELL_POLICY.size)
+
+        for value in (-1, 4096):
+            with self.subTest(threshold=value):
+                invalid = triple_photocell_source()
+                invalid["nativeGuard"]["photocellDisconnectThresholdAdc"] = value
+                with self.assertRaisesRegex(abvm.AbvmError, "threshold must be 0..4095"):
+                    abvm.Compiler().compile_amsj(invalid, ROUTES)
+
+    def test_v10_runtime_pauses_until_all_three_sensors_recover(self):
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("host C compiler is unavailable")
+        source = triple_photocell_source()
+        source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+        image = abvm.Compiler().compile_amsj(source, ROUTES).image
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            binary = root / "photocell-disconnect-runtime-smoke"
+            program = root / "photocell-disconnect-runtime.abp"
+            program.write_bytes(image)
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}",
+                f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/tests/abvm_photocell_disconnect_runtime_smoke.c"),
+                "-o", str(binary),
+            ], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
+
     def test_v8_runtime_uses_photo_only_for_ambiguous_dual_match(self):
         cc = shutil.which("cc") or shutil.which("gcc")
         if not cc:

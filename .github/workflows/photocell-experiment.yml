@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m py_compile tools/abvm.py
+          python -m py_compile tools/abvm.py tools/abvm_uf2.py tools/package_native_runtimes.py
           python firmware/abvm/tests/test_dual_guard.py
           python firmware/abvm/tests/test_light_range_fit.py
           python firmware/abvm/tests/test_abvm_shift_wake.py
@@ -150,6 +150,7 @@ jobs:
               profile["photocell3AdcCenter"] = 0
               profile["photocell3AdcTolerance"] = 150
               profile["photocell3AdcCalibrated"] = False
+          guard["photocellDisconnectThresholdAdc"] = 40
           source["pipelineVersion"] = 16
           source["pipelines"] = {
               name: copy.deepcopy(pipelines.get(name, [])) for name in shared

@@ -101,17 +101,25 @@ def inspect_template(template:bytes)->dict:
 def inject(template:bytes,program:bytes):
     if program[:4]!=b"ABP1": raise Uf2Error("program is not an ABP1 image")
     blocks=parse(template); memory=_address_map(blocks); address,capacity,template_program_size=locate_slot(blocks)
-    template_program=_embedded_program(blocks,address,capacity,template_program_size)
+    try:
+        template_program=_embedded_program(blocks,address,capacity,template_program_size)
+    except Uf2Error as exc:
+        # Old identity templates may reserve the ABVM slot without containing
+        # an ABP1 program yet. They remain inspectable for the feature-marker
+        # checks below, but cannot claim a Guard descriptor version.
+        if str(exc)!="UF2 slot does not contain an ABP1 program":
+            raise
+        template_program=b""
     template_guard_version=_guard_descriptor_version(template_program)
     program_guard_version=_guard_descriptor_version(program)
-    if 9 in (template_guard_version,program_guard_version) and \
-            (template_guard_version!=9 or program_guard_version!=9):
+    if (template_guard_version in (9,10) or program_guard_version in (9,10)) and \
+            template_guard_version!=program_guard_version:
         template_label=f"v{template_guard_version}" if template_guard_version is not None else "missing"
         program_label=f"v{program_guard_version}" if program_guard_version is not None else "missing"
         raise Uf2Error(
             "three-photocell compatibility mismatch: "
             f"UF2 template Guard is {template_label}, project Guard is {program_label}; "
-            "use a matching v9 runtime and project")
+            "use a matching three-photocell runtime and project")
     if len(program)>=128 and struct.unpack_from("<HH",program,4)==(2,1):
         abvm=_verifier_module()
         Verifier=abvm.Verifier; OP_BUFF=abvm.OP_BUFF; OP_WATCH=abvm.OP_WATCH

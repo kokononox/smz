@@ -41,6 +41,7 @@ def compile_program(startup_key="C"):
         profile["photocell3AdcCenter"] = 0
         profile["photocell3AdcTolerance"] = 150
         profile["photocell3AdcCalibrated"] = False
+    source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
     source["pipelineVersion"] = 16
     source["pipelines"] = {
         name: copy.deepcopy(original.get(name, [])) for name in SHARED
@@ -147,7 +148,9 @@ class NativeRuntimePackageTests(unittest.TestCase):
             "day_route_count": 12,
             "night_route_count": 12,
             "shared_route_count": 4,
-            "photocell_descriptor_version": 9,
+            "photocell_descriptor_version": 10,
+            "photocell_disconnect_threshold_adc": 40,
+            "photocell_disconnect_confirm_samples": 8,
         })
         legacy = abvm.Compiler().compile_amsj(
             json.loads(
@@ -155,7 +158,7 @@ class NativeRuntimePackageTests(unittest.TestCase):
             ROUTES,
         ).image
         with self.assertRaisesRegex(
-            packager.PackageError, "three-photocell calibration descriptor"):
+            packager.PackageError, "v10 three-photocell disconnect policy"):
             packager.verify_bank_program(legacy)
 
     def test_uf2_export_rejects_three_photocell_guard_mismatch(self):
@@ -166,7 +169,7 @@ class NativeRuntimePackageTests(unittest.TestCase):
         legacy_template = make_uf2(legacy_program, 2, capacity)
 
         self.assertEqual(
-            abvm_uf2.inspect_template(triple_template)["guard_descriptor_version"], 9)
+            abvm_uf2.inspect_template(triple_template)["guard_descriptor_version"], 10)
         self.assertEqual(
             abvm_uf2.inspect_template(legacy_template)["guard_descriptor_version"], 5)
         with self.assertRaisesRegex(
@@ -183,7 +186,7 @@ class NativeRuntimePackageTests(unittest.TestCase):
         self.assertEqual(legacy_info["program_sha256"],
                          hashlib.sha256(legacy_program).hexdigest())
         self.assertEqual(
-            abvm_uf2.inspect_template(triple_output)["guard_descriptor_version"], 9)
+            abvm_uf2.inspect_template(triple_output)["guard_descriptor_version"], 10)
         self.assertEqual(
             abvm_uf2.inspect_template(legacy_output)["guard_descriptor_version"], 5)
 

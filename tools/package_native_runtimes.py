@@ -53,9 +53,12 @@ def verify_bank_program(program: bytes) -> tuple[abvm.Image, dict[str, Any]]:
         payload for kind, _, payload in image.constants
         if kind == abvm.CONST_GUARD
     ]
-    if len(guard_descriptors) != 1 or guard_descriptors[0][0] != 9:
+    if len(guard_descriptors) != 1 or guard_descriptors[0][0] != 10:
         raise PackageError(
-            "batch ABP must include the v9 three-photocell calibration descriptor")
+            "batch ABP must include the v10 three-photocell disconnect policy")
+    disconnect_threshold, confirm_samples, _ = abvm.GUARD_PHOTOCELL_POLICY.unpack_from(
+        guard_descriptors[0], len(guard_descriptors[0])
+        - abvm.GUARD_PHOTOCELL_POLICY.size)
 
     expected_names = (
         abvm.PIPELINE_OPERATIONAL_ROUTES
@@ -94,7 +97,9 @@ def verify_bank_program(program: bytes) -> tuple[abvm.Image, dict[str, Any]]:
         "day_route_count": len(abvm.PIPELINE_OPERATIONAL_ROUTES),
         "night_route_count": len(abvm.PIPELINE_OPERATIONAL_ROUTES),
         "shared_route_count": len(abvm.PIPELINE_SHARED_ROUTES),
-        "photocell_descriptor_version": 9,
+        "photocell_descriptor_version": 10,
+        "photocell_disconnect_threshold_adc": disconnect_threshold,
+        "photocell_disconnect_confirm_samples": confirm_samples,
     }
     return image, summary
 
@@ -228,8 +233,10 @@ def package_batch(batch_path: Path, program_path: Path, build_root: Path,
     shutil.copy2(program_path, out / program_name)
     (out / "EXPERIMENT-README.txt").write_text(
         "Experimental smoke firmware only — not a project-ready release.\n\n"
-        "This batch embeds the same verified pipeline-v16 ABP and v9 three-"
-        "photocell calibration descriptor in 30 distinct personalized Pico UF2 "
+        f"This batch embeds the same verified pipeline-v16 ABP and v10 three-"
+        f"photocell disconnect policy ({route_summary['photocell_disconnect_threshold_adc']} "
+        f"ADC counts, {route_summary['photocell_disconnect_confirm_samples']} stable "
+        "samples) in 30 distinct personalized Pico UF2 "
         "images. Day and Night routes are explicit; shared routes remain common. "
         "All three photocell centers are uncalibrated placeholders. The macro "
         "content is a repository smoke project, not a user's saved project. Do "

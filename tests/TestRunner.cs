@@ -178,11 +178,13 @@ class TestRunner
         Assert(nativeWorkspaceExport.Contains("EnsureMacroBankExportSupported(workspace)")
                &&nativeWorkspaceExport.Contains("\"Splash\"")
                &&nativeWorkspaceExport.Contains("workspace.LightStateProfiles")
-               &&nativeWorkspaceExport.Contains("BuildNativeGuard(configuredProfiles, triplePhotocell)")
+               &&nativeWorkspaceExport.Contains("BuildNativeGuard(configuredProfiles, triplePhotocell,")
+               &&nativeWorkspaceExport.Contains("photocellDisconnectThresholdAdc")
+               &&nativeWorkspaceExport.Contains("templateGuardVersion != 10")
                &&nativeWorkspaceExport.Contains("[\"--inspect\", templateUf2]")
                &&!nativeExportCommand.Contains("StopLegacyExportUntilBanksSupported")
                &&singleBankExportGate.Contains("StopLegacyExportUntilBanksSupported"),
-            "Native UF2 exports both banks and matches Guard v9 to the selected runtime");
+            "Native UF2 exports both banks and requires the v10 photocell runtime");
         bool incompleteBankRejected=false;
         try
         {

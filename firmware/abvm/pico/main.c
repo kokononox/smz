@@ -977,6 +977,15 @@ static void start_control(uint32_t now) {
             printf("ERR|GUARD|SENSOR-PAIR\n");
             return;
         }
+        uint8_t bad_channel=0u;
+        uint16_t bad_adc=0u;
+        if(!guard_runtime_photocells_ready(now,&bad_channel,&bad_adc)) {
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|PHOTOCELL|action=blocked|channel=%u|adc=%u|threshold=%u\n",
+                   (unsigned)bad_channel,(unsigned)bad_adc,
+                   (unsigned)guard_runtime_photocell_disconnect_threshold());
+            return;
+        }
         abvm_stop(&vm, now);
         if (guard_runtime_start(now)) {
             if (!cycle_runtime_manual_start(now)) {
@@ -985,6 +994,7 @@ static void start_control(uint32_t now) {
                 return;
             }
             mirror_native_suspended=false;
+            buzzer_watchdog_alarm_stop();
             printf("OK|GUARD|ON\n"); buzzer_play(BUZZER_CUE_START, now);
         }
         else printf("ERR|GUARD|START\n");
@@ -1017,12 +1027,21 @@ static void toggle_pause(uint32_t now) {
     if (guard_runtime_running()) {
         if (guard_runtime_paused()) {
             bool watchdog=guard_runtime_watchdog_tripped();
+            bool photocell=guard_runtime_photocell_tripped();
+            if(photocell&&!guard_runtime_photocells_recovered()) {
+                printf("CONTROL|resume-blocked|reason=photocell-not-recovered|channel=%u|adc=%u|threshold=%u\n",
+                       (unsigned)guard_runtime_photocell_trip_channel(),
+                       (unsigned)guard_runtime_photocell_trip_adc(),
+                       (unsigned)guard_runtime_photocell_disconnect_threshold());
+                return;
+            }
             bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
             if (guard_runtime_resume() && vm_ok) {
                 cycle_runtime_continue(now);
-                if(watchdog)buzzer_watchdog_alarm_stop();
-                printf("CONTROL|resume|guard=on|watchdog=%s|stage=%u|expected=%s|cycle=%u\n",
-                       watchdog?"acknowledged":"off",guard_runtime_stage(),
+                if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+                printf("CONTROL|resume|guard=on|watchdog=%s|photocell=%s|stage=%u|expected=%s|cycle=%u\n",
+                       watchdog?"acknowledged":"off",
+                       photocell?"recovered":"off",guard_runtime_stage(),
                        guard_runtime_profile_name(guard_runtime_expected_profile()),
                        cycle_runtime_count());
                 buzzer_play(BUZZER_CUE_RESUME, now);
@@ -1667,9 +1686,24 @@ static void execute_command(char *line, uint32_t now) {
             printf("ERR|SHIFT|mode-interlock|action=close-console-and-press-resume\n");
             return;
         }
+        bool photocell=guard_runtime_photocell_tripped();
+        if(photocell&&!guard_runtime_photocells_recovered()) {
+            printf("ERR|GUARD|PHOTOCELL|action=resume-blocked|channel=%u|adc=%u|threshold=%u\n",
+                   (unsigned)guard_runtime_photocell_trip_channel(),
+                   (unsigned)guard_runtime_photocell_trip_adc(),
+                   (unsigned)guard_runtime_photocell_disconnect_threshold());
+            return;
+        }
+        bool watchdog=guard_runtime_watchdog_tripped();
         bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
         bool guard_ok = !guard_runtime_running() || guard_runtime_resume();
-        if (vm_ok && guard_ok) { printf("CONTROL|resume|guard=%u\n", guard_runtime_running()); buzzer_play(BUZZER_CUE_RESUME, now); }
+        if (vm_ok && guard_ok) {
+            if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+            printf("CONTROL|resume|guard=%u|watchdog=%s|photocell=%s\n",
+                   guard_runtime_running(),watchdog?"acknowledged":"off",
+                   photocell?"recovered":"off");
+            buzzer_play(BUZZER_CUE_RESUME, now);
+        }
         else printf("ERR|CONTROL|resume\n");
     }
     else if (!strcmp(line, "STOP") || !strcmp(line, "GUARD|OFF") ||
@@ -1817,7 +1851,10 @@ static void service_light(uint32_t now) {
         printf("%s\n",calibration_event);
         service_calibration_cue(calibration_event, now);
     }
-    if (!light_sensor_calibration_active()&&!calibration_runtime_active()) guard_runtime_service(&vm, now);
+    if (!light_sensor_calibration_active()&&!calibration_runtime_active())
+        guard_runtime_service(&vm, now);
+    else
+        guard_runtime_photocell_safety_service(&vm, now);
     GuardRuntimeEvent guard_event;
     if (guard_runtime_take_event(&guard_event)) {
         const char *profile = guard_runtime_profile_name(guard_event.profile_id);
@@ -1832,6 +1869,15 @@ static void service_light(uint32_t now) {
             printf("ERR|GUARD|WATCHDOG|action=paused|reason=%s|stage=%u|expected=%s|elapsed-ms=%lu|timeout-ms=%lu|cycle=%u|resume=manual\n",
                    guard_event.reason,guard_runtime_stage(),expected,(unsigned long)elapsed,
                    (unsigned long)watchdog,cycle_runtime_count());
+        } else if(guard_event.type==GUARD_EVENT_PHOTOCELL_TRIPPED) {
+            release_all_actors(now);
+            cycle_runtime_hold(now);
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|PHOTOCELL|action=paused|channel=%u|adc=%lu|threshold=%u|reason=%s|resume=manual-after-recovery|cycle=%u\n",
+                   (unsigned)guard_event.context,
+                   (unsigned long)guard_event.lux_tenths,
+                   (unsigned)guard_runtime_photocell_disconnect_threshold(),
+                   guard_event.reason,(unsigned)cycle_runtime_count());
         } else if (guard_event.type == GUARD_EVENT_ROUTE) {
             if (strcmp(guard_event.reason,"start-at-current-state")) {
                 if(guard_event.profile_id==7u)
@@ -2583,8 +2629,20 @@ static void service_vm(uint32_t now) {
             if(cycle_runtime_route_complete(event.route_id,now)) {
                 printf("EVT|CYCLE|startup-complete|next=login-or-dc|desktop=skip|cycle=%u\n",
                        cycle_runtime_count());
-                if(!guard_runtime_start_after_restart(now))cycle_runtime_fail(3u);
-                else printf("EVT|GUARD|watchdog=armed|stage=%u|expected=%s|timeout-ms=%lu|cycle=%u\n",
+                if(!guard_runtime_start_after_restart(now)) {
+                    uint8_t bad_channel=0u;
+                    uint16_t bad_adc=0u;
+                    if(!guard_runtime_photocells_ready(
+                            now,&bad_channel,&bad_adc)) {
+                        release_all_actors(now);
+                        cycle_runtime_hold(now);
+                        buzzer_watchdog_alarm_start(now);
+                        printf("ERR|GUARD|PHOTOCELL|action=blocked-after-restart|channel=%u|adc=%u|threshold=%u\n",
+                               (unsigned)bad_channel,(unsigned)bad_adc,
+                               (unsigned)guard_runtime_photocell_disconnect_threshold());
+                    }
+                    cycle_runtime_fail(3u);
+                } else printf("EVT|GUARD|watchdog=armed|stage=%u|expected=%s|timeout-ms=%lu|cycle=%u\n",
                             guard_runtime_stage(),
                             guard_runtime_profile_name(
                                 guard_runtime_expected_profile()),

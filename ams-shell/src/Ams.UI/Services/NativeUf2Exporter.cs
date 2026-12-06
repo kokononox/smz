@@ -49,10 +49,12 @@ public static class NativeUf2Exporter
                 ?? LightStateProfileStore.Load();
             var profileRequiresTriple = configuredProfiles.Any(profile =>
                 profile.TriplePhotocellCalibrationRequired);
-            if (profileRequiresTriple && templateGuardVersion != 9)
+            var triplePhotocell = templateGuardVersion is 9 or 10 ||
+                                  profileRequiresTriple;
+            if (triplePhotocell && templateGuardVersion != 10)
                 throw new InvalidOperationException(
-                    "پروفایل پروژه به سه فوتوسل نیاز دارد؛ فایل پایه باید runtime سه‌فوتوسل Guard v9 باشد.");
-            var triplePhotocell = templateGuardVersion == 9 || profileRequiresTriple;
+                    "پروژهٔ سه‌فوتوسلی برای اجرای حفاظت قطع سنسور به فایل پایهٔ "
+                    + "runtime سه‌فوتوسل Guard v10 نیاز دارد.");
 
             var source = Path.Combine(staging, "project.amsj");
             var program = Path.Combine(staging, "program.abp");
@@ -65,7 +67,8 @@ public static class NativeUf2Exporter
                 var hashes=ShiftTextValidation.UserHashes(workspace);
                 root["nativeShift"]=new JsonObject { ["dayHash"]=hashes.day,["nightHash"]=hashes.night };
             }
-            root["nativeGuard"] = BuildNativeGuard(configuredProfiles, triplePhotocell);
+            root["nativeGuard"] = BuildNativeGuard(configuredProfiles, triplePhotocell,
+                workspace.PhotocellDisconnectThresholdAdc);
             root["nativeCycle"] = BuildNativeCycle(settings);
             await File.WriteAllTextAsync(source, root.ToJsonString(
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
@@ -105,7 +108,8 @@ public static class NativeUf2Exporter
         => nodes.Any(n=>!n.IsDisabled&&(n.Type=="shiftCheck"||ContainsShiftCheck(n.Children)));
 
     private static JsonObject BuildNativeGuard(
-        IReadOnlyCollection<LightStateProfile> configuredProfiles, bool triplePhotocell)
+        IReadOnlyCollection<LightStateProfile> configuredProfiles, bool triplePhotocell,
+        int photocellDisconnectThresholdAdc)
     {
         var profiles = new JsonArray();
         var dualSensor = triplePhotocell || configuredProfiles.Any(profile =>
@@ -206,6 +210,8 @@ public static class NativeUf2Exporter
             ["buzzerCues"] = buzzerCues,
         };
         if (dualSensor) guard["dualSensor"] = true;
+        if (triplePhotocell)
+            guard["photocellDisconnectThresholdAdc"] = photocellDisconnectThresholdAdc;
         return guard;
     }
 
