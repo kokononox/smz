@@ -921,7 +921,7 @@ class Compiler:
                      path: tuple[int, ...]) -> None:
         kind, p = step_type(node), props(node)
         if kind == "shiftCheck":
-            if self.current_route not in ("Desktop", "Startup"):
+            if self.current_route not in ("Desktop", "Desktop@Night", "Startup"):
                 raise AbvmError("shiftCheck is only allowed in Desktop or Startup")
             try:
                 day = bytes.fromhex(self.shift_config.get("dayHash", ""))

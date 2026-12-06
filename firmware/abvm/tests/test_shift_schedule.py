@@ -40,6 +40,19 @@ class ScheduleTests(unittest.TestCase):
   d['pipelineVersion']=15
   with self.assertRaisesRegex(abvm.AbvmError,'ambiguous AMSJ pipeline version'):
    abvm.Compiler().compile_amsj(d,ROUTES)
+ def test_v16_shift_check_compiles_in_night_desktop_bank(self):
+  d=source();d['pipelineVersion']=16
+  pipelines=d['pipelines'];d['macroBanks']={'Day':{},'Night':{}}
+  for route in abvm.PIPELINE_SHARED_ROUTES:
+   pipelines.setdefault(route,[{'Type':'delay','Props':{'minMs':1,'maxMs':1},'Children':[]}])
+  for route in abvm.PIPELINE_OPERATIONAL_ROUTES:
+   nodes=pipelines.pop(route,[])
+   d['macroBanks']['Day'][route]=copy.deepcopy(nodes)
+   d['macroBanks']['Night'][route]=copy.deepcopy(nodes)
+  p=abvm.Compiler().compile_amsj(d,ROUTES);v=abvm.Verifier.verify(p.image)
+  checks=[i for i in v.instructions if i.op==abvm.OP_SHIFT_CHECK]
+  self.assertEqual(len(checks),3)  # Day Desktop, Night Desktop, and Startup
+  self.assertTrue(all(v.const(i.a,abvm.CONST_SHIFT)[:4]==b'SFT2' for i in checks))
  def test_compiler_and_verifier(self):
   p=abvm.Compiler().compile_amsj(source(),ROUTES);v=abvm.Verifier.verify(p.image)
   desc=[v.const(i.a,abvm.CONST_SHIFT) for i in v.instructions if i.op==abvm.OP_SHIFT_CHECK]
