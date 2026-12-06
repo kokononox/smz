@@ -19,6 +19,24 @@ class ScheduleTests(unittest.TestCase):
  def test_physical_selector_debounce_and_comparison(self):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_mode_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_mode_runtime.c']);subprocess.run([str(exe)],check=True)
+ def test_native_export_rejects_unknown_pipeline_version(self):
+  for version in (16,'16',0,-1,True,None,'invalid',1.5):
+   d=source();d['pipelineVersion']=version
+   with self.subTest(version=version):
+    with self.assertRaisesRegex(abvm.AbvmError,'unsupported AMSJ pipeline version'):
+     abvm.Compiler().compile_amsj(d,ROUTES)
+  for version in (1,15,'15'):
+   d=source();d['pipelineVersion']=version
+   with self.subTest(version=version):
+    abvm.Verifier.verify(abvm.Compiler().compile_amsj(d,ROUTES).image)
+  d=source();d.pop('pipelineVersion',None)
+  abvm.Verifier.verify(abvm.Compiler().compile_amsj(d,ROUTES).image)
+  d['PipelineVersion']=16
+  with self.assertRaisesRegex(abvm.AbvmError,'unsupported AMSJ pipeline version'):
+   abvm.Compiler().compile_amsj(d,ROUTES)
+  d['pipelineVersion']=15
+  with self.assertRaisesRegex(abvm.AbvmError,'ambiguous AMSJ pipeline version'):
+   abvm.Compiler().compile_amsj(d,ROUTES)
  def test_compiler_and_verifier(self):
   p=abvm.Compiler().compile_amsj(source(),ROUTES);v=abvm.Verifier.verify(p.image)
   desc=[v.const(i.a,abvm.CONST_SHIFT) for i in v.instructions if i.op==abvm.OP_SHIFT_CHECK]

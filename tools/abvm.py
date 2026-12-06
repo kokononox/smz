@@ -633,6 +633,19 @@ class Compiler:
         pipelines = source.get("pipelines") or source.get("Pipelines")
         if not isinstance(pipelines, dict):
             raise AbvmError("AMSJ pipelines object is missing")
+        # Never silently export a newer Studio project as an older route set.
+        # In particular, doing so could drop a future night macro bank and
+        # execute day macros instead. Versionless legacy projects remain valid.
+        version_fields = [value for key, value in source.items()
+                          if isinstance(key, str) and key.lower() == "pipelineversion"]
+        if len(version_fields) > 1:
+            raise AbvmError("ambiguous AMSJ pipeline version for Native export")
+        version = version_fields[0] if version_fields else 1
+        text = str(version).strip()
+        if (isinstance(version, bool) or not isinstance(version, (int, str)) or
+                not text.isascii() or not text.isdigit() or len(text) > 9 or
+                not 1 <= int(text) <= 15):
+            raise AbvmError("unsupported AMSJ pipeline version for Native export")
         self.human_mouse_profile = self.compact_human_mouse_profile(source)
         self.display_profile = self.compact_display_profile(source)
         self.compile_ambient_mouse(source)
