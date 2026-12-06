@@ -78,7 +78,29 @@ class TestRunner
         Assert(scheduleRoundtrip.ShiftSchedule.enabled&&scheduleRoundtrip.ShiftSchedule.nightEnd==360
             &&scheduleRoundtrip[PipelineKind.SwitchToDay].Steps.Count==1&&scheduleRoundtrip[PipelineKind.SwitchToNight].Steps.Count==1,
             "Shift schedule and separate editable switch routes survive macro save/load");
-        Assert(!new PipelineWorkspace().ShiftSchedule.enabled,"Old macro defaults to identity-only behavior");
+        Assert(new PipelineWorkspace().ShiftSchedule.enabled,"New workspaces enable shift check by default");
+        var disabledShiftWorkspace=new PipelineWorkspace();
+        disabledShiftWorkspace.ShiftSchedule.enabled=false;
+        Assert(!PipelineWorkspaceSerializer.Deserialize(
+                PipelineWorkspaceSerializer.Serialize(disabledShiftWorkspace))
+                .ShiftSchedule.enabled,
+            "Explicitly disabling shift check survives save/load");
+        var legacyShiftWorkspace=PipelineWorkspaceSerializer.Deserialize(
+            "{\"app\":\"AMS\",\"pipelineVersion\":15,\"pipelines\":{}}");
+        Assert(!legacyShiftWorkspace.ShiftSchedule.enabled,
+            "Legacy projects without shift settings preserve identity-only behavior");
+        Assert(!PipelineWorkspace.FromLegacy(Array.Empty<StepNode>())
+                .ShiftSchedule.enabled,
+            "Legacy single-script projects preserve identity-only behavior");
+        var shiftStatusVm=new MainViewModel();
+        Assert(shiftStatusVm.ShiftScheduleEnabled
+            &&shiftStatusVm.ShiftScheduleSummary.Contains("هر دو تب Desktop و Startup"),
+            "Status shift control defaults on and explains required startup checks");
+        shiftStatusVm.ShiftScheduleEnabled=false;
+        Assert(!shiftStatusVm.ShiftScheduleEnabled
+            &&shiftStatusVm.ShiftScheduleSummary.Contains("خاموش"),
+            "Status shift control can be disabled");
+        shiftStatusVm.ShiftScheduleEnabled=true;
         var identityWorkspace=new PipelineWorkspace { DayWindowsUser=" DayUser ", NightWindowsUser=" NightUser " };
         var identityJson=PipelineWorkspaceSerializer.Serialize(identityWorkspace);
         using(var identityDocument=JsonDocument.Parse(identityJson))
@@ -3760,6 +3782,11 @@ class TestRunner
                && p57workspaceSerializer.Contains("dayWindowsUser")
                && p57workspaceSerializer.Contains("nightWindowsUser"),
             "Status usernames edit the active workspace and round-trip through AMJS");
+        Assert(p57settingsUi.Contains("بررسی شیفت و سوییچ خودکار (پیش‌فرض روشن)")
+               && p57settingsUi.Contains("nameof(MainViewModel.ShiftScheduleEnabled)")
+               && p57settingsUi.Contains("استپ تأیید شیفت به تب فعلی")
+               && p57identityVm.Contains("HasEarlyRootShiftCheck"),
+            "Status exposes a bound default-on shift control and root-step setup guidance");
         Assert(p57vm.Contains("PortablePaths.FirstExistingDir"),
             "v0.9.58: CreateBridge prefers bundled bridge dir over settings");
         Assert(p57pbb.Contains("PortablePaths.FindPython()"),

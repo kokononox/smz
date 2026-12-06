@@ -14,8 +14,10 @@ Game latch so later observations can be evaluated again. Host tests pass, and
 workflow run [47634948491](https://github.com/kokononox/smz/actions/runs/47634948491)
 passed both Windows and Pico jobs.
 
-Manual physical calibration of all three LDRs, the shift-check control,
-project-specific Windows/UF2 packaging, and board acceptance remain open.
+Manual physical calibration of all three LDRs, project-specific Windows/UF2
+packaging, and board acceptance remain open. The Status-tab shift-check
+enable/disable control is implemented; new workspaces default to ON while
+older `.amsj` projects retain their prior identity-only behavior.
 Workflow artifacts are experimental smoke builds, not a final project-specific
 three-photocell release. Verify GP28/27/26 wiring and behavior on the actual
 Pico before deployment. The Persian work order in
@@ -109,8 +111,11 @@ the nine positions still require measurement on the actual Pico and LDRs.
   unstable. Changes remain in RAM until Guard stops, then persist atomically.
   The common Guard no longer latches a rejected `game-not-expected` observation
   as an active scene. Host regression tests cover both fixes.
-- **Phase 4 — shift check (not implemented):** add the Status-tab shift-check
-  enable/disable control with default ON. The separate day/night shift-mode
-  switch remains deferred pending explicit authorization.
+- **Phase 4 — shift check (implemented; CI validation pending):** the Status
+  tab exposes an enable/disable control that defaults ON for new workspaces.
+  Older `.amsj` files without shift settings and legacy single-script imports
+  stay OFF to preserve prior behavior. The UI explains the Desktop/Startup
+  root checks, switch routes, and Windows usernames required for Native UF2.
+  No separate day/night mode switch was added.
 - Add profile/tolerance save-load-export round-trip tests and verify all
   channel wiring and behavior on the actual Pico before production use.

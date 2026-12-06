@@ -140,8 +140,14 @@ public static class PipelineWorkspaceSerializer
         }
         workspace.NightWindowsUser = ReadOptionalUsername(root, "nightWindowsUser");
         if(TryGetPropertyIgnoreCase(root, "shiftSchedule",out var schedule)) {
+            if(schedule.ValueKind!=JsonValueKind.Object)
+                throw new InvalidDataException("تنظیمات شیفت داخل پروژه نامعتبر است.");
             workspace.ShiftSchedule=schedule.Deserialize<ShiftScheduleSettings>()??new();
             workspace.ShiftSchedule.Validate();
+        } else {
+            // Older project files did not carry shift-check preferences. Keep
+            // those projects identity-only; the new-workspace default is ON.
+            workspace.ShiftSchedule.enabled=false;
         }
         if (TryGetPropertyIgnoreCase(root, "gameBuffs", out var buffs)) {
             var list=buffs.Deserialize<List<StepNode>>() ?? new();

@@ -31,6 +31,8 @@ jobs:
         run: dotnet restore ams-shell/AMS.sln
       - name: Run light and photocell telemetry contracts
         run: dotnet run --project tests/LightTelemetryTests/LightTelemetryTests.csproj -c Release
+      - name: Run Studio and shift-check regression contracts
+        run: dotnet run --project tests/TestRunner.csproj -c Release
       - name: Publish side-by-side experimental app
         shell: pwsh
         run: |

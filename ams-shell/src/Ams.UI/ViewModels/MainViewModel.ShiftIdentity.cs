@@ -83,14 +83,39 @@ public partial class MainViewModel
         get {
             try { _pipelineWorkspace.ShiftSchedule.Validate(); }
             catch(FormatException ex){return ex.Message;}
-            return ShiftScheduleEnabled?"فعال — ساعت محلی ویندوز؛ فاصله بین شیفت‌ها نادیده گرفته می‌شود. تغییرات نیازمند Export Native UF2 است.":"خاموش — فقط تأیید هویت قبلی اجرا می‌شود.";
+            if(!ShiftScheduleEnabled)
+                return "خاموش — فقط تأیید هویت قبلی اجرا می‌شود.";
+            bool desktopCheck=HasEarlyRootShiftCheck(
+                _pipelineWorkspace[PipelineKind.Desktop].Steps);
+            bool startupCheck=HasEarlyRootShiftCheck(
+                _pipelineWorkspace[PipelineKind.Startup].Steps);
+            if(!desktopCheck||!startupCheck)
+                return "روشن — برای Export، یک استپ ریشه‌ای و زودهنگام تأیید شیفت در هر دو تب Desktop و Startup لازم است.";
+            bool daySwitch=HasShiftSwitchRoute(_pipelineWorkspace[PipelineKind.SwitchToDay].Steps);
+            bool nightSwitch=HasShiftSwitchRoute(_pipelineWorkspace[PipelineKind.SwitchToNight].Steps);
+            if(!daySwitch||!nightSwitch)
+                return "روشن — مسیرهای SwitchToDay و SwitchToNight را هم با استپ‌های اجرایی پیکربندی کنید.";
+            try { ShiftTextValidation.UserHashes(_pipelineWorkspace); }
+            catch(FormatException ex){return ex.Message;}
+            return "مسیرهای شیفت آماده‌اند — ساعت محلی ویندوز؛ تغییرات پس از Export Native UF2 اعمال می‌شوند.";
         }
     }
+    private static bool HasEarlyRootShiftCheck(IReadOnlyList<StepNode> roots)
+    {
+        var checks=roots.Select((node,index)=>(node,index))
+            .Where(item=>!item.node.IsDisabled&&item.node.Type=="shiftCheck")
+            .ToArray();
+        return checks.Length==1
+            &&roots.Take(checks[0].index).All(node=>node.IsDisabled
+                ||node.Type is "delay" or "randomMousePosition" or "comment");
+    }
+    private static bool HasShiftSwitchRoute(IEnumerable<StepNode> roots)
+        => roots.Any(node=>!node.IsDisabled&&node.Type is not ("delay" or "comment"));
     private void ShiftScheduleChanged(string property) {
         _dirty=true;UpdateFileText();OnPropertyChanged(property);OnPropertyChanged(nameof(ShiftScheduleSummary));
     }
     private void ShiftUsernameChanged(string property) {
-        _dirty=true;UpdateFileText();OnPropertyChanged(property);
+        _dirty=true;UpdateFileText();OnPropertyChanged(property);OnPropertyChanged(nameof(ShiftScheduleSummary));
     }
     private void RefreshShiftScheduleBindings() {
         foreach(var property in new[]{nameof(DayWindowsUser),nameof(NightWindowsUser),nameof(ShiftScheduleEnabled),nameof(ShiftMaxAttempts),nameof(ShiftDayStart),nameof(ShiftDayEnd),nameof(ShiftNightStart),nameof(ShiftNightEnd),nameof(ShiftScheduleSummary)})OnPropertyChanged(property);

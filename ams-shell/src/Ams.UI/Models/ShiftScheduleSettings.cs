@@ -2,7 +2,7 @@ namespace Ams.UI.Models;
 
 public sealed class ShiftScheduleSettings
 {
-    public bool enabled { get; set; }
+    public bool enabled { get; set; } = true;
     public int dayStart { get; set; } = 480;
     public int dayEnd { get; set; } = 1200;
     public int nightStart { get; set; } = 1200;

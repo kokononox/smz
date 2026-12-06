@@ -113,6 +113,7 @@ public partial class MainViewModel
         // performs a full capture so nested edits and property changes are included too.
         CopyTree(Steps, _activePipelineTab.Steps);
         _activePipelineTab.IsDirty = true;
+        OnPropertyChanged(nameof(ShiftScheduleSummary));
     }
 
     private void LoadActivePipeline()
@@ -134,6 +135,7 @@ public partial class MainViewModel
         {
             _pipelineLoadInProgress = false;
         }
+        OnPropertyChanged(nameof(ShiftScheduleSummary));
     }
 
     private void CaptureCollapsedPaths()

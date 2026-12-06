@@ -159,6 +159,9 @@ public sealed class PipelineWorkspace
     public static PipelineWorkspace FromLegacy(IEnumerable<StepNode> roots, PipelineKind target = PipelineKind.Desktop)
     {
         var workspace = new PipelineWorkspace();
+        // Legacy single-script files never contained a shift schedule. Preserve
+        // their prior identity-only behavior while new workspaces default ON.
+        workspace.ShiftSchedule.enabled = false;
         foreach (var root in roots)
         {
             DocumentService.FixParents(root, null);

@@ -933,6 +933,7 @@ public partial class MainViewModel : ObservableObject
         Log($"toggled disabled on {sel.Count} step(s)");
 
         MarkDirty();
+        OnPropertyChanged(nameof(ShiftScheduleSummary));
 
     }
 
