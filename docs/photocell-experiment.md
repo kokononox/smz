@@ -103,9 +103,22 @@ firmware remains parseable and reports no third-channel data.
   three fresh LDR channels vote independently; exactly one profile with at
   least two votes may be selected, and only from the BH1750 candidate set.
   Missing, stale, uncalibrated, or split-vote channels abstain. Photocells do
-  not choose a new profile when the paired candidate set is empty. The recovery
-  exception only preserves an already-active profile when one BH1750 axis
-  uniquely supports it and a two-of-three vote corroborates it.
+  not choose a new profile when the paired candidate set is empty. If fresh
+  paired BH1750 readings remain outside every calibrated Lux range and its
+  configured tolerance margin for three distinct samples, Guard pauses the
+  macro, releases held actors, and keeps the active profile and VM step. This
+  is an out-of-range reading, not a stale/communication timeout. Recovery is
+  deliberately fail-closed: either eight fresh paired readings return to the
+  active profile with a two-of-three LDR majority, or exactly one BH1750 axis
+  uniquely supports the active profile while the LDR majority corroborates it.
+  In the latter case, twelve stable samples may build a RAM-only center overlay
+  for that active profile, bounded to three times its saved tolerances; eight
+  further verified samples are required before automatic resume. The saved
+  calibration is never changed, and the temporary overlay is cleared when
+  Guard stops or restarts. If both BH1750 axes are out of range, the LDRs alone
+  cannot authorize recovery; Guard remains paused until the required evidence
+  returns. Resume continues at the same VM step, without skipping or replaying
+  macro instructions.
 
 ## Acceptance boundary
 
@@ -113,6 +126,24 @@ Host-side tests cover dual-channel telemetry, paired manual capture, and joint
 adjudication (including disagreement, missing input, and BH1750 precedence).
 The second-channel wiring, divider noise, and usefulness for separating any of
 the nine positions still require measurement on the actual Pico and LDRs.
+
+## BH1750 out-of-range recovery validation
+
+- This is distinct from stale samples or an I²C communication timeout. Only a
+  fresh paired reading outside all calibrated BH1750 profile ranges and the
+  active profile's hysteresis margin counts as an out-of-range condition.
+- Three distinct out-of-range samples pause the macro and release held actors;
+  the active profile and VM instruction remain unchanged.
+- Automatic recovery requires either eight fresh in-range paired samples plus
+  a two-of-three LDR vote for the active profile, or twelve stable samples
+  where one BH1750 axis uniquely supports that profile and the LDR majority
+  corroborates it. That latter path uses a bounded, RAM-only center overlay;
+  eight additional verified samples must pass before resume.
+- The saved BH1750 calibration is not modified. If both axes are out of range,
+  or the required LDR/axis evidence is absent, Guard remains paused. Successful
+  recovery resumes the same VM instruction; it never skips or replays a step.
+- Host coverage is in `abvm_guard_v9_runtime_smoke.c`; actual sensor drift,
+  recovery timing, and board behavior still need Pico acceptance testing.
 
 ## Three-photocell upgrade — phased implementation
 

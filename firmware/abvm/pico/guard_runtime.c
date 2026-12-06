@@ -24,6 +24,9 @@
 #define GUARD_PHOTOCELL_POLICY_SIZE 4u
 #define GUARD_PHOTOCELL_ADC_MAX 4095u
 #define GUARD_PHOTOCELL_CONFIRM_SAMPLES 8u
+#define GUARD_LIGHT_RANGE_TRIP_SAMPLES 3u
+#define GUARD_LIGHT_RANGE_CAL_SAMPLES 12u
+#define GUARD_LIGHT_RANGE_VERIFY_SAMPLES 8u
 #define GUARD_BUZZER_CUE_COUNT 23u
 #define GUARD_BUZZER_CUE_SIZE 52u
 #define GUARD_PAIR_MAX_AGE_SKEW_MS 250u
@@ -83,6 +86,11 @@ typedef struct GuardState {
     bool triple_photocell_descriptor;
     bool photocell_disconnect_policy;
     bool photocell_tripped;
+    bool light_range_recovery;
+    bool light_range_recovery_ready;
+    bool light_range_overlay_valid;
+    bool light_range_trip_sample_seen;
+    bool light_range_sample_seen;
     uint8_t sample_mode;
     uint8_t active;
     uint8_t candidate;
@@ -110,6 +118,18 @@ typedef struct GuardState {
     uint8_t photocell_recovered_mask;
     uint8_t photocell_trip_channel;
     uint16_t photocell_trip_adc;
+    uint8_t light_range_profile;
+    uint8_t light_range_trip_samples;
+    uint8_t light_range_cal_samples;
+    uint8_t light_range_verify_samples;
+    uint32_t light_range_trip_last_sample_at;
+    uint32_t light_range_last_sample_at;
+    uint32_t light_range_overlay_mean_center;
+    int32_t light_range_overlay_difference_center;
+    uint32_t light_range_seed_mean;
+    int32_t light_range_seed_difference;
+    uint64_t light_range_mean_sum;
+    int64_t light_range_difference_sum;
     uint32_t candidate_since;
     uint32_t last_good_sample_at;
     uint32_t watchdog_timeout_ms;
@@ -147,6 +167,12 @@ static bool reached(uint32_t now, uint32_t due) {
 static void emit(uint8_t type,uint8_t profile_id,uint16_t route_id,
                  uint8_t context,uint32_t lux,const char *reason);
 static void monitor_photocell_connection(AbvmVm *vm,uint32_t now);
+static void observe_pair_triple_at(
+    AbvmVm *vm,uint32_t lux1_tenths,uint32_t lux2_tenths,
+    bool photocell1_valid,uint16_t photocell1_adc,
+    bool photocell2_valid,uint16_t photocell2_adc,
+    bool photocell3_valid,uint16_t photocell3_adc,
+    uint32_t now,uint32_t sample_at);
 static uint8_t expected_profile(void) {
     return guard.watchdog_enabled&&guard.stage>=1u&&guard.stage<5u?
         (uint8_t)(guard.stage+1u):0u;
@@ -210,8 +236,15 @@ static bool inside_dual(const GuardProfile *profile, uint32_t lux1_tenths,
     if (!profile->dual_calibrated) return false;
     uint64_t mean = (uint64_t)lux1_tenths + lux2_tenths;
     int64_t difference = (int64_t)lux2_tenths - (int64_t)lux1_tenths;
-    int64_t mean_delta = (int64_t)mean - profile->mean_center_half_tenths;
-    int64_t difference_delta = difference - profile->difference_center_tenths;
+    uint32_t mean_center = profile->mean_center_half_tenths;
+    int32_t difference_center = profile->difference_center_tenths;
+    if (guard.light_range_overlay_valid &&
+        guard.light_range_profile == profile->id) {
+        mean_center = guard.light_range_overlay_mean_center;
+        difference_center = guard.light_range_overlay_difference_center;
+    }
+    int64_t mean_delta = (int64_t)mean - mean_center;
+    int64_t difference_delta = difference - difference_center;
     uint64_t mean_tolerance = profile->mean_tolerance_half_tenths;
     uint64_t difference_tolerance = profile->difference_tolerance_tenths;
     if (widened) {
@@ -425,7 +458,7 @@ static GuardProfile *unique_pair_or_photocell_match(
         if(matches_out)*matches_out=1u;
         return match;
     }
-    /* A no-match BH1750 reading is unknown, not a photocell fallback case. */
+    /* Photocells never continue a macro through a missing paired BH match. */
     if(matches>1u&&guard.photocell_experiment&&
        guard.triple_photocell_descriptor) {
         const uint16_t adc[3]={photocell1_adc,photocell2_adc,photocell3_adc};
@@ -437,31 +470,6 @@ static GuardProfile *unique_pair_or_photocell_match(
         if(photo_matches==1u) {
             if(matches_out)*matches_out=1u;
             return photo;
-        }
-    } else if(matches==0u&&guard.photocell_experiment&&
-              guard.triple_photocell_descriptor&&guard.active>=1u&&
-              guard.active<=GUARD_PROFILE_COUNT) {
-        /*
-         * Recovery-only continuation: a single healthy BH1750 axis plus a
-         * two-of-three photocell vote may retain the already-active scene when
-         * the other BH1750 has drifted outside its paired ellipse. This never
-         * invents a new scene; the active profile and one unique BH axis must
-         * agree, and the photocells only corroborate that profile.
-         */
-        uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
-        uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
-        if((primary==guard.active)!=(secondary==guard.active)) {
-            const uint16_t adc[3]={photocell1_adc,photocell2_adc,
-                                   photocell3_adc};
-            const bool valid[3]={photocell1_valid,photocell2_valid,
-                                 photocell3_valid};
-            uint8_t photo_matches=0u;
-            GuardProfile *photo=unique_triple_photocell_majority(
-                adc,valid,(uint16_t)(1u<<(guard.active-1u)),&photo_matches);
-            if(photo&&photo_matches==1u) {
-                if(matches_out)*matches_out=1u;
-                return photo;
-            }
         }
     } else if(matches>1u&&guard.photocell_experiment&&
               photocell1_valid&&photocell2_valid) {
@@ -475,6 +483,147 @@ static GuardProfile *unique_pair_or_photocell_match(
     }
     if(matches_out)*matches_out=matches;
     return NULL;
+}
+static bool light_range_photo_supports_active(
+    bool photocell1_valid,uint16_t photocell1_adc,
+    bool photocell2_valid,uint16_t photocell2_adc,
+    bool photocell3_valid,uint16_t photocell3_adc) {
+    if(!guard.photocell_experiment||!guard.triple_photocell_descriptor||
+       guard.active<1u||guard.active>GUARD_PROFILE_COUNT)return false;
+    const uint16_t adc[3]={photocell1_adc,photocell2_adc,photocell3_adc};
+    const bool valid[3]={photocell1_valid,photocell2_valid,
+                         photocell3_valid};
+    uint8_t matches=0u;
+    GuardProfile *match=unique_triple_photocell_majority(
+        adc,valid,(uint16_t)(1u<<(guard.active-1u)),&matches);
+    return match&&match->id==guard.active&&matches==1u;
+}
+static void reset_light_range_learning(void) {
+    guard.light_range_cal_samples=0u;
+    guard.light_range_verify_samples=0u;
+    guard.light_range_mean_sum=0u;
+    guard.light_range_difference_sum=0;
+    guard.light_range_seed_mean=0u;
+    guard.light_range_seed_difference=0;
+}
+static void begin_light_range_recovery(AbvmVm *vm,uint32_t now) {
+    guard.light_range_recovery=true;
+    guard.light_range_recovery_ready=false;
+    guard.light_range_profile=guard.active;
+    guard.light_range_overlay_valid=false;
+    guard.light_range_sample_seen=false;
+    reset_light_range_learning();
+    guard.paused=true;
+    if(vm&&vm->status==ABVM_STATUS_RUNNING)
+        (void)abvm_pause(vm,now);
+    emit(GUARD_EVENT_LIGHT_RANGE_RECOVERY,guard.active,0u,0u,0u,
+         "bh1750-out-of-range-paused");
+}
+static void service_light_range_recovery_sample(
+    AbvmVm *vm,uint32_t lux1_tenths,uint32_t lux2_tenths,
+    bool photocell1_valid,uint16_t photocell1_adc,
+    bool photocell2_valid,uint16_t photocell2_adc,
+    bool photocell3_valid,uint16_t photocell3_adc,
+    uint32_t sample_at,uint32_t now) {
+    (void)now;
+    if(!guard.light_range_recovery||guard.light_range_recovery_ready||
+       !vm||guard.light_range_profile<1u||
+       guard.light_range_profile>GUARD_PROFILE_COUNT)return;
+    if(guard.light_range_sample_seen&&
+       sample_at==guard.light_range_last_sample_at)return;
+    guard.light_range_sample_seen=true;
+    guard.light_range_last_sample_at=sample_at;
+
+    GuardProfile *profile=profile_by_id(guard.light_range_profile);
+    if(!profile||!profile->dual_calibrated)return;
+    const uint16_t active_bit=(uint16_t)(1u<<(profile->id-1u));
+    const bool photo_support=light_range_photo_supports_active(
+        photocell1_valid,photocell1_adc,photocell2_valid,photocell2_adc,
+        photocell3_valid,photocell3_adc);
+    uint16_t pair_candidates=dual_pair_candidate_mask(lux1_tenths,
+                                                       lux2_tenths);
+
+    /* A fully calibrated paired match plus an independent LDR majority is
+     * sufficient to finish recovery without any temporary adjustment. */
+    if(pair_candidates==active_bit&&photo_support) {
+        guard.light_range_cal_samples=0u;
+        if(guard.light_range_verify_samples<
+           GUARD_LIGHT_RANGE_VERIFY_SAMPLES)
+            ++guard.light_range_verify_samples;
+        if(guard.light_range_verify_samples>=
+           GUARD_LIGHT_RANGE_VERIFY_SAMPLES) {
+            guard.light_range_recovery_ready=true;
+            emit(GUARD_EVENT_LIGHT_RANGE_RECOVERY,profile->id,0u,0u,
+                 (uint32_t)(((uint64_t)lux1_tenths+lux2_tenths+1u)/2u),
+                 "bh1750-range-recovered-auto-resume");
+        }
+        return;
+    }
+
+    guard.light_range_verify_samples=0u;
+    const uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
+    const uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
+    const bool primary_supports=primary==profile->id;
+    const bool secondary_supports=secondary==profile->id;
+    if(!photo_support||primary_supports==secondary_supports) {
+        guard.light_range_overlay_valid=false;
+        reset_light_range_learning();
+        return;
+    }
+
+    const uint32_t mean=(uint32_t)((uint64_t)lux1_tenths+lux2_tenths);
+    const int32_t difference=(int32_t)((int64_t)lux2_tenths-
+                                        (int64_t)lux1_tenths);
+    uint32_t mean_stability=profile->mean_tolerance_half_tenths/4u;
+    uint32_t difference_stability=profile->difference_tolerance_tenths/4u;
+    if(mean_stability<1u)mean_stability=1u;
+    if(difference_stability<1u)difference_stability=1u;
+    bool stable=true;
+    if(guard.light_range_cal_samples) {
+        stable=magnitude_i64((int64_t)mean-
+             guard.light_range_seed_mean)<=mean_stability&&
+            magnitude_i64((int64_t)difference-
+             guard.light_range_seed_difference)<=difference_stability;
+    }
+    if(!stable)reset_light_range_learning();
+    if(!guard.light_range_cal_samples) {
+        guard.light_range_seed_mean=mean;
+        guard.light_range_seed_difference=difference;
+        guard.light_range_mean_sum=0u;
+        guard.light_range_difference_sum=0;
+    }
+    if(guard.light_range_cal_samples<GUARD_LIGHT_RANGE_CAL_SAMPLES) {
+        guard.light_range_mean_sum+=mean;
+        guard.light_range_difference_sum+=difference;
+        ++guard.light_range_cal_samples;
+    }
+    if(guard.light_range_cal_samples<GUARD_LIGHT_RANGE_CAL_SAMPLES)return;
+
+    const uint32_t mean_center=(uint32_t)(
+        guard.light_range_mean_sum/GUARD_LIGHT_RANGE_CAL_SAMPLES);
+    const int32_t difference_center=(int32_t)(
+        guard.light_range_difference_sum/GUARD_LIGHT_RANGE_CAL_SAMPLES);
+    const uint64_t mean_limit=(uint64_t)profile->mean_tolerance_half_tenths*3u;
+    const uint64_t difference_limit=
+        (uint64_t)profile->difference_tolerance_tenths*3u;
+    if(!profile->mean_tolerance_half_tenths||
+       !profile->difference_tolerance_tenths||
+       magnitude_i64((int64_t)mean_center-
+          profile->mean_center_half_tenths)>mean_limit||
+       magnitude_i64((int64_t)difference_center-
+          profile->difference_center_tenths)>difference_limit) {
+        reset_light_range_learning();
+        return;
+    }
+
+    /* This overlay is RAM-only, scoped to this active profile and cleared on
+     * Guard stop/start. Persistent profile calibration is never modified. */
+    guard.light_range_overlay_mean_center=mean_center;
+    guard.light_range_overlay_difference_center=difference_center;
+    guard.light_range_overlay_valid=true;
+    guard.light_range_cal_samples=0u;
+    guard.light_range_mean_sum=0u;
+    guard.light_range_difference_sum=0;
 }
 bool guard_runtime_profile_matches(uint8_t profile_id,uint32_t lux_tenths) {
     uint8_t matches=0u;
@@ -1550,10 +1699,11 @@ static bool observe_latest_light(AbvmVm *vm,uint32_t now) {
         (void)photocell2_mv;
         (void)photocell3_mv;
         if(guard.triple_photocell_descriptor)
-            guard_runtime_observe_pair_with_triple_photocells(vm,
+            observe_pair_triple_at(vm,
                 snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths,
                 photocell_valid,photocell_adc,photocell2_valid,
-                photocell2_adc,photocell3_valid,photocell3_adc,now);
+                photocell2_adc,photocell3_valid,photocell3_adc,now,
+                now-age);
         else
             guard_runtime_observe_pair_with_photocells(vm,
                 snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths,
@@ -1590,6 +1740,16 @@ bool guard_runtime_start(uint32_t now) {
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
     guard.photocell_tripped=false;
+    guard.light_range_recovery=false;
+    guard.light_range_recovery_ready=false;
+    guard.light_range_overlay_valid=false;
+    guard.light_range_trip_sample_seen=false;
+    guard.light_range_sample_seen=false;
+    guard.light_range_profile=0u;
+    guard.light_range_trip_samples=0u;
+    guard.light_range_trip_last_sample_at=0u;
+    guard.light_range_last_sample_at=0u;
+    reset_light_range_learning();
     guard.photocell_recovered_mask=0u;
     guard.photocell_trip_channel=0u;
     guard.photocell_trip_adc=0u;
@@ -1633,6 +1793,16 @@ void guard_runtime_stop(void) {
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
     guard.photocell_tripped=false;
+    guard.light_range_recovery=false;
+    guard.light_range_recovery_ready=false;
+    guard.light_range_overlay_valid=false;
+    guard.light_range_trip_sample_seen=false;
+    guard.light_range_sample_seen=false;
+    guard.light_range_profile=0u;
+    guard.light_range_trip_samples=0u;
+    guard.light_range_trip_last_sample_at=0u;
+    guard.light_range_last_sample_at=0u;
+    reset_light_range_learning();
     guard.photocell_recovered_mask=0u;
     guard.photocell_trip_channel=0u;
     guard.photocell_trip_adc=0u;
@@ -1652,9 +1822,19 @@ bool guard_runtime_pause(void) {
 }
 bool guard_runtime_resume(void) {
     if (!guard.running || !guard.paused) return false;
+    if(guard.light_range_recovery&&!guard.light_range_recovery_ready)
+        return false;
     if(guard.photocell_tripped&&!guard_runtime_photocells_recovered())
         return false;
     guard.paused = false;
+    if(guard.light_range_recovery) {
+        guard.light_range_recovery=false;
+        guard.light_range_recovery_ready=false;
+        guard.light_range_trip_samples=0u;
+        guard.light_range_trip_sample_seen=false;
+        guard.light_range_sample_seen=false;
+        reset_light_range_learning();
+    }
     if(guard.photocell_tripped) {
         guard.photocell_tripped=false;
         guard.photocell_recovered_mask=0u;
@@ -1679,7 +1859,8 @@ bool guard_runtime_resume(void) {
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
     if (!guard.running || !vm) return;
     guard_runtime_photocell_safety_service(vm,now);
-    if(guard.paused||vm->status==ABVM_STATUS_PAUSED)return;
+    if((guard.paused||vm->status==ABVM_STATUS_PAUSED)&&
+       !guard.light_range_recovery)return;
     if(guard.watchdog_enabled) {
         if(!guard.watchdog_deadline) {
             guard.stage_started_at=now;
@@ -1794,10 +1975,17 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
                            bool photocell1_valid,uint16_t photocell1_adc,
                            bool photocell2_valid,uint16_t photocell2_adc,
                            bool photocell3_valid,uint16_t photocell3_adc,
-                           uint32_t now) {
+                           uint32_t now,uint32_t sample_at) {
     if (!guard.running || !vm) return;
     if(dual!=guard.dual_sensor) {
         guard.candidate=0u;
+        return;
+    }
+    if(guard.light_range_recovery) {
+        if(dual)service_light_range_recovery_sample(
+            vm,lux1_tenths,lux2_tenths,photocell1_valid,photocell1_adc,
+            photocell2_valid,photocell2_adc,photocell3_valid,photocell3_adc,
+            sample_at,now);
         return;
     }
     /* DC is a required recovery macro.  Do not let a fast Dashboard/Login
@@ -1962,9 +2150,29 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
         if (active && inside(active,lux,lux1_tenths,lux2_tenths,
                              dual,true)) {
             guard.candidate = 0u;
+            guard.light_range_trip_samples=0u;
+            guard.light_range_trip_sample_seen=false;
             return;
         }
     }
+    if(dual&&matches==0u&&active&&
+       guard.triple_photocell_descriptor&&
+       guard.photocell_experiment) {
+        if(guard.light_range_trip_sample_seen&&
+           sample_at==guard.light_range_trip_last_sample_at)return;
+        guard.light_range_trip_sample_seen=true;
+        guard.light_range_trip_last_sample_at=sample_at;
+        if(guard.light_range_trip_samples<
+           GUARD_LIGHT_RANGE_TRIP_SAMPLES)
+            ++guard.light_range_trip_samples;
+        guard.candidate=0u;
+        if(guard.light_range_trip_samples>=
+           GUARD_LIGHT_RANGE_TRIP_SAMPLES)
+            begin_light_range_recovery(vm,now);
+        return;
+    }
+    guard.light_range_trip_samples=0u;
+    guard.light_range_trip_sample_seen=false;
     if (matches != 1u) {
         bool changed = guard.active || guard.candidate;
         guard.active = guard.candidate = guard.last_stable = 0u;
@@ -1990,7 +2198,7 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
 void guard_runtime_observe(AbvmVm *vm,uint32_t lux_tenths,uint32_t now) {
     guard.last_pair_valid=false;
     observe_common(vm,lux_tenths,0u,0u,false,
-        false,0u,false,0u,false,0u,now);
+        false,0u,false,0u,false,0u,now,now);
 }
 void guard_runtime_observe_pair(AbvmVm *vm,uint32_t lux1_tenths,
                                 uint32_t lux2_tenths,uint32_t now) {
@@ -2012,11 +2220,12 @@ void guard_runtime_observe_pair_with_photocells(AbvmVm *vm,
         lux1_tenths,lux2_tenths,photocell1_valid,photocell1_adc,
         photocell2_valid,photocell2_adc,false,0u,now);
 }
-void guard_runtime_observe_pair_with_triple_photocells(AbvmVm *vm,
+static void observe_pair_triple_at(AbvmVm *vm,
     uint32_t lux1_tenths,uint32_t lux2_tenths,
     bool photocell1_valid,uint16_t photocell1_adc,
     bool photocell2_valid,uint16_t photocell2_adc,
-    bool photocell3_valid,uint16_t photocell3_adc,uint32_t now) {
+    bool photocell3_valid,uint16_t photocell3_adc,uint32_t now,
+    uint32_t sample_at) {
     uint32_t mean_tenths=(uint32_t)(((uint64_t)lux1_tenths+
                                      lux2_tenths+1u)/2u);
     guard.last_pair_valid=true;
@@ -2027,7 +2236,16 @@ void guard_runtime_observe_pair_with_triple_photocells(AbvmVm *vm,
     observe_common(vm,mean_tenths,lux1_tenths,lux2_tenths,true,
                     photocell1_valid,photocell1_adc,
                     photocell2_valid,photocell2_adc,
-                    photocell3_valid,photocell3_adc,now);
+                    photocell3_valid,photocell3_adc,now,sample_at);
+}
+void guard_runtime_observe_pair_with_triple_photocells(AbvmVm *vm,
+    uint32_t lux1_tenths,uint32_t lux2_tenths,
+    bool photocell1_valid,uint16_t photocell1_adc,
+    bool photocell2_valid,uint16_t photocell2_adc,
+    bool photocell3_valid,uint16_t photocell3_adc,uint32_t now) {
+    observe_pair_triple_at(vm,lux1_tenths,lux2_tenths,
+        photocell1_valid,photocell1_adc,photocell2_valid,photocell2_adc,
+        photocell3_valid,photocell3_adc,now,now);
 }
 bool guard_runtime_route_complete(AbvmVm *vm,uint16_t route_id,
                                   uint32_t now) {
@@ -2051,6 +2269,9 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event) {
 bool guard_runtime_running(void) { return guard.running; }
 bool guard_runtime_paused(void) { return guard.paused; }
 bool guard_runtime_watchdog_tripped(void) { return guard.watchdog_tripped; }
+bool guard_runtime_light_range_recovery_pending(void) {
+    return guard.light_range_recovery;
+}
 uint8_t guard_runtime_active_profile(void) { return guard.active; }
 uint8_t guard_runtime_stage(void) { return guard.stage; }
 uint8_t guard_runtime_expected_profile(void) { return expected_profile(); }

@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static LightSensorSnapshot pair_snapshot = {
     .primary_valid = true, .secondary_present = true, .secondary_valid = true,
@@ -322,9 +323,105 @@ int main(int argc,char **argv) {
         if(ok) {
             guard_runtime_observe_pair_with_triple_photocells(
                 &vm,957u,5000000u,true,1000u,true,900u,true,800u,310u);
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,5000000u,true,1000u,true,900u,true,800u,320u);
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,5000000u,true,1000u,true,900u,true,800u,330u);
+            ok=require(guard_runtime_take_event(&event)&&
+                       event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY&&
+                       event.profile_id==1u&&
+                       !strcmp(event.reason,"bh1750-out-of-range-paused")&&
+                       guard_runtime_active_profile()==1u&&
+                       guard_runtime_paused()&&
+                       vm.status==ABVM_STATUS_PAUSED,
+                       "three out-of-range samples pause without changing active profile")&&
+                require(guard_runtime_light_range_recovery_pending()&&
+                        !guard_runtime_resume(),
+                        "manual resume is blocked during light-range recovery");
+        }
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,5000000u,6000000u,true,1000u,true,900u,true,800u,340u);
             ok=require(!guard_runtime_take_event(&event)&&
+                       guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_resume()&&
                        guard_runtime_active_profile()==1u,
-                       "photo majority preserves active scene with one bad BH axis");
+                       "both BH axes out of range cannot recover from LDRs alone");
+        }
+        uint32_t saved_mean=0u,saved_mean_tolerance=0u;
+        int32_t saved_difference=0;
+        uint32_t saved_difference_tolerance=0u;
+        if(ok) {
+            ok=require(guard_runtime_get_profile_pair_calibration(
+                    1u,&saved_mean,&saved_mean_tolerance,&saved_difference,
+                    &saved_difference_tolerance),
+                    "persistent P1 calibration is readable before recovery");
+        }
+        if(ok) {
+            photocell_sample_valid[0]=photocell_sample_valid[1]=
+                photocell_sample_valid[2]=true;
+            photocell_sample[0]=1000u;photocell_sample[1]=900u;
+            photocell_sample[2]=800u;
+            photocell_age[0]=photocell_age[1]=photocell_age[2]=0u;
+            pair_snapshot.primary_lux_tenths=957u;
+            pair_snapshot.secondary_lux_tenths=1100u;
+            pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+            guard_runtime_service(&vm,350u);
+            for(uint32_t duplicate=1u;duplicate<=10u;++duplicate) {
+                pair_snapshot.primary_age_ms=duplicate;
+                pair_snapshot.secondary_age_ms=duplicate;
+                guard_runtime_service(&vm,350u+duplicate);
+            }
+            for(uint32_t sample=1u;sample<=10u;++sample) {
+                pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+                guard_runtime_service(&vm,400u+sample*10u);
+            }
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_take_event(&event)&&
+                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
+                       "repeated sensor samples do not satisfy stable calibration");
+        }
+        if(ok) {
+            pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+            guard_runtime_service(&vm,510u);
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       guard_runtime_profile_matches_pair(1u,957u,1100u),
+                       "twelve distinct stable samples build a temporary center");
+        }
+        if(ok) {
+            for(uint32_t sample=1u;sample<=8u;++sample) {
+                pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+                guard_runtime_service(&vm,510u+sample*10u);
+            }
+            bool ready_event=guard_runtime_take_event(&event);
+            ok=require(ready_event&&
+                       event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY&&
+                       !strcmp(event.reason,
+                               "bh1750-range-recovered-auto-resume")&&
+                       guard_runtime_light_range_recovery_pending()&&
+                       guard_runtime_active_profile()==1u,
+                       "corroborated stable recovery becomes ready without changing scene");
+        }
+        if(ok) {
+            uint32_t saved_pc=vm.lanes[0].pc;
+            uint32_t check_mean=0u,check_mean_tolerance=0u;
+            int32_t check_difference=0;
+            uint32_t check_difference_tolerance=0u;
+            ok=require(guard_runtime_get_profile_pair_calibration(
+                    1u,&check_mean,&check_mean_tolerance,&check_difference,
+                    &check_difference_tolerance)&&
+                       check_mean==saved_mean&&
+                       check_mean_tolerance==saved_mean_tolerance&&
+                       check_difference==saved_difference&&
+                       check_difference_tolerance==saved_difference_tolerance,
+                       "temporary recovery leaves persistent calibration unchanged")&&
+                require(guard_runtime_resume()&&abvm_resume(&vm,510u)&&
+                        vm.status==ABVM_STATUS_RUNNING&&
+                        vm.lanes[0].pc==saved_pc&&
+                        !guard_runtime_light_range_recovery_pending(),
+                        "automatic recovery resumes the exact paused VM step")&&
+                require(guard_runtime_active_profile()==1u,
+                        "temporary overlay retains the active profile");
         }
     }
     free(image);

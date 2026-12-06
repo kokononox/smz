@@ -1026,6 +1026,10 @@ static void toggle_pause(uint32_t now) {
     }
     if (guard_runtime_running()) {
         if (guard_runtime_paused()) {
+            if(guard_runtime_light_range_recovery_pending()) {
+                printf("CONTROL|resume-blocked|reason=bh1750-range-recovery-in-progress\n");
+                return;
+            }
             bool watchdog=guard_runtime_watchdog_tripped();
             bool photocell=guard_runtime_photocell_tripped();
             if(photocell&&!guard_runtime_photocells_recovered()) {
@@ -1687,6 +1691,10 @@ static void execute_command(char *line, uint32_t now) {
             return;
         }
         bool photocell=guard_runtime_photocell_tripped();
+        if(guard_runtime_light_range_recovery_pending()) {
+            printf("ERR|GUARD|LIGHT-RANGE|action=resume-blocked|reason=recovery-in-progress\n");
+            return;
+        }
         if(photocell&&!guard_runtime_photocells_recovered()) {
             printf("ERR|GUARD|PHOTOCELL|action=resume-blocked|channel=%u|adc=%u|threshold=%u\n",
                    (unsigned)guard_runtime_photocell_trip_channel(),
@@ -1878,6 +1886,35 @@ static void service_light(uint32_t now) {
                    (unsigned long)guard_event.lux_tenths,
                    (unsigned)guard_runtime_photocell_disconnect_threshold(),
                    guard_event.reason,(unsigned)cycle_runtime_count());
+        } else if(guard_event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY) {
+            if(!strcmp(guard_event.reason,
+                       "bh1750-range-recovered-auto-resume")) {
+                bool guard_ok=guard_runtime_resume();
+                bool vm_ok=guard_ok&&
+                    (vm.status!=ABVM_STATUS_PAUSED||abvm_resume(&vm,now));
+                if(guard_ok&&vm_ok) {
+                    cycle_runtime_continue(now);
+                    buzzer_watchdog_alarm_stop();
+                    buzzer_play(BUZZER_CUE_RESUME,now);
+                    printf("EVT|GUARD|LIGHT-RANGE|action=auto-resumed|profile=%s|same-step=1|cycle=%u\n",
+                           profile,(unsigned)cycle_runtime_count());
+                } else {
+                    if(guard_ok)(void)guard_runtime_pause();
+                    printf("ERR|GUARD|LIGHT-RANGE|action=auto-resume-failed|profile=%s|vm-status=%u\n",
+                           profile,(unsigned)vm.status);
+                }
+            } else {
+                release_all_actors(now);
+                cycle_runtime_hold(now);
+                buzzer_watchdog_alarm_start(now);
+                printf("ERR|GUARD|LIGHT-RANGE|action=paused|profile=%s|lux1=%lu.%lu|lux2=%lu.%lu|reason=%s|resume=auto-after-verified-recovery|cycle=%u\n",
+                       profile,
+                       (unsigned long)(guard_event.lux1_tenths/10u),
+                       (unsigned long)(guard_event.lux1_tenths%10u),
+                       (unsigned long)(guard_event.lux2_tenths/10u),
+                       (unsigned long)(guard_event.lux2_tenths%10u),
+                       guard_event.reason,(unsigned)cycle_runtime_count());
+            }
         } else if (guard_event.type == GUARD_EVENT_ROUTE) {
             if (strcmp(guard_event.reason,"start-at-current-state")) {
                 if(guard_event.profile_id==7u)
