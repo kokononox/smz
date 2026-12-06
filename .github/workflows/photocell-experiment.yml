@@ -12,6 +12,7 @@ on:
       - 'tests/LightTelemetryTests/**'
       - 'firmware/abvm/**'
       - 'tools/abvm.py'
+      - 'tools/package_native_runtimes.py'
       - '.github/workflows/photocell-experiment.yml'
 
 permissions:
@@ -97,6 +98,7 @@ jobs:
           python firmware/abvm/tests/test_abvm_shift_wake.py
           python firmware/abvm/tests/test_shift_schedule.py
           python firmware/abvm/tests/test_macro_banks.py
+          python firmware/abvm/tests/test_native_runtime_package.py
           python tools/abvm.py compile firmware/abvm/tests/abvm_guard_smoke.amsj \
             "$RUNNER_TEMP/guard-game-smoke.abp" \
             --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
@@ -119,78 +121,60 @@ jobs:
             firmware/abvm/tests/light_calibration_runtime_smoke.c \
             -o "$RUNNER_TEMP/light-calibration-runtime-smoke"
           "$RUNNER_TEMP/light-calibration-runtime-smoke"
-      - name: Compile dual-sensor photocell experiment program
+      - name: Compile v16 dual-sensor macro-bank smoke program
         run: |
           python - <<'PY'
+          import copy
           import json
           from pathlib import Path
           Path("build").mkdir(exist_ok=True)
           source = json.loads(Path("firmware/abvm/tests/abvm_dual_guard_smoke.amsj").read_text())
+          pipelines = source["pipelines"]
+          operational = (
+              "Desktop", "Restart", "LoginOrDc", "Dc", "CharacterDashboard",
+              "EnteringGameLoading", "Game", "Targeted", "TargetedRepeat",
+              "Whisper", "WhisperRepeat", "Finish",
+          )
+          shared = ("Startup", "SwitchToDay", "SwitchToNight", "Splash")
           guard = source["nativeGuard"]
           for profile in guard["profiles"]:
               profile.setdefault("dualSensorCalibrated", True)
               profile["photocellAdcCenter"] = 0
               profile["photocellAdcTolerance"] = 150
               profile["photocellAdcCalibrated"] = False
+          source["pipelineVersion"] = 16
+          source["pipelines"] = {
+              name: copy.deepcopy(pipelines.get(name, [])) for name in shared
+          }
+          source["macroBanks"] = {
+              "Day": {
+                  name: copy.deepcopy(pipelines.get(name, []))
+                  for name in operational
+              },
+              "Night": {
+                  name: copy.deepcopy(pipelines.get(name, []))
+                  for name in operational
+              },
+          }
           Path("build/photocell-dual-guard-smoke.amsj").write_text(
               json.dumps(source, indent=2) + "\n")
           PY
           python tools/abvm.py compile build/photocell-dual-guard-smoke.amsj \
-            "$RUNNER_TEMP/dual-guard-photocell-experiment.abp" \
-            --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
+            "$RUNNER_TEMP/dual-guard-photocell-v16-experiment.abp" \
+            --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish SwitchToDay SwitchToNight Splash
       - name: Build all receiver-enabled experimental UF2 runtimes
         run: |
           bash firmware/abvm/pico/build_batch.sh \
-            "$RUNNER_TEMP/dual-guard-photocell-experiment.abp" \
+            "$RUNNER_TEMP/dual-guard-photocell-v16-experiment.abp" \
             firmware/abvm/pico/batch30.json \
             build/photocell-experimental-native-runtime
-          count="$(find build/photocell-experimental-native-runtime \
-            -mindepth 2 -maxdepth 2 -type f -name '*.uf2' \
-            ! -path '*/.build-batch/*' | wc -l)"
-          test "$count" -eq 30
-          cat > build/photocell-experimental-native-runtime/EXPERIMENT-README.txt <<'EOF'
-          Experimental smoke firmware only — not a ready-to-use classroom image.
-
-          These UF2 files contain the repository's dual-Guard smoke project with the
-          photocell feature enabled but photocell centers left uncalibrated. They are
-          built to validate compilation and the experimental runtime. Do not flash them
-          as a substitute for the classroom's own project. Export a project-specific UF2
-          from Classroom Studio after loading the actual saved project and completing
-          physical paired calibration for the optical positions.
-          EOF
-      - name: Package native runtimes with legacy filenames
+      - name: Verify program and firmware pairing; package 30 flat UF2s
         run: |
-          python - <<'PY'
-          import hashlib, json, pathlib, shutil
-          batch = json.loads(pathlib.Path("firmware/abvm/pico/batch30.json").read_text())
-          source = pathlib.Path("build/photocell-experimental-native-runtime")
-          out = pathlib.Path("build/photocell-experimental-native-runtime-flat")
-          shutil.rmtree(out, ignore_errors=True)
-          out.mkdir(parents=True)
-          shutil.copy2(source / "EXPERIMENT-README.txt", out / "EXPERIMENT-README.txt")
-          templates = []
-          for profile in batch["profiles"]:
-              board = profile["target_board"]
-              code = profile["serial_prefix"].rstrip("-")
-              original = source / board / f"{board}.uf2"
-              target = out / f"runtime-{code}.uf2"
-              shutil.copy2(original, target)
-              templates.append({
-                  "code": code,
-                  "file": target.name,
-                  "target_board": board,
-                  "manufacturer": profile["usb_manufacturer"],
-                  "product": profile["usb_product"],
-                  "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-              })
-          if len(templates) != 30 or len({item["file"] for item in templates}) != 30:
-              raise SystemExit("Expected 30 uniquely named native runtime images")
-          (out / "index.json").write_text(
-              json.dumps({"schema": 1, "templates": templates}, indent=2) + "\n")
-          actual = list(out.glob("runtime-*.uf2"))
-          if len(actual) != 30:
-              raise SystemExit(f"Expected 30 flat runtime UF2 files, got {len(actual)}")
-          PY
+          python tools/package_native_runtimes.py \
+            --batch firmware/abvm/pico/batch30.json \
+            --program "$RUNNER_TEMP/dual-guard-photocell-v16-experiment.abp" \
+            --build-root build/photocell-experimental-native-runtime \
+            --output-dir build/photocell-experimental-native-runtime-flat
       - name: Upload experimental UF2 runtimes
         uses: actions/upload-artifact@v4
         with:
