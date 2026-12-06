@@ -910,7 +910,7 @@ class Compiler:
         if mode == "custom" and not 150 <= lo <= hi <= cap:
             raise AbvmError("custom speed must be ordered and inside the hand cap")
         spec["speedCustomMin"], spec["speedCustomMax"] = lo, hi
-        if self.current_route == "Game" and getattr(self, "game_fatigue_ms", 0) and mode == "mixed":
+        if self.current_route in ("Game", "Game@Night") and getattr(self, "game_fatigue_ms", 0) and mode == "mixed":
             if weights[0] + 21 > 100 or weights[2] < 28:
                 raise AbvmError("initial mixed weights do not leave room for gradual mouse fatigue")
             spec["fatigueDurationMs"] = self.game_fatigue_ms
@@ -941,7 +941,7 @@ class Compiler:
                 packed=b"SFT2"+bytes([2])+packed[5:]+SHIFT_SCHEDULE.pack(1,attempts,ds,de,ns,ne,16,17,0)
             self.emit(OP_SHIFT_CHECK,a=self.pool.add(CONST_SHIFT,packed))
         elif kind == "buffCheckpoint":
-            if self.current_route != "Game":
+            if self.current_route not in ("Game", "Game@Night"):
                 raise AbvmError("buffCheckpoint is only allowed in Game")
             if self.buff_constant is not None:
                 self.emit(OP_BUFF, a=self.buff_constant)

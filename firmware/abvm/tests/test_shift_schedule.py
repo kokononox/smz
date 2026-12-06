@@ -49,6 +49,9 @@ class ScheduleTests(unittest.TestCase):
    nodes=pipelines.pop(route,[])
    d['macroBanks']['Day'][route]=copy.deepcopy(nodes)
    d['macroBanks']['Night'][route]=copy.deepcopy(nodes)
+  checkpoint={'Type':'buffCheckpoint','Props':{},'Children':[]}
+  for bank in ('Day','Night'):
+   d['macroBanks'][bank]['Game'].append(copy.deepcopy(checkpoint))
   p=abvm.Compiler().compile_amsj(d,ROUTES);v=abvm.Verifier.verify(p.image)
   checks=[i for i in v.instructions if i.op==abvm.OP_SHIFT_CHECK]
   self.assertEqual(len(checks),3)  # Day Desktop, Night Desktop, and Startup
