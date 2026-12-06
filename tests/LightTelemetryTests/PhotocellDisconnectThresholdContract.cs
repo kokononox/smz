@@ -17,17 +17,17 @@ internal static class PhotocellDisconnectThresholdContract
 
         var freshBelow = PhotocellDisconnectPolicy.Evaluate(39, 40, sampleFresh: true);
         var freshAtCutoff = PhotocellDisconnectPolicy.Evaluate(40, 40, sampleFresh: true);
-        Check(freshBelow == PhotocellConnectionAssessment.LikelyDisconnected,
-            "fresh ADC below the configured cutoff is a disconnect candidate");
-        Check(freshAtCutoff == PhotocellConnectionAssessment.LikelyConnected,
-            "ADC equal to the cutoff is treated as likely connected");
+        Check(freshBelow == PhotocellThresholdComparison.BelowThreshold,
+            "fresh ADC below the configured cutoff is reported as below threshold");
+        Check(freshAtCutoff == PhotocellThresholdComparison.AtOrAboveThreshold,
+            "ADC equal to the cutoff is reported as at-or-above threshold");
         Check(PhotocellDisconnectPolicy.Evaluate(20, 40, sampleFresh: false)
-                == PhotocellConnectionAssessment.Unknown
+                == PhotocellThresholdComparison.Unknown
               && PhotocellDisconnectPolicy.Evaluate(null, 40, sampleFresh: true)
-                == PhotocellConnectionAssessment.Unknown,
+                == PhotocellThresholdComparison.Unknown,
             "missing or stale samples never claim a connection state");
         Check(PhotocellDisconnectPolicy.Evaluate(4096, 40, sampleFresh: true)
-                == PhotocellConnectionAssessment.Unknown,
+                == PhotocellThresholdComparison.Unknown,
             "out-of-range ADC values are rejected");
 
         var defaultWorkspace = new PipelineWorkspace();

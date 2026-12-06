@@ -43,10 +43,10 @@ public partial class MainViewModel
         return PhotocellDisconnectPolicy.Evaluate(
             adc, PhotocellDisconnectThresholdAdc, sampleFresh: true) switch
         {
-            PhotocellConnectionAssessment.LikelyConnected =>
-                $"ADC ≥ {PhotocellDisconnectThresholdAdc}: احتمالاً وصل",
-            PhotocellConnectionAssessment.LikelyDisconnected =>
-                $"ADC < {PhotocellDisconnectThresholdAdc}: احتمال قطع",
+            PhotocellThresholdComparison.AtOrAboveThreshold =>
+                $"ADC ≥ {PhotocellDisconnectThresholdAdc}: از حد عبور کرده",
+            PhotocellThresholdComparison.BelowThreshold =>
+                $"ADC < {PhotocellDisconnectThresholdAdc}: زیر حد · بررسی",
             _ => "وضعیت اتصال نامشخص",
         };
     }

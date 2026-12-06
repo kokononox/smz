@@ -1,11 +1,11 @@
 namespace Ams.UI.Services;
 
 /// <summary>Diagnostic interpretation of one fresh raw photocell ADC reading.</summary>
-public enum PhotocellConnectionAssessment
+public enum PhotocellThresholdComparison
 {
     Unknown,
-    LikelyDisconnected,
-    LikelyConnected,
+    BelowThreshold,
+    AtOrAboveThreshold,
 }
 
 /// <summary>
@@ -20,16 +20,16 @@ public static class PhotocellDisconnectPolicy
     public static bool IsValidThreshold(int thresholdAdc)
         => thresholdAdc is >= 0 and <= MaximumAdcCount;
 
-    public static PhotocellConnectionAssessment Evaluate(
+    public static PhotocellThresholdComparison Evaluate(
         int? adcRaw, int thresholdAdc, bool sampleFresh)
     {
         if (!sampleFresh || adcRaw is not int value
             || value is < 0 or > MaximumAdcCount
             || !IsValidThreshold(thresholdAdc))
-            return PhotocellConnectionAssessment.Unknown;
+            return PhotocellThresholdComparison.Unknown;
 
         return value >= thresholdAdc
-            ? PhotocellConnectionAssessment.LikelyConnected
-            : PhotocellConnectionAssessment.LikelyDisconnected;
+            ? PhotocellThresholdComparison.AtOrAboveThreshold
+            : PhotocellThresholdComparison.BelowThreshold;
     }
 }
