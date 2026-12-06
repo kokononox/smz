@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Ams.UI.Models;
 using Ams.UI.Services;
 
@@ -38,9 +39,15 @@ internal static class PipelineWorkspaceLightProfileContract
         var workspace = new PipelineWorkspace { LightStateProfiles = profiles };
         var json = PipelineWorkspaceSerializer.Serialize(workspace);
         var loaded = PipelineWorkspaceSerializer.Deserialize(json);
+        using var projectDocument = JsonDocument.Parse(json);
+        var macroBanks = projectDocument.RootElement.GetProperty("macroBanks");
+        var nightBankEmpty = macroBanks.GetProperty("Night").EnumerateObject()
+            .All(route => route.Value.GetArrayLength() == 0);
         var paired = loaded.LightStateProfiles?.Single(profile => profile.Id == "desktop");
         Check(json.Contains("\"lightStateProfiles\"", StringComparison.Ordinal)
-              && json.Contains("\"pipelineVersion\": 15", StringComparison.Ordinal)
+              && json.Contains("\"pipelineVersion\": 16", StringComparison.Ordinal)
+              && json.Contains("\"macroBanks\"", StringComparison.Ordinal)
+              && nightBankEmpty
               && paired is { HasDualSensorCalibration: true, DualSensorCalibrationRequired: true }
               && paired.MeanLuxCenter == 20.5
               && paired.MeanLuxTolerance == 4.25
@@ -53,7 +60,7 @@ internal static class PipelineWorkspaceLightProfileContract
               && paired.Sensor2LuxMinimum == 9
               && paired.Sensor2LuxMaximum == 11
               && paired.DualSensorSampleCount == 5,
-            ".amsj round-trips dual layout flags, M/Δ and both raw sensor summaries");
+            ".amsj v16 round-trips calibration and keeps the new Night route bank empty");
 
         const string legacy = "{\"app\":\"AMS\",\"pipelineVersion\":14,\"pipelines\":{\"Desktop\":[]}}";
         var legacyLoaded = PipelineWorkspaceSerializer.Deserialize(legacy);
