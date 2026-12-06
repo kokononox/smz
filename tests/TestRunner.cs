@@ -177,9 +177,12 @@ class TestRunner
         var singleBankExportGate = V27ReadSrc(Path.Combine("ViewModels", "MainViewModel.PipelineTabs.cs"));
         Assert(nativeWorkspaceExport.Contains("EnsureMacroBankExportSupported(workspace)")
                &&nativeWorkspaceExport.Contains("\"Splash\"")
+               &&nativeWorkspaceExport.Contains("workspace.LightStateProfiles")
+               &&nativeWorkspaceExport.Contains("BuildNativeGuard(configuredProfiles, triplePhotocell)")
+               &&nativeWorkspaceExport.Contains("[\"--inspect\", templateUf2]")
                &&!nativeExportCommand.Contains("StopLegacyExportUntilBanksSupported")
                &&singleBankExportGate.Contains("StopLegacyExportUntilBanksSupported"),
-            "Native UF2 exports both banks while unsupported single-bank routes remain gated");
+            "Native UF2 exports both banks and matches Guard v9 to the selected runtime");
         bool incompleteBankRejected=false;
         try
         {

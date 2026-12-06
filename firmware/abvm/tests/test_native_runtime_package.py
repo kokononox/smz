@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import abvm
 import package_native_runtimes as packager
 from abvm_slot import SLOT_HEADER_SIZE, SLOT_MAGIC, SLOT_VERSION
+import abvm_uf2
 from abvm_uf2 import UF2_MAGIC0, UF2_MAGIC1, UF2_MAGIC_END
 
 
@@ -56,6 +57,12 @@ def compile_program(startup_key="C"):
         }
         for bank in ("Day", "Night")
     }
+    return abvm.Compiler().compile_amsj(source, ROUTES).image
+
+
+def compile_legacy_program():
+    source = json.loads(
+        (ROOT / "firmware/abvm/tests/abvm_guard_smoke.amsj").read_text())
     return abvm.Compiler().compile_amsj(source, ROUTES).image
 
 
@@ -150,6 +157,39 @@ class NativeRuntimePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(
             packager.PackageError, "three-photocell calibration descriptor"):
             packager.verify_bank_program(legacy)
+
+    def test_uf2_export_rejects_three_photocell_guard_mismatch(self):
+        triple_program = compile_program()
+        legacy_program = compile_legacy_program()
+        capacity = max(len(triple_program), len(legacy_program))
+        triple_template = make_uf2(triple_program, 1, capacity)
+        legacy_template = make_uf2(legacy_program, 2, capacity)
+
+        self.assertEqual(
+            abvm_uf2.inspect_template(triple_template)["guard_descriptor_version"], 9)
+        self.assertEqual(
+            abvm_uf2.inspect_template(legacy_template)["guard_descriptor_version"], 5)
+        with self.assertRaisesRegex(
+            abvm_uf2.Uf2Error, "three-photocell compatibility mismatch"):
+            abvm_uf2.inject(triple_template, legacy_program)
+        with self.assertRaisesRegex(
+            abvm_uf2.Uf2Error, "three-photocell compatibility mismatch"):
+            abvm_uf2.inject(legacy_template, triple_program)
+
+        triple_output, triple_info = abvm_uf2.inject(triple_template, triple_program)
+        legacy_output, legacy_info = abvm_uf2.inject(legacy_template, legacy_program)
+        self.assertEqual(triple_info["program_sha256"],
+                         hashlib.sha256(triple_program).hexdigest())
+        self.assertEqual(legacy_info["program_sha256"],
+                         hashlib.sha256(legacy_program).hexdigest())
+        self.assertEqual(
+            abvm_uf2.inspect_template(triple_output)["guard_descriptor_version"], 9)
+        self.assertEqual(
+            abvm_uf2.inspect_template(legacy_output)["guard_descriptor_version"], 5)
+
+    def test_boot_identity_advertises_all_three_photocell_pins(self):
+        main_source = (ROOT / "firmware/abvm/pico/main.c").read_text()
+        self.assertIn("photocell=adc-gp28+gp27+gp26", main_source)
 
     def test_packages_flat_30_with_program_and_firmware_hash_parity(self):
         program = compile_program()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inject an ABP image into the fixed flash slot of a native ABVM UF2."""
 from __future__ import annotations
-import argparse, hashlib, struct
+import argparse, hashlib, json, struct
 from dataclasses import dataclass
 from pathlib import Path
 try:
@@ -61,20 +61,62 @@ def locate_slot(blocks:list[Block])->tuple[int,int,int]:
     if capacity<=0 or program_size>capacity: raise Uf2Error("invalid ABVM slot capacity or program size")
     _read(memory,address,header_size+capacity); return address,capacity,program_size
 
+def _verifier_module():
+    try:
+        from tools import abvm
+    except ModuleNotFoundError:
+        import abvm
+    return abvm
+
+def _embedded_program(blocks:list[Block],address:int,capacity:int,program_size:int)->bytes:
+    if program_size<=0 or program_size>capacity: raise Uf2Error("embedded ABP1 program size is invalid")
+    memory=_address_map(blocks); digest=_read(memory,address+32,32)
+    program=_read(memory,address+SLOT_HEADER_SIZE,program_size)
+    if hashlib.sha256(program).digest()!=digest: raise Uf2Error("embedded ABP1 program checksum is invalid")
+    if program[:4]!=b"ABP1": raise Uf2Error("UF2 slot does not contain an ABP1 program")
+    return program
+
+def _guard_descriptor_version(program:bytes)->int|None:
+    if len(program)<128 or struct.unpack_from("<HH",program,4)!=(2,1): return None
+    abvm=_verifier_module()
+    try: image=abvm.Verifier.verify(program)
+    except Exception as exc:
+        raise Uf2Error(f"ABP1 verification failed: {exc}") from exc
+    versions=[payload[0] for kind,_,payload in image.constants
+              if kind==abvm.CONST_GUARD and payload]
+    if len(versions)>1: raise Uf2Error("ABP1 contains multiple Native Guard descriptors")
+    return versions[0] if versions else None
+
+def inspect_template(template:bytes)->dict:
+    blocks=parse(template); address,capacity,program_size=locate_slot(blocks)
+    embedded=_embedded_program(blocks,address,capacity,program_size)
+    return {
+        "slot_address":address,
+        "capacity":capacity,
+        "embedded_program_size":program_size,
+        "embedded_program_sha256":hashlib.sha256(embedded).hexdigest(),
+        "guard_descriptor_version":_guard_descriptor_version(embedded),
+    }
+
 def inject(template:bytes,program:bytes):
     if program[:4]!=b"ABP1": raise Uf2Error("program is not an ABP1 image")
-    blocks=parse(template); memory=_address_map(blocks); address,capacity,_=locate_slot(blocks)
+    blocks=parse(template); memory=_address_map(blocks); address,capacity,template_program_size=locate_slot(blocks)
+    template_program=_embedded_program(blocks,address,capacity,template_program_size)
+    template_guard_version=_guard_descriptor_version(template_program)
+    program_guard_version=_guard_descriptor_version(program)
+    if 9 in (template_guard_version,program_guard_version) and \
+            (template_guard_version!=9 or program_guard_version!=9):
+        template_label=f"v{template_guard_version}" if template_guard_version is not None else "missing"
+        program_label=f"v{program_guard_version}" if program_guard_version is not None else "missing"
+        raise Uf2Error(
+            "three-photocell compatibility mismatch: "
+            f"UF2 template Guard is {template_label}, project Guard is {program_label}; "
+            "use a matching v9 runtime and project")
     if len(program)>=128 and struct.unpack_from("<HH",program,4)==(2,1):
-        try:
-            from tools.abvm import (
-                Verifier, OP_BUFF, OP_WATCH, CONST_SOUND,
-                OP_SHIFT_CHECK, OP_SHIFT_TYPE,
-            )
-        except ModuleNotFoundError:
-            from abvm import (
-                Verifier, OP_BUFF, OP_WATCH, CONST_SOUND,
-                OP_SHIFT_CHECK, OP_SHIFT_TYPE,
-            )
+        abvm=_verifier_module()
+        Verifier=abvm.Verifier; OP_BUFF=abvm.OP_BUFF; OP_WATCH=abvm.OP_WATCH
+        CONST_SOUND=abvm.CONST_SOUND; OP_SHIFT_CHECK=abvm.OP_SHIFT_CHECK
+        OP_SHIFT_TYPE=abvm.OP_SHIFT_TYPE
         verified=Verifier.verify(program)
         flash=b"".join(bytes(b.payload) for b in sorted(blocks,key=lambda b:b.address))
         if any(i.op in (OP_SHIFT_CHECK,OP_SHIFT_TYPE) for i in verified.instructions):
@@ -108,8 +150,13 @@ def inject(template:bytes,program:bytes):
     return result,{"slot_address":address,"capacity":capacity,"program_size":len(program),"program_sha256":digest.hex()}
 
 def main()->int:
-    p=argparse.ArgumentParser(); p.add_argument("template",type=Path); p.add_argument("program",type=Path); p.add_argument("output",type=Path); a=p.parse_args()
-    try: output,info=inject(a.template.read_bytes(),a.program.read_bytes())
+    p=argparse.ArgumentParser(); p.add_argument("--inspect",action="store_true"); p.add_argument("template",type=Path); p.add_argument("program",type=Path,nargs="?"); p.add_argument("output",type=Path,nargs="?"); a=p.parse_args()
+    try:
+        if a.inspect:
+            if a.program is not None or a.output is not None: p.error("--inspect accepts only the template path")
+            print(json.dumps(inspect_template(a.template.read_bytes()),separators=(",",":"))); return 0
+        if a.program is None or a.output is None: p.error("program and output are required unless --inspect is used")
+        output,info=inject(a.template.read_bytes(),a.program.read_bytes())
     except Uf2Error as exc: p.error(str(exc))
     a.output.parent.mkdir(parents=True,exist_ok=True); a.output.write_bytes(output); print(f"slot=0x{info['slot_address']:08x} capacity={info['capacity']} program={info['program_size']} sha256={info['program_sha256']}"); return 0
 if __name__=="__main__": raise SystemExit(main())

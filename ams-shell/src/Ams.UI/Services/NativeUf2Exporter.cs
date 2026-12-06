@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ams.UI.Models;
 
@@ -37,6 +38,22 @@ public static class NativeUf2Exporter
         Directory.CreateDirectory(staging);
         try
         {
+            var templateSummary = await RunPythonAsync(patcher,
+                ["--inspect", templateUf2], cancellationToken);
+            using var templateInfo = JsonDocument.Parse(templateSummary);
+            var guardVersionElement = templateInfo.RootElement.GetProperty("guard_descriptor_version");
+            int? templateGuardVersion = guardVersionElement.ValueKind == JsonValueKind.Number
+                ? guardVersionElement.GetInt32()
+                : null;
+            var configuredProfiles = workspace.LightStateProfiles
+                ?? LightStateProfileStore.Load();
+            var profileRequiresTriple = configuredProfiles.Any(profile =>
+                profile.TriplePhotocellCalibrationRequired);
+            if (profileRequiresTriple && templateGuardVersion != 9)
+                throw new InvalidOperationException(
+                    "پروفایل پروژه به سه فوتوسل نیاز دارد؛ فایل پایه باید runtime سه‌فوتوسل Guard v9 باشد.");
+            var triplePhotocell = templateGuardVersion == 9 || profileRequiresTriple;
+
             var source = Path.Combine(staging, "project.amsj");
             var program = Path.Combine(staging, "program.abp");
             var patched = Path.Combine(staging, "project.uf2");
@@ -48,7 +65,7 @@ public static class NativeUf2Exporter
                 var hashes=ShiftTextValidation.UserHashes(workspace);
                 root["nativeShift"]=new JsonObject { ["dayHash"]=hashes.day,["nightHash"]=hashes.night };
             }
-            root["nativeGuard"] = BuildNativeGuard();
+            root["nativeGuard"] = BuildNativeGuard(configuredProfiles, triplePhotocell);
             root["nativeCycle"] = BuildNativeCycle(settings);
             await File.WriteAllTextAsync(source, root.ToJsonString(
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
@@ -87,12 +104,10 @@ public static class NativeUf2Exporter
     private static bool ContainsShiftCheck(IEnumerable<StepNode> nodes)
         => nodes.Any(n=>!n.IsDisabled&&(n.Type=="shiftCheck"||ContainsShiftCheck(n.Children)));
 
-    private static JsonObject BuildNativeGuard()
+    private static JsonObject BuildNativeGuard(
+        IReadOnlyCollection<LightStateProfile> configuredProfiles, bool triplePhotocell)
     {
         var profiles = new JsonArray();
-        var configuredProfiles = LightStateProfileStore.Load();
-        var triplePhotocell = configuredProfiles.Any(profile =>
-            profile.TriplePhotocellCalibrationRequired);
         var dualSensor = triplePhotocell || configuredProfiles.Any(profile =>
             profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired);
         if (dualSensor)
