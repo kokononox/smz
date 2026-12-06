@@ -2215,6 +2215,8 @@ static void service_physical_shift_mode(uint32_t now) {
     if(shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now)) {
         ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
         (void)calibration_store_select_shift(mode);
+        abvm_set_macro_bank(&vm,mode==SHIFT_NIGHT
+            ?ABVM_MACRO_BANK_NIGHT:ABVM_MACRO_BANK_DAY);
         printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
                mode==SHIFT_NIGHT?"night":"day");
         if(vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
@@ -3449,6 +3451,18 @@ int main(void) {
     /* Do not expose a half-ready USB device while a large patched ABP image is
      * being hashed and structurally verified. Attach only after boot work. */
     tusb_init();
+    /* A v16 program has no safe default bank: let the maintained selector settle
+     * before any boot-resume or cycle route can be launched.  The VM rejects a
+     * banked route until this first stable sample has selected Day or Night. */
+    if(abvm_has_macro_banks(&vm)) {
+        uint32_t selector_deadline=now_ms()+1000u;
+        while(shift_mode_runtime_current(&physical_shift_mode)==SHIFT_GLOBAL&&
+              (int32_t)(now_ms()-selector_deadline)<0) {
+            tud_task();
+            service_physical_shift_mode(now_ms());
+            sleep_ms(1);
+        }
+    }
     /* A board that reset while the host was asleep can never finish enumerating:
      * the port stays suspended until something resumes it, so an unbounded wait
      * would hang the recovery pulse forever.  The same is true of a host that is

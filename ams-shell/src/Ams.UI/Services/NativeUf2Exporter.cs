@@ -21,7 +21,7 @@ public static class NativeUf2Exporter
         PipelineWorkspace workspace, AppSettings settings,
         CancellationToken cancellationToken = default)
     {
-        PipelineWorkspace.EnsureMacroBankExportSupported();
+        PipelineWorkspace.EnsureMacroBankExportSupported(workspace);
         if (!File.Exists(templateUf2))
             throw new FileNotFoundException("فایل UF2 پایه پیدا نشد.", templateUf2);
         if (!string.Equals(Path.GetExtension(outputUf2), ".uf2", StringComparison.OrdinalIgnoreCase))
@@ -58,7 +58,8 @@ public static class NativeUf2Exporter
                 ["compile", source, program, "--routes",
                  "Desktop", "Restart", "Startup", "LoginOrDc", "Dc",
                  "CharacterDashboard", "EnteringGameLoading", "Game", "Targeted", "TargetedRepeat",
-                 "Whisper", "WhisperRepeat", "Finish", "SwitchToDay", "SwitchToNight"],
+                 "Whisper", "WhisperRepeat", "Finish", "SwitchToDay", "SwitchToNight",
+                 "Splash"],
                 cancellationToken);
             if (!File.Exists(program) || new FileInfo(program).Length == 0)
                 throw new InvalidDataException("کامپایلر ABP فایل program.abp را نساخت.");

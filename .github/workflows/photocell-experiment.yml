@@ -96,6 +96,7 @@ jobs:
           python firmware/abvm/tests/test_light_range_fit.py
           python firmware/abvm/tests/test_abvm_shift_wake.py
           python firmware/abvm/tests/test_shift_schedule.py
+          python firmware/abvm/tests/test_macro_banks.py
           python tools/abvm.py compile firmware/abvm/tests/abvm_guard_smoke.amsj \
             "$RUNNER_TEMP/guard-game-smoke.abp" \
             --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish

@@ -3815,7 +3815,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ExportPicoFirmware()
     {
-        if (StopExportUntilBanksSupported()) return;
+        if (StopLegacyExportUntilBanksSupported()) return;
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "CircuitPython firmware (code.py)|code.py",
@@ -3872,7 +3872,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ExportPicoPlan()
     {
-        if (StopExportUntilBanksSupported()) return;
+        if (StopLegacyExportUntilBanksSupported()) return;
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "Pico portable plan (plan.txt)|plan.txt",

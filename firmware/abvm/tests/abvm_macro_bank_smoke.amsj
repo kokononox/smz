@@ -1,0 +1,90 @@
+{
+  "app": "AMS",
+  "pipelineVersion": 16,
+  "pipelines": {
+    "Startup": [
+      {
+        "Type": "keystroke",
+        "Props": {
+          "key": "C",
+          "holdMin": 1,
+          "holdMax": 1
+        },
+        "Children": []
+      }
+    ],
+    "SwitchToDay": [],
+    "SwitchToNight": [],
+    "Splash": []
+  },
+  "macroBanks": {
+    "Day": {
+      "Desktop": [],
+      "Restart": [],
+      "LoginOrDc": [],
+      "Dc": [],
+      "CharacterDashboard": [],
+      "EnteringGameLoading": [],
+      "Game": [
+        {
+          "Type": "keystroke",
+          "Props": {
+            "key": "A",
+            "holdMin": 1,
+            "holdMax": 1
+          },
+          "Children": []
+        }
+      ],
+      "Targeted": [],
+      "TargetedRepeat": [],
+      "Whisper": [
+        {
+          "Type": "keystroke",
+          "Props": {
+            "key": "D",
+            "holdMin": 1,
+            "holdMax": 1
+          },
+          "Children": []
+        }
+      ],
+      "WhisperRepeat": [],
+      "Finish": []
+    },
+    "Night": {
+      "Desktop": [],
+      "Restart": [],
+      "LoginOrDc": [],
+      "Dc": [],
+      "CharacterDashboard": [],
+      "EnteringGameLoading": [],
+      "Game": [
+        {
+          "Type": "keystroke",
+          "Props": {
+            "key": "B",
+            "holdMin": 1,
+            "holdMax": 1
+          },
+          "Children": []
+        }
+      ],
+      "Targeted": [],
+      "TargetedRepeat": [],
+      "Whisper": [
+        {
+          "Type": "keystroke",
+          "Props": {
+            "key": "E",
+            "holdMin": 1,
+            "holdMax": 1
+          },
+          "Children": []
+        }
+      ],
+      "WhisperRepeat": [],
+      "Finish": []
+    }
+  }
+}

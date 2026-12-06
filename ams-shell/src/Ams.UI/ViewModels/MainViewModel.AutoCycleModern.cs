@@ -12,7 +12,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ExportAutoCycleModern()
     {
-        if (StopExportUntilBanksSupported()) return;
+        if (StopLegacyExportUntilBanksSupported()) return;
         using var dialog = new Forms.FolderBrowserDialog
         {
             Description = "ریشهٔ درایو CIRCUITPY پیکو را برای Bundle مدرن انتخاب کن",

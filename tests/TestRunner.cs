@@ -158,10 +158,28 @@ class TestRunner
                &&dayTabVm?.Kind==PipelineKind.Desktop&&sharedStayedSameVm
                &&ReferenceEquals(bankVm.PipelineTabs.Single(tab=>tab.Kind==PipelineKind.Startup),sharedDocumentVm),
             "Studio edits independent banks while Startup stays the exact same shared document");
-        bool bankExportBlocked=false;
-        try { PipelineWorkspace.EnsureMacroBankExportSupported(); }
-        catch (NotSupportedException) { bankExportBlocked=true; }
-        Assert(bankExportBlocked,"banked projects fail closed until all exports support both shifts");
+        bool nativeBankExportAccepted=false;
+        try { PipelineWorkspace.EnsureMacroBankExportSupported(bankWorkspace); nativeBankExportAccepted=true; }
+        catch (Exception) { }
+        Assert(nativeBankExportAccepted,"Native export accepts a structurally complete Day/Night workspace");
+        Assert(PipelineWorkspace.MacroBankExportBlockedMessage.Contains("Native UF2"),
+            "single-bank legacy exports remain explicitly blocked for banked workspaces");
+        var incompleteExportWorkspace=new PipelineWorkspace();
+        incompleteExportWorkspace.NightTabs.Remove(
+            incompleteExportWorkspace.NightTabs.Single(tab=>tab.Kind==PipelineKind.Game));
+        bool incompleteNativeExportRejected=false;
+        try { PipelineWorkspace.EnsureMacroBankExportSupported(incompleteExportWorkspace); }
+        catch (InvalidDataException) { incompleteNativeExportRejected=true; }
+        Assert(incompleteNativeExportRejected,
+            "Native export rejects a missing Night route instead of falling back to Day");
+        var nativeWorkspaceExport = V27ReadSrc(Path.Combine("Services", "NativeUf2Exporter.cs"));
+        var nativeExportCommand = V27ReadSrc(Path.Combine("ViewModels", "MainViewModel.NativeUf2Export.cs"));
+        var singleBankExportGate = V27ReadSrc(Path.Combine("ViewModels", "MainViewModel.PipelineTabs.cs"));
+        Assert(nativeWorkspaceExport.Contains("EnsureMacroBankExportSupported(workspace)")
+               &&nativeWorkspaceExport.Contains("\"Splash\"")
+               &&!nativeExportCommand.Contains("StopLegacyExportUntilBanksSupported")
+               &&singleBankExportGate.Contains("StopLegacyExportUntilBanksSupported"),
+            "Native UF2 exports both banks while unsupported single-bank routes remain gated");
         bool incompleteBankRejected=false;
         try
         {

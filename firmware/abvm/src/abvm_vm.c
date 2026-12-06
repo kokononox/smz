@@ -5,11 +5,7 @@
 
 #define ABVM_HEADER_CRC_OFFSET 52u
 #define ABVM_HEADER_PROGRAM_SHA_OFFSET 92u
-#define ABVM_ROUTE_POLICY_MASK 0x00ffu
 #define ABVM_ROUTE_CLOCK_ACTIVE 0x0100u
-#define ABVM_ROUTE_CLOCK_MASK 0x0100u
-#define ABVM_ROUTE_PAUSE_RELEASE_HID 0x0200u
-#define ABVM_ROUTE_ALLOWED_FLAGS 0x03ffu
 
 typedef struct Sha256 {
     uint32_t state[8];
@@ -166,7 +162,17 @@ static int route_at(const AbvmVm *vm, uint32_t index, AbvmRoute *out) {
 static int find_route(const AbvmVm *vm, uint16_t route_id, AbvmRoute *out) {
     for (uint32_t i = 0; i < vm->header.route_count; ++i) {
         if (!route_at(vm, i, out)) return 0;
-        if (out->route_id == route_id) return 1;
+        if (out->route_id != route_id) continue;
+        if (!vm->has_macro_banks) return 1;
+        uint16_t bank_flags = out->policy_flags &
+            (ABVM_ROUTE_BANK_NIGHT | ABVM_ROUTE_SHARED);
+        if (bank_flags == ABVM_ROUTE_SHARED) return 1;
+        if (!vm->macro_bank_valid) continue;
+        if (vm->active_macro_bank == ABVM_MACRO_BANK_NIGHT) {
+            if (bank_flags == ABVM_ROUTE_BANK_NIGHT) return 1;
+        } else if (bank_flags == 0u) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -418,6 +424,7 @@ static int verify_image(AbvmVm *vm) {
     }
 
     uint32_t previous_end = 0;
+    int has_night_bank = 0;
     for (uint32_t i = 0; i < h->route_count; ++i) {
         AbvmRoute route;
         uint16_t policy;
@@ -426,6 +433,21 @@ static int verify_image(AbvmVm *vm) {
             (route.policy_flags & ~ABVM_ROUTE_ALLOWED_FLAGS) ||
             !(route.policy_flags & ABVM_ROUTE_PAUSE_RELEASE_HID))
             return fail(vm, "route");
+        int night = (route.policy_flags & ABVM_ROUTE_BANK_NIGHT) != 0u;
+        int shared = (route.policy_flags & ABVM_ROUTE_SHARED) != 0u;
+        if (night && shared) return fail(vm, "route bank flags");
+        has_night_bank |= night;
+        for (uint32_t j = 0; j < i; ++j) {
+            AbvmRoute previous;
+            if (!route_at(vm, j, &previous)) return fail(vm, "route table");
+            if (previous.route_id != route.route_id) continue;
+            int previous_night =
+                (previous.policy_flags & ABVM_ROUTE_BANK_NIGHT) != 0u;
+            int previous_shared =
+                (previous.policy_flags & ABVM_ROUTE_SHARED) != 0u;
+            if (shared || previous_shared || night == previous_night)
+                return fail(vm, "duplicate route bank");
+        }
         policy = route.policy_flags & ABVM_ROUTE_POLICY_MASK;
         if (policy > ABVM_ROUTE_ABORT_AND_RESTART)
             return fail(vm, "route policy");
@@ -437,6 +459,30 @@ static int verify_image(AbvmVm *vm) {
             last.opcode != ABVM_OP_END)
             return fail(vm, "route end");
     }
+    if (has_night_bank) {
+        for (uint32_t i = 0; i < h->route_count; ++i) {
+            AbvmRoute route;
+            if (!route_at(vm, i, &route)) return fail(vm, "route table");
+            int night = (route.policy_flags & ABVM_ROUTE_BANK_NIGHT) != 0u;
+            int shared = (route.policy_flags & ABVM_ROUTE_SHARED) != 0u;
+            int found_peer = shared;
+            if (!shared) {
+                for (uint32_t j = 0; j < h->route_count; ++j) {
+                    AbvmRoute peer;
+                    if (j == i || !route_at(vm, j, &peer) ||
+                        peer.route_id != route.route_id)
+                        continue;
+                    int peer_night =
+                        (peer.policy_flags & ABVM_ROUTE_BANK_NIGHT) != 0u;
+                    int peer_shared =
+                        (peer.policy_flags & ABVM_ROUTE_SHARED) != 0u;
+                    if (!peer_shared && peer_night != night) found_peer = 1;
+                }
+            }
+            if (!found_peer) return fail(vm, "incomplete route bank pair");
+        }
+    }
+    vm->has_macro_banks = (uint8_t)has_night_bank;
     return 1;
 }
 
@@ -449,6 +495,24 @@ int abvm_init(AbvmVm *vm, const uint8_t *image, size_t image_size) {
     vm->prng = 1u;
     vm->status = ABVM_STATUS_IDLE;
     return verify_image(vm);
+}
+
+int abvm_has_macro_banks(const AbvmVm *vm) {
+    return vm && vm->has_macro_banks;
+}
+
+void abvm_set_macro_bank(AbvmVm *vm, uint8_t bank) {
+    if (!vm || bank > ABVM_MACRO_BANK_NIGHT || !vm->has_macro_banks)
+        return;
+    vm->requested_macro_bank = bank;
+    vm->macro_bank_valid = 1u;
+}
+
+static void select_pending_macro_bank(AbvmVm *vm) {
+    if (!vm || !vm->has_macro_banks || !vm->macro_bank_valid ||
+        vm->status == ABVM_STATUS_RUNNING || vm->status == ABVM_STATUS_PAUSED)
+        return;
+    vm->active_macro_bank = vm->requested_macro_bank;
 }
 
 static int load_route(AbvmVm *vm, const AbvmRoute *route, uint32_t now) {
@@ -475,16 +539,18 @@ static int enter_route(AbvmVm *vm, const AbvmRoute *route, uint32_t now) {
 
 int abvm_start_route(AbvmVm *vm, uint16_t route_id, uint32_t now) {
     AbvmRoute route;
-    if (!vm || vm->status == ABVM_STATUS_FAULT ||
-        !find_route(vm, route_id, &route)) return 0;
+    if (!vm || vm->status == ABVM_STATUS_FAULT) return 0;
+    select_pending_macro_bank(vm);
+    if (!find_route(vm, route_id, &route)) return 0;
     return enter_route(vm, &route, now);
 }
 
 int abvm_start_route_without_opening_delay(AbvmVm *vm, uint16_t route_id,
                                            uint32_t now) {
     AbvmRoute route;
-    if (!vm || vm->status == ABVM_STATUS_FAULT ||
-        !find_route(vm, route_id, &route)) return 0;
+    if (!vm || vm->status == ABVM_STATUS_FAULT) return 0;
+    select_pending_macro_bank(vm);
+    if (!find_route(vm, route_id, &route)) return 0;
     if (!enter_route(vm, &route, now)) return 0;
     /* The lane is at the route's first instruction and nothing has run yet, so
      * the only thing that can be left out here is a delay.  A route that opens

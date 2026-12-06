@@ -10,7 +10,7 @@ public partial class MainViewModel
     [RelayCommand]
     private void ExportAutoCyclePicoPlan()
     {
-        if (StopExportUntilBanksSupported()) return;
+        if (StopLegacyExportUntilBanksSupported()) return;
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "Pico automatic-cycle plan (plan.txt)|plan.txt",

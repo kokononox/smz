@@ -80,8 +80,11 @@ ROUTE_CLOCK_WALL = 0x0000
 ROUTE_CLOCK_ACTIVE = 0x0100
 ROUTE_CLOCK_MASK = 0x0100
 ROUTE_PAUSE_RELEASE_HID = 0x0200
+ROUTE_BANK_NIGHT = 0x0400
+ROUTE_SHARED = 0x0800
 ROUTE_ALLOWED_FLAGS = (
-    ROUTE_POLICY_MASK | ROUTE_CLOCK_MASK | ROUTE_PAUSE_RELEASE_HID
+    ROUTE_POLICY_MASK | ROUTE_CLOCK_MASK | ROUTE_PAUSE_RELEASE_HID |
+    ROUTE_BANK_NIGHT | ROUTE_SHARED
 )
 ROUTE_POLICIES = {
     ROUTE_DENY: "DENY",
@@ -98,6 +101,13 @@ ROUTE_IDS = {
     "EnteringGameLoading": 7, "Game": 8, "Targeted": 9,
     "Whisper": 10, "Splash": 11, "WhisperRepeat": 12,
     "Finish": 13, "TargetedRepeat": 14, "SwitchToDay": 16, "SwitchToNight": 17,
+}
+
+PIPELINE_SHARED_ROUTES = {"Startup", "SwitchToDay", "SwitchToNight", "Splash"}
+PIPELINE_OPERATIONAL_ROUTES = {
+    "Desktop", "Restart", "LoginOrDc", "Dc", "CharacterDashboard",
+    "EnteringGameLoading", "Game", "Targeted", "TargetedRepeat",
+    "Whisper", "WhisperRepeat", "Finish",
 }
 
 ROUTE_POLICY_BY_NAME = {
@@ -644,8 +654,29 @@ class Compiler:
         text = str(version).strip()
         if (isinstance(version, bool) or not isinstance(version, (int, str)) or
                 not text.isascii() or not text.isdigit() or len(text) > 9 or
-                not 1 <= int(text) <= 15):
+                not 1 <= int(text) <= 16):
             raise AbvmError("unsupported AMSJ pipeline version for Native export")
+        version = int(text)
+        day_bank: dict[str, Any] | None = None
+        night_bank: dict[str, Any] | None = None
+        if version == 16:
+            banks = source.get("macroBanks")
+            if not isinstance(banks, dict):
+                raise AbvmError("v16 AMSJ macroBanks object is missing")
+            day_bank = banks.get("Day")
+            night_bank = banks.get("Night")
+            if not isinstance(day_bank, dict) or not isinstance(night_bank, dict):
+                raise AbvmError("v16 AMSJ needs separate Day and Night banks")
+            for route in PIPELINE_SHARED_ROUTES:
+                if not isinstance(pipelines.get(route), list):
+                    raise AbvmError("v16 shared route is missing: " + route)
+            for route in PIPELINE_OPERATIONAL_ROUTES:
+                if not isinstance(day_bank.get(route), list):
+                    raise AbvmError("v16 Day route is missing: " + route)
+                if not isinstance(night_bank.get(route), list):
+                    raise AbvmError("v16 Night route is missing: " + route)
+            if any(name in pipelines for name in PIPELINE_OPERATIONAL_ROUTES):
+                raise AbvmError("v16 operational routes must not be duplicated in pipelines")
         self.human_mouse_profile = self.compact_human_mouse_profile(source)
         self.display_profile = self.compact_display_profile(source)
         self.compile_ambient_mouse(source)
@@ -722,29 +753,24 @@ class Compiler:
                 raise AbvmError("shift switching requires Native Cycle auto-resume")
             if not source.get("nativeGuard",{}).get("enabled",False):
                 raise AbvmError("shift switching requires Native Guard")
-            for tab in ("Desktop","Startup"):
-                roots=pipelines.get(tab,[])
+            desktop_routes = (
+                [day_bank["Desktop"], night_bank["Desktop"]]
+                if version == 16 and day_bank is not None and night_bank is not None
+                else [pipelines.get("Desktop", [])]
+            )
+            for roots in desktop_routes + [pipelines.get("Startup", [])]:
                 # Identity must be an unconditional root before OS launch actions.
                 checks=[i for i,n in enumerate(roots) if not disabled(n) and step_type(n)=="shiftCheck"]
                 if len(checks)!=1 or any(not disabled(n) and step_type(n) not in ("delay","randomMousePosition","comment") for n in roots[:checks[0]]):
-                    raise AbvmError("scheduled shifts need one early root shiftCheck in Desktop and Startup")
+                    raise AbvmError("scheduled shifts need one early root shiftCheck in every Desktop bank and Startup")
             for tab in ("SwitchToDay","SwitchToNight"):
                 roots=pipelines.get(tab,[])
                 if tab not in route_names or not any(not disabled(n) and step_type(n) not in ("delay","comment") for n in roots):
                     raise AbvmError("configure both nonempty shift switch routes before enabling schedule")
-        for name in route_names:
-            nodes = pipelines.get(name)
-            if nodes is None:
-                for alias in LEGACY_ROUTE_ALIASES.get(name, ()):
-                    nodes = pipelines.get(alias)
-                    if nodes is not None:
-                        break
-            if nodes is None:
-                continue
-            if not isinstance(nodes, list):
-                raise AbvmError("pipeline is not a list: " + name)
+        def compile_route(name: str, nodes: list[dict[str, Any]],
+                          bank_flags: int = 0, display_name: str | None = None) -> None:
             start = len(self.code)
-            self.current_route = name
+            self.current_route = display_name or name
             self.labels = {}
             self.gotos = []
             if name == "Game" and self.buff_constant is not None:
@@ -763,9 +789,36 @@ class Compiler:
                 ROUTE_IDS.get(name, 100 + len(self.routes)),
                 ROUTE_POLICY_BY_NAME.get(name, ROUTE_DENY) |
                 ROUTE_CLOCK_BY_NAME.get(name, ROUTE_CLOCK_WALL) |
-                ROUTE_PAUSE_RELEASE_HID,
-                start,
-                len(self.code) - start, self.pool.text(name)))
+                ROUTE_PAUSE_RELEASE_HID | bank_flags,
+                start, len(self.code) - start,
+                self.pool.text(display_name or name)))
+
+        if version == 16:
+            assert day_bank is not None and night_bank is not None
+            for name in route_names:
+                if name in PIPELINE_SHARED_ROUTES:
+                    nodes = pipelines.get(name)
+                    if nodes is not None:
+                        compile_route(name, nodes, ROUTE_SHARED)
+                elif name in PIPELINE_OPERATIONAL_ROUTES:
+                    compile_route(name, day_bank[name], display_name=name)
+            for name in route_names:
+                if name in PIPELINE_OPERATIONAL_ROUTES:
+                    compile_route(name, night_bank[name], ROUTE_BANK_NIGHT,
+                                  display_name=name + "@Night")
+        else:
+            for name in route_names:
+                nodes = pipelines.get(name)
+                if nodes is None:
+                    for alias in LEGACY_ROUTE_ALIASES.get(name, ()):
+                        nodes = pipelines.get(alias)
+                        if nodes is not None:
+                            break
+                if nodes is None:
+                    continue
+                if not isinstance(nodes, list):
+                    raise AbvmError("pipeline is not a list: " + name)
+                compile_route(name, nodes)
         if not self.routes:
             raise AbvmError("none of the requested routes exist")
         self.compile_guard(source)
@@ -2134,15 +2187,24 @@ class Verifier:
                     raise AbvmError("unknown opcode: " + str(ins.op))
                 pc += 1
 
-        route_ids: set[int] = set()
+        route_banks: dict[int, set[str]] = {}
+        has_night_bank = False
         route_ranges: list[tuple[int, int]] = []
         measured_interrupts = 0
         for route in image.routes:
-            if route.route_id in route_ids:
-                raise AbvmError("duplicate route id")
-            route_ids.add(route.route_id)
             if route.flags & ~ROUTE_ALLOWED_FLAGS:
                 raise AbvmError("unknown route flags")
+            is_night = bool(route.flags & ROUTE_BANK_NIGHT)
+            is_shared = bool(route.flags & ROUTE_SHARED)
+            if is_night and is_shared:
+                raise AbvmError("route cannot be both night-bank and shared")
+            bank = "shared" if is_shared else "night" if is_night else "day"
+            banks = route_banks.setdefault(route.route_id, set())
+            if bank in banks or (bank == "shared" and banks) or (
+                    bank != "shared" and "shared" in banks):
+                raise AbvmError("duplicate route id in the same macro bank")
+            banks.add(bank)
+            has_night_bank |= is_night
             policy = route.flags & ROUTE_POLICY_MASK
             if policy not in ROUTE_POLICIES:
                 raise AbvmError("unknown route transition policy")
@@ -2162,6 +2224,10 @@ class Verifier:
                 raise AbvmError("overlapping route ranges")
             route_ranges.append(current_range)
             walk(route.pc, route.pc + route.length, 0)
+        if has_night_bank and any(
+                banks != {"day", "night"} and banks != {"shared"}
+                for banks in route_banks.values()):
+            raise AbvmError("macro-bank program has an incomplete route pair")
         if measured != image.max_frames:
             raise AbvmError(
                 f"declared frame depth {image.max_frames} != verified {measured}")

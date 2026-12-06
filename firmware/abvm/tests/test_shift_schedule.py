@@ -1,7 +1,7 @@
 import copy,hashlib,json,pathlib,subprocess,sys,tempfile,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/'tools'));import abvm
-ROUTES=('Desktop','Restart','Startup','LoginOrDc','Dc','CharacterDashboard','EnteringGameLoading','Game','Targeted','TargetedRepeat','Whisper','WhisperRepeat','Finish','SwitchToDay','SwitchToNight')
+ROUTES=('Desktop','Restart','Startup','LoginOrDc','Dc','CharacterDashboard','EnteringGameLoading','Game','Targeted','TargetedRepeat','Whisper','WhisperRepeat','Finish','SwitchToDay','SwitchToNight','Splash')
 def source():
  d=json.loads((ROOT/'firmware/abvm/tests/abvm_guard_smoke.amsj').read_text())
  d['shiftSchedule']={'enabled':True,'dayStart':480,'dayEnd':1080,'nightStart':1200,'nightEnd':360,'maxAttempts':2}
@@ -20,11 +20,14 @@ class ScheduleTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_mode_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_mode_runtime.c']);subprocess.run([str(exe)],check=True)
  def test_native_export_rejects_unknown_pipeline_version(self):
-  for version in (16,'16',0,-1,True,None,'invalid',1.5):
+  for version in (17,'17',0,-1,True,None,'invalid',1.5):
    d=source();d['pipelineVersion']=version
    with self.subTest(version=version):
     with self.assertRaisesRegex(abvm.AbvmError,'unsupported AMSJ pipeline version'):
      abvm.Compiler().compile_amsj(d,ROUTES)
+  d=source();d['pipelineVersion']=16
+  with self.assertRaisesRegex(abvm.AbvmError,'v16 AMSJ macroBanks object is missing'):
+   abvm.Compiler().compile_amsj(d,ROUTES)
   for version in (1,15,'15'):
    d=source();d['pipelineVersion']=version
    with self.subTest(version=version):
@@ -32,7 +35,7 @@ class ScheduleTests(unittest.TestCase):
   d=source();d.pop('pipelineVersion',None)
   abvm.Verifier.verify(abvm.Compiler().compile_amsj(d,ROUTES).image)
   d['PipelineVersion']=16
-  with self.assertRaisesRegex(abvm.AbvmError,'unsupported AMSJ pipeline version'):
+  with self.assertRaisesRegex(abvm.AbvmError,'v16 AMSJ macroBanks object is missing'):
    abvm.Compiler().compile_amsj(d,ROUTES)
   d['pipelineVersion']=15
   with self.assertRaisesRegex(abvm.AbvmError,'ambiguous AMSJ pipeline version'):

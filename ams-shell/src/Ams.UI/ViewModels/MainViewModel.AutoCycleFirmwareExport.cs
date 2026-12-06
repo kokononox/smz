@@ -10,7 +10,7 @@ public partial class MainViewModel
     [RelayCommand]
     private void ExportAutoCyclePicoFirmware()
     {
-        if (StopExportUntilBanksSupported()) return;
+        if (StopLegacyExportUntilBanksSupported()) return;
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = "Automatic-cycle firmware (code.py)|code.py",

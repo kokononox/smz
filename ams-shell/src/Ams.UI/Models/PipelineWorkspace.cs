@@ -178,10 +178,46 @@ public sealed class PipelineWorkspace
     /// Saving and reopening the project is supported in format v16.
     /// </summary>
     public const string MacroBankExportBlockedMessage =
-        "خروجی پروژه‌های دارای بانک مستقل روز/شب تا پشتیبانی کامل هر دو بانک در firmware و Export غیرفعال است.";
+        "این مسیر خروجی فقط یک مجموعه‌ماکرو می‌سازد و بانک مستقل شب را پشتیبانی نمی‌کند؛ برای خروجی اجرایی از Native UF2 استفاده کنید.";
 
-    public static void EnsureMacroBankExportSupported()
-        => throw new NotSupportedException(MacroBankExportBlockedMessage);
+    /// <summary>
+    /// Native ABVM export supports v16's complete Day/Night route map. Keep the
+    /// check structural so a malformed in-memory workspace can never silently
+    /// export only one bank.
+    /// </summary>
+    public static void EnsureMacroBankExportSupported(PipelineWorkspace? workspace = null)
+    {
+        if (workspace is null) return;
+        var operational = new[]
+        {
+            PipelineKind.Desktop, PipelineKind.Restart, PipelineKind.LoginOrDc,
+            PipelineKind.Dc, PipelineKind.CharacterDashboard,
+            PipelineKind.EnteringGameLoading, PipelineKind.Game,
+            PipelineKind.Targeted, PipelineKind.TargetedRepeat,
+            PipelineKind.Whisper, PipelineKind.WhisperRepeat, PipelineKind.Finish,
+        };
+        var shared = new[]
+        {
+            PipelineKind.Startup, PipelineKind.SwitchToDay,
+            PipelineKind.SwitchToNight, PipelineKind.Splash,
+        };
+        foreach (var kind in operational)
+        {
+            if (workspace.Tabs.Count(tab => tab.Kind == kind) != 1
+                || workspace.NightTabs.Count(tab => tab.Kind == kind) != 1)
+                throw new InvalidDataException(
+                    $"ساختار دو بانک برای مسیر «{PipelineWorkspaceSerializer.CanonicalName(kind)}» کامل نیست.");
+        }
+        foreach (var kind in shared)
+        {
+            if (workspace.Tabs.Count(tab => tab.Kind == kind) != 1)
+                throw new InvalidDataException(
+                    $"مسیر مشترک «{PipelineWorkspaceSerializer.CanonicalName(kind)}» موجود نیست.");
+        }
+        if (workspace.NightTabs.Any(tab => IsSharedRoute(tab.Kind)
+            || !operational.Contains(tab.Kind)))
+            throw new InvalidDataException("ساختار بانک Night با قرارداد v16 سازگار نیست.");
+    }
 
     public PipelineTabDocument this[PipelineKind kind] => GetTab(kind, PipelineMacroBank.Day);
 

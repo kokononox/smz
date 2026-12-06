@@ -14,6 +14,16 @@ extern "C" {
 #define ABVM_MAX_LANES 2u
 #define ABVM_MAX_PACKAGE_ITEMS ABVM_LIMIT_PACKAGE_ITEMS
 
+#define ABVM_ROUTE_POLICY_MASK 0x00ffu
+#define ABVM_ROUTE_CLOCK_MASK 0x0100u
+#define ABVM_ROUTE_PAUSE_RELEASE_HID 0x0200u
+#define ABVM_ROUTE_BANK_NIGHT 0x0400u
+#define ABVM_ROUTE_SHARED 0x0800u
+#define ABVM_ROUTE_ALLOWED_FLAGS 0x0fffu
+
+#define ABVM_MACRO_BANK_DAY 0u
+#define ABVM_MACRO_BANK_NIGHT 1u
+
 typedef enum AbvmStatus {
     ABVM_STATUS_IDLE = 0,
     ABVM_STATUS_RUNNING = 1,
@@ -131,6 +141,10 @@ typedef struct AbvmVm {
     uint8_t lane_count;
     uint8_t status;
     uint8_t pending_release;
+    uint8_t requested_macro_bank;
+    uint8_t active_macro_bank;
+    uint8_t macro_bank_valid;
+    uint8_t has_macro_banks;
     uint8_t reserved;
     const char *fault;
 } AbvmVm;
@@ -156,6 +170,10 @@ int abvm_replace_interrupt_route(AbvmVm *vm, uint16_t route_id, uint32_t now);
 int abvm_pause(AbvmVm *vm, uint32_t now);
 int abvm_resume(AbvmVm *vm, uint32_t now);
 void abvm_stop(AbvmVm *vm, uint32_t now);
+/* The selected bank applies to the next top-level route.  A running route and
+ * its interrupt/resume context keep the bank with which they were started. */
+void abvm_set_macro_bank(AbvmVm *vm, uint8_t bank);
+int abvm_has_macro_banks(const AbvmVm *vm);
 AbvmEvent abvm_tick(AbvmVm *vm, uint32_t now);
 int abvm_complete_action(AbvmVm *vm, uint8_t lane, uint32_t now);
 int abvm_sound_detected(AbvmVm *vm, uint16_t profile, uint32_t now);

@@ -52,10 +52,10 @@ public partial class MainViewModel
     public bool IsLaunchPipeline => _activePipelineTab?.Kind == PipelineKind.Launch;
     public bool IsMainPipeline => _activePipelineTab?.Kind == PipelineKind.Main;
 
-    private static bool StopExportUntilBanksSupported()
+    private static bool StopLegacyExportUntilBanksSupported()
     {
         System.Windows.MessageBox.Show(PipelineWorkspace.MacroBankExportBlockedMessage,
-            "Export temporarily unavailable", System.Windows.MessageBoxButton.OK,
+            "Single-bank export blocked", System.Windows.MessageBoxButton.OK,
             System.Windows.MessageBoxImage.Warning);
         return true;
     }
