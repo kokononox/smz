@@ -17,7 +17,7 @@ using WpfPoint = System.Windows.Point;
 
 namespace Ams.UI;
 
-/// <summary>Fixed, non-closable browser-style pipeline tabs plus the read-only Status surface.</summary>
+/// <summary>Day/night route banks, fixed pipeline tabs, and the read-only Status surface.</summary>
 internal static class PipelineTabsUiBootstrap
 {
     private static readonly DependencyProperty InstalledProperty = DependencyProperty.RegisterAttached(
@@ -59,8 +59,48 @@ internal static class PipelineTabsUiBootstrap
         WpfPanel.SetZIndex(statusPanel, 50);
         host.Children.Add(statusPanel);
 
-        var tabs = new WrapPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight };
         var buttons = new List<Button>();
+        var tabArea = new StackPanel();
+        var bankSelector = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            FlowDirection = FlowDirection.RightToLeft,
+            Margin = new Thickness(2, 1, 2, 2),
+        };
+        bankSelector.Children.Add(new TextBlock
+        {
+            Text = "بانک ماکرو:",
+            Foreground = Brush("#F5F7FA"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 5, 0),
+        });
+        var bankButtons = new List<Button>();
+        foreach (var bank in new[] { PipelineMacroBank.Day, PipelineMacroBank.Night })
+        {
+            var bankButton = new Button
+            {
+                Content = bank == PipelineMacroBank.Day ? "روز" : "شب",
+                Tag = bank,
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(2, 0, 2, 0),
+                BorderThickness = new Thickness(1),
+                Cursor = WpfCursors.Hand,
+                ToolTip = bank == PipelineMacroBank.Day
+                    ? "ویرایش مسیرهای عملیاتی شیفت روز"
+                    : "ویرایش مسیرهای عملیاتی شیفت شب",
+            };
+            bankButton.Click += (_, _) =>
+            {
+                if (bankButton.Tag is PipelineMacroBank selectedBank)
+                    vm.SelectPipelineBank(selectedBank);
+                Paint(buttons, vm.ActivePipelineTab);
+                PaintBanks();
+            };
+            bankButtons.Add(bankButton);
+            bankSelector.Children.Add(bankButton);
+        }
+
+        var tabs = new WrapPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight };
         Button? statusButton = null;
         foreach (var tab in vm.PipelineTabs)
         {
@@ -105,7 +145,9 @@ internal static class PipelineTabsUiBootstrap
             PaintStatus(statusButton, true);
         };
         tabs.Children.Add(statusButton);
-        strip.Children.Add(tabs);
+        tabArea.Children.Add(bankSelector);
+        tabArea.Children.Add(tabs);
+        strip.Children.Add(tabArea);
         Grid.SetRow(strip, 0);
         host.Children.Add(strip);
 
@@ -114,15 +156,24 @@ internal static class PipelineTabsUiBootstrap
             statusPanel.Visibility = Visibility.Collapsed;
             UpdateTabKeyBindings(window, vm);
             Paint(buttons, vm.ActivePipelineTab);
+            PaintBanks();
             PaintStatus(statusButton, false);
         }
 
         vm.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(MainViewModel.ActivePipelineTab)
-                or nameof(MainViewModel.PipelineTabs)) RefreshTabUi();
+                or nameof(MainViewModel.PipelineTabs)
+                or nameof(MainViewModel.ActivePipelineBank)) RefreshTabUi();
         };
         RefreshTabUi();
+
+        void PaintBanks()
+        {
+            foreach (var button in bankButtons)
+                PaintButton(button,
+                    button.Tag is PipelineMacroBank bank && bank == vm.ActivePipelineBank);
+        }
     }
 
     private static FrameworkElement BuildStatusPanel(MainViewModel vm)

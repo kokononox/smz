@@ -21,6 +21,7 @@ public static class NativeUf2Exporter
         PipelineWorkspace workspace, AppSettings settings,
         CancellationToken cancellationToken = default)
     {
+        PipelineWorkspace.EnsureMacroBankExportSupported();
         if (!File.Exists(templateUf2))
             throw new FileNotFoundException("فایل UF2 پایه پیدا نشد.", templateUf2);
         if (!string.Equals(Path.GetExtension(outputUf2), ".uf2", StringComparison.OrdinalIgnoreCase))

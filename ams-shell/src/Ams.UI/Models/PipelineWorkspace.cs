@@ -35,6 +35,13 @@ public enum PipelineKind
     ResumeEssentials = Restart,
 }
 
+/// <summary>Operational route bank currently shown in Classroom Studio.</summary>
+public enum PipelineMacroBank
+{
+    Day,
+    Night,
+}
+
 /// <summary>Game-wide acoustic interrupt configuration.</summary>
 public sealed class SoundWatchProfile
 {
@@ -79,7 +86,7 @@ public sealed class PipelineWorkspace
     // resumable_steps.txt is still emitted as an empty firmware compatibility file
     // alongside the current desktop/restart/DC route files. PipelineKind.Main is the
     // value-compatible name for Desktop in those documents.
-    public const int FormatVersion = 15;
+    public const int FormatVersion = 16;
     public ObservableCollection<StepNode> GameBuffs { get; } = new();
     /// <summary>
     /// Optional project-scoped light calibration. Null identifies a legacy .amsj
@@ -113,6 +120,11 @@ public sealed class PipelineWorkspace
         // actions are children of the explicit Game Wait For Sound step.
         new() { Kind = PipelineKind.Splash, Title = "Splash (legacy)", FileName = "splash_steps.txt" },
     };
+    /// <summary>
+    /// Operational routes for the night shift. Shared routes remain in Tabs and are
+    /// intentionally returned by GetTab for either bank.
+    /// </summary>
+    public ObservableCollection<PipelineTabDocument> NightTabs { get; } = new();
 
     public List<SoundWatchProfile> SoundProfiles { get; } = new()
     {
@@ -127,7 +139,51 @@ public sealed class PipelineWorkspace
             ResponseTab = PipelineKind.WhisperRepeat },
     };
 
-    public PipelineTabDocument this[PipelineKind kind] => Tabs.Single(x => x.Kind == kind);
+    public PipelineWorkspace()
+    {
+        foreach (var tab in Tabs.Where(tab => !IsSharedRoute(tab.Kind)))
+            NightTabs.Add(new PipelineTabDocument
+            {
+                Kind = tab.Kind,
+                Title = tab.Title,
+                FileName = tab.FileName,
+            });
+    }
+
+    /// <summary>Routes whose contents are deliberately common to both shifts.</summary>
+    public static bool IsSharedRoute(PipelineKind kind)
+        => kind is PipelineKind.Startup or PipelineKind.SwitchToDay
+            or PipelineKind.SwitchToNight or PipelineKind.Splash;
+
+    public PipelineTabDocument GetTab(PipelineKind kind, PipelineMacroBank bank)
+    {
+        if (IsSharedRoute(kind) || bank == PipelineMacroBank.Day)
+            return Tabs.Single(x => x.Kind == kind);
+        return NightTabs.Single(x => x.Kind == kind);
+    }
+
+    /// <summary>Route documents in the existing Studio order for the selected bank.</summary>
+    public IReadOnlyList<PipelineTabDocument> GetTabsForBank(PipelineMacroBank bank)
+        => Tabs.Select(tab => IsSharedRoute(tab.Kind) || bank == PipelineMacroBank.Day
+                ? tab
+                : NightTabs.Single(nightTab => nightTab.Kind == tab.Kind))
+            .ToList();
+
+    /// <summary>All route documents, including both independent operational banks.</summary>
+    public IEnumerable<PipelineTabDocument> AllTabs()
+        => Tabs.Concat(NightTabs);
+
+    /// <summary>
+    /// Export remains disabled until every supported target understands both banks.
+    /// Saving and reopening the project is supported in format v16.
+    /// </summary>
+    public const string MacroBankExportBlockedMessage =
+        "خروجی پروژه‌های دارای بانک مستقل روز/شب تا پشتیبانی کامل هر دو بانک در firmware و Export غیرفعال است.";
+
+    public static void EnsureMacroBankExportSupported()
+        => throw new NotSupportedException(MacroBankExportBlockedMessage);
+
+    public PipelineTabDocument this[PipelineKind kind] => GetTab(kind, PipelineMacroBank.Day);
 
     /// <summary>Install the safe default DC popup dismissal when the tab is empty.</summary>
     public void EnsureDcDefaults()

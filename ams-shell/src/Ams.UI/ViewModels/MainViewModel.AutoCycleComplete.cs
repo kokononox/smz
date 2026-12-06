@@ -17,6 +17,7 @@ public partial class MainViewModel
     [RelayCommand]
     private void ExportAutoCycleComplete()
     {
+        if (StopExportUntilBanksSupported()) return;
         using var dialog = new Forms.FolderBrowserDialog
         {
             Description = "ریشهٔ درایو CIRCUITPY پیکو را انتخاب کن",

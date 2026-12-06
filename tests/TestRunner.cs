@@ -4,6 +4,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Ams.UI.Models;
@@ -35,12 +36,27 @@ class TestRunner
         dcRoute.Steps.Add(new StepNode { Type="comment", Name="custom-dc-comment" });
         dcRoute.Steps.Add(new StepNode { Type="keystroke", Name="custom-dc-key", Props=new(){["key"]="ESC"} });
         var routeJson = PipelineWorkspaceSerializer.Serialize(routeWorkspace);
+        string routeDcJson;
+        string routeRestartJson;
         using (var routeDocument = JsonDocument.Parse(routeJson))
         {
             var routeKeys = routeDocument.RootElement.GetProperty("pipelines").EnumerateObject().Select(p=>p.Name).ToArray();
-            var expectedRouteKeys = new[]{"Desktop","Restart","Startup","LoginOrDc","Dc","CharacterDashboard","EnteringGameLoading","Game","Targeted","TargetedRepeat","Whisper","Splash","WhisperRepeat","Finish","SwitchToDay","SwitchToNight"};
-            Assert(routeKeys.OrderBy(n=>n).SequenceEqual(expectedRouteKeys.OrderBy(n=>n)),
-                "Native serialization uses canonical route names for every tab, never enum aliases");
+            var expectedSharedKeys = new[]{"Startup","Splash","SwitchToDay","SwitchToNight"};
+            var macroBanks = routeDocument.RootElement.GetProperty("macroBanks");
+            var dayRoutes = macroBanks.GetProperty("Day");
+            var nightRoutes = macroBanks.GetProperty("Night");
+            var expectedOperationalKeys = new[]{"Desktop","Restart","LoginOrDc","Dc","CharacterDashboard",
+                "EnteringGameLoading","Game","Targeted","TargetedRepeat","Whisper","WhisperRepeat","Finish"};
+            routeDcJson = dayRoutes.GetProperty("Dc").GetRawText();
+            routeRestartJson = dayRoutes.GetProperty("Restart").GetRawText();
+            Assert(routeDocument.RootElement.GetProperty("pipelineVersion").GetInt32()==16
+                &&routeKeys.OrderBy(n=>n).SequenceEqual(expectedSharedKeys.OrderBy(n=>n))
+                &&dayRoutes.EnumerateObject().Select(p=>p.Name).OrderBy(n=>n)
+                    .SequenceEqual(expectedOperationalKeys.OrderBy(n=>n))
+                &&nightRoutes.EnumerateObject().Select(p=>p.Name).OrderBy(n=>n)
+                    .SequenceEqual(expectedOperationalKeys.OrderBy(n=>n))
+                &&nightRoutes.EnumerateObject().All(p=>p.Value.GetArrayLength()==0),
+                "v16 serialization keeps common routes shared and creates a complete, empty Night bank");
         }
         Assert(PipelineWorkspaceSerializer.CanonicalName(PipelineKind.MainRecovery)=="Dc"
             &&PipelineWorkspaceSerializer.CanonicalName(PipelineKind.LaunchRecovery)=="Dc"
@@ -48,19 +64,113 @@ class TestRunner
             "Canonical names are stable for shared legacy enum values");
         foreach(var dcAlias in new[]{"MainRecovery","LaunchRecovery","DC"})
         {
-            var legacyRouteJson = routeJson.Replace("\"Dc\":", "\""+dcAlias+"\":").Replace("\"Restart\":", "\"Launch\":");
+            var legacyRouteJson = "{\"app\":\"AMS\",\"pipelineVersion\":15,\"pipelines\":{"
+                +"\""+dcAlias+"\":"+routeDcJson+",\"Launch\":"+routeRestartJson+"}}";
             var migratedRoute = PipelineWorkspaceSerializer.Deserialize(legacyRouteJson);
             Assert(migratedRoute[PipelineKind.Dc].Steps.Count==4
                 &&migratedRoute[PipelineKind.Dc].Steps[1].Children.Count==1
                 &&migratedRoute[PipelineKind.Dc].Steps[3].Name=="custom-dc-key",
-                "Legacy "+dcAlias+" migration preserves authored DC roots and children");
+                "Legacy "+dcAlias+" migration sends old routes to Day and preserves authored steps");
             using var migratedDocument = JsonDocument.Parse(PipelineWorkspaceSerializer.Serialize(migratedRoute));
             var migratedPipelines = migratedDocument.RootElement.GetProperty("pipelines");
-            Assert(migratedPipelines.TryGetProperty("Dc",out var migratedDc)&&migratedDc.GetArrayLength()==4
-                &&!migratedPipelines.TryGetProperty("MainRecovery",out _)
-                &&migratedPipelines.TryGetProperty("Restart",out _),
-                "Legacy "+dcAlias+" resave writes Native-compatible Dc and Restart keys");
+            var migratedDay = migratedDocument.RootElement.GetProperty("macroBanks").GetProperty("Day");
+            Assert(migratedDay.TryGetProperty("Dc",out var migratedDc)&&migratedDc.GetArrayLength()==4
+                &&!migratedDay.TryGetProperty("MainRecovery",out _)
+                &&migratedDay.TryGetProperty("Restart",out _)
+                &&migratedPipelines.TryGetProperty("Startup",out _),
+                "Legacy "+dcAlias+" resave writes canonical Day routes and leaves common routes separate");
         }
+        var legacyBankProject = PipelineWorkspaceSerializer.Deserialize(
+            "{\"app\":\"AMS\",\"pipelineVersion\":15,\"dayWindowsUser\":\"OldDay\","
+            +"\"nightWindowsUser\":\"OldNight\",\"pipelines\":{"
+            +"\"Desktop\":[{\"Type\":\"comment\",\"Name\":\"old-desktop\"}],"
+            +"\"Game\":[{\"Type\":\"comment\",\"Name\":\"old-game\"}],"
+            +"\"Startup\":[{\"Type\":\"comment\",\"Name\":\"shared-startup\"}],"
+            +"\"SwitchToDay\":[{\"Type\":\"comment\",\"Name\":\"shared-day-switch\"}],"
+            +"\"SwitchToNight\":[{\"Type\":\"comment\",\"Name\":\"shared-night-switch\"}]}}");
+        Assert(legacyBankProject.GetTab(PipelineKind.Desktop, PipelineMacroBank.Day).Steps
+                   .Single().Name=="old-desktop"
+               &&legacyBankProject.GetTab(PipelineKind.Game, PipelineMacroBank.Day).Steps
+                   .Single().Name=="old-game"
+               &&legacyBankProject.NightTabs.All(tab=>tab.Steps.Count==0)
+               &&legacyBankProject.DayWindowsUser=="OldDay"
+               &&legacyBankProject.NightWindowsUser=="OldNight"
+               &&legacyBankProject.GetTab(PipelineKind.Startup, PipelineMacroBank.Day).Steps
+                   .Single().Name=="shared-startup"
+               &&legacyBankProject.GetTab(PipelineKind.SwitchToDay, PipelineMacroBank.Night).Steps
+                   .Single().Name=="shared-day-switch"
+               &&legacyBankProject.GetTab(PipelineKind.SwitchToNight, PipelineMacroBank.Day).Steps
+                   .Single().Name=="shared-night-switch",
+            "v1-v15 operational routes migrate to Day, Night stays empty, and identity/shared routes are preserved");
+
+        var bankWorkspace = new PipelineWorkspace
+        {
+            DayWindowsUser="DayIdentity",
+            NightWindowsUser="NightIdentity",
+            ShiftSchedule=new ShiftScheduleSettings
+                {enabled=true,dayStart=480,dayEnd=1080,nightStart=1200,nightEnd=360,maxAttempts=2},
+        };
+        bankWorkspace.GetTab(PipelineKind.Desktop, PipelineMacroBank.Day).Steps.Add(
+            new StepNode { Type="comment", Name="day-desktop" });
+        bankWorkspace.GetTab(PipelineKind.Desktop, PipelineMacroBank.Night).Steps.Add(
+            new StepNode { Type="comment", Name="night-desktop" });
+        bankWorkspace.GetTab(PipelineKind.Game, PipelineMacroBank.Night).Steps.Add(
+            new StepNode { Type="comment", Name="night-game" });
+        bankWorkspace.GetTab(PipelineKind.Startup, PipelineMacroBank.Day).Steps.Add(
+            new StepNode { Type="comment", Name="shared-startup-roundtrip" });
+        bankWorkspace.GetTab(PipelineKind.SwitchToDay, PipelineMacroBank.Night).Steps.Add(
+            new StepNode { Type="comment", Name="shared-switch-roundtrip" });
+        var bankRoundtrip=PipelineWorkspaceSerializer.Deserialize(
+            PipelineWorkspaceSerializer.Serialize(bankWorkspace));
+        Assert(bankRoundtrip.GetTab(PipelineKind.Desktop, PipelineMacroBank.Day).Steps.Single().Name=="day-desktop"
+               &&bankRoundtrip.GetTab(PipelineKind.Desktop, PipelineMacroBank.Night).Steps.Single().Name=="night-desktop"
+               &&bankRoundtrip.GetTab(PipelineKind.Game, PipelineMacroBank.Night).Steps.Single().Name=="night-game"
+               &&bankRoundtrip.GetTab(PipelineKind.Startup, PipelineMacroBank.Night).Steps.Single().Name=="shared-startup-roundtrip"
+               &&bankRoundtrip.GetTab(PipelineKind.SwitchToDay, PipelineMacroBank.Day).Steps.Single().Name=="shared-switch-roundtrip"
+               &&ReferenceEquals(bankRoundtrip.GetTab(PipelineKind.Startup, PipelineMacroBank.Day),
+                   bankRoundtrip.GetTab(PipelineKind.Startup, PipelineMacroBank.Night))
+               &&bankRoundtrip.DayWindowsUser=="DayIdentity"
+               &&bankRoundtrip.NightWindowsUser=="NightIdentity"
+               &&bankRoundtrip.ShiftSchedule.enabled,
+            "v16 round-trip keeps independent Day/Night route trees and one shared Startup/switch set");
+        var bankVm = new MainViewModel();
+        bankVm.InitializePipelineTabs();
+        bankVm.Steps.Add(new StepNode { Type="comment", Name="day-vm-step" });
+        bankVm.SelectPipelineBank(PipelineMacroBank.Night);
+        Assert(bankVm.ActivePipelineBank==PipelineMacroBank.Night
+               &&bankVm.ActivePipelineTab?.Kind==PipelineKind.Desktop
+               &&bankVm.Steps.Count==0,
+            "Studio can switch to an empty Night route without falling back to Day content");
+        bankVm.Steps.Add(new StepNode { Type="comment", Name="night-vm-step" });
+        bankVm.SelectPipelineBank(PipelineMacroBank.Day);
+        var dayTabVm=bankVm.ActivePipelineTab;
+        var dayContentVm=bankVm.Steps.Single().Name;
+        bankVm.SelectPipelineBank(PipelineMacroBank.Night);
+        var nightContentVm=bankVm.Steps.Single().Name;
+        var sharedStartupVm=bankVm.PipelineTabs.Single(tab=>tab.Kind==PipelineKind.Startup);
+        bankVm.SwitchPipelineCommand.Execute(sharedStartupVm);
+        bankVm.Steps.Add(new StepNode { Type="comment", Name="shared-startup-vm" });
+        var sharedDocumentVm=bankVm.ActivePipelineTab;
+        bankVm.SelectPipelineBank(PipelineMacroBank.Day);
+        var sharedStayedSameVm=ReferenceEquals(sharedDocumentVm,bankVm.ActivePipelineTab)
+            &&bankVm.Steps.Any(node=>node.Name=="shared-startup-vm");
+        Assert(dayContentVm=="day-vm-step"&&nightContentVm=="night-vm-step"
+               &&dayTabVm?.Kind==PipelineKind.Desktop&&sharedStayedSameVm
+               &&ReferenceEquals(bankVm.PipelineTabs.Single(tab=>tab.Kind==PipelineKind.Startup),sharedDocumentVm),
+            "Studio edits independent banks while Startup stays the exact same shared document");
+        bool bankExportBlocked=false;
+        try { PipelineWorkspace.EnsureMacroBankExportSupported(); }
+        catch (NotSupportedException) { bankExportBlocked=true; }
+        Assert(bankExportBlocked,"banked projects fail closed until all exports support both shifts");
+        bool incompleteBankRejected=false;
+        try
+        {
+            PipelineWorkspaceSerializer.Deserialize(
+                "{\"app\":\"AMS\",\"pipelineVersion\":16,\"pipelines\":{},\"macroBanks\":{\"Day\":{}}}");
+        }
+        catch (InvalidDataException) { incompleteBankRejected=true; }
+        Assert(incompleteBankRejected,
+            "v16 projects missing either bank are rejected instead of falling back or silently losing routes");
         var shiftSchedule=new ShiftScheduleSettings {enabled=true,dayStart=480,dayEnd=1080,nightStart=1200,nightEnd=360,maxAttempts=2};
         shiftSchedule.Validate();
         Assert(true,"Shift schedule permits gaps and midnight crossing");
@@ -4907,8 +5017,16 @@ class TestRunner
             legacySplashProfile.PeakMax = 95;
             legacySplashProfile.TimeoutMinSec = 17;
             legacySplashProfile.TimeoutMaxSec = 23;
-            var legacyWorkspaceJson = PipelineWorkspaceSerializer.Serialize(legacyWorkspace)
-                .Replace("\"pipelineVersion\": 6", "\"pipelineVersion\": 5");
+            var legacyWorkspaceRoot = JsonNode.Parse(PipelineWorkspaceSerializer.Serialize(legacyWorkspace))!.AsObject();
+            var legacyV5Routes = new JsonObject();
+            foreach (var route in legacyWorkspaceRoot["macroBanks"]!["Day"]!.AsObject())
+                legacyV5Routes[route.Key] = route.Value?.DeepClone();
+            foreach (var route in legacyWorkspaceRoot["pipelines"]!.AsObject())
+                legacyV5Routes[route.Key] = route.Value?.DeepClone();
+            legacyWorkspaceRoot["macroBanks"] = null;
+            legacyWorkspaceRoot["pipelines"] = legacyV5Routes;
+            legacyWorkspaceRoot["pipelineVersion"] = 5;
+            var legacyWorkspaceJson = legacyWorkspaceRoot.ToJsonString();
             var migratedWorkspace = PipelineWorkspaceSerializer.Deserialize(legacyWorkspaceJson);
             var migratedSplash = migratedWorkspace.SoundProfiles.Single(x => x.Id == 2);
             var migratedCatch = migratedWorkspace[PipelineKind.Game].Steps

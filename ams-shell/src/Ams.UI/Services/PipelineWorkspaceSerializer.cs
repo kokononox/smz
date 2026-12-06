@@ -12,6 +12,7 @@ public static class PipelineWorkspaceSerializer
         public string app { get; set; } = "AMS";
         public int pipelineVersion { get; set; }
         public Dictionary<string, List<StepNode>> pipelines { get; set; } = new();
+        public Dictionary<string, Dictionary<string, List<StepNode>>> macroBanks { get; set; } = new();
         public List<SoundWatchProfile> soundProfiles { get; set; } = new();
         public HumanMouseProfile humanMouseProfile { get; set; } = new();
         public DisplayProfile displayProfile { get; set; } = new();
@@ -36,7 +37,7 @@ public static class PipelineWorkspaceSerializer
     {
         workspace.EnsureDcDefaults();
         workspace.ShiftSchedule.Validate();
-        foreach(var tab in workspace.Tabs)ShiftTextValidation.ValidateTree(tab.Steps);
+        foreach(var tab in workspace.AllTabs())ShiftTextValidation.ValidateTree(tab.Steps);
         List<LightStateProfile>? lightProfiles = null;
         if (workspace.LightStateProfiles is not null)
         {
@@ -63,7 +64,15 @@ public static class PipelineWorkspaceSerializer
             lightStateProfiles = lightProfiles,
         };
         foreach (var tab in workspace.Tabs)
-            envelope.pipelines[CanonicalName(tab.Kind)] = tab.Steps.ToList();
+        {
+            if (PipelineWorkspace.IsSharedRoute(tab.Kind))
+                envelope.pipelines[CanonicalName(tab.Kind)] = tab.Steps.ToList();
+        }
+        envelope.macroBanks["Day"] = workspace.Tabs
+            .Where(tab => !PipelineWorkspace.IsSharedRoute(tab.Kind))
+            .ToDictionary(tab => CanonicalName(tab.Kind), tab => tab.Steps.ToList());
+        envelope.macroBanks["Night"] = workspace.NightTabs
+            .ToDictionary(tab => CanonicalName(tab.Kind), tab => tab.Steps.ToList());
         return JsonSerializer.Serialize(envelope, Options);
     }
 
@@ -117,8 +126,22 @@ public static class PipelineWorkspaceSerializer
             else
                 throw new InvalidDataException("Invalid AMS pipeline version.");
         }
-        if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15))
+        if (version < 1 || version > PipelineWorkspace.FormatVersion)
             throw new InvalidDataException("Unsupported AMS pipeline document.");
+
+        JsonElement dayBank = default;
+        JsonElement nightBank = default;
+        if (version >= 16)
+        {
+            if (!TryGetPropertyIgnoreCase(root, "macroBanks", out var banks)
+                || banks.ValueKind != JsonValueKind.Object
+                || !TryGetPropertyIgnoreCase(banks, "Day", out dayBank)
+                || dayBank.ValueKind != JsonValueKind.Object
+                || !TryGetPropertyIgnoreCase(banks, "Night", out nightBank)
+                || nightBank.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("نسخهٔ ۱۶ پروژه باید بانک‌های Day و Night جداگانه داشته باشد.");
+            ValidateV16Routes(pipelines, dayBank, nightBank);
+        }
 
         var workspace = new PipelineWorkspace();
         workspace.DayWindowsUser = ReadOptionalUsername(root, "dayWindowsUser");
@@ -174,20 +197,23 @@ public static class PipelineWorkspaceSerializer
                 throw new InvalidDataException("Display profile dimensions or soft margin are invalid.");
             workspace.DisplayProfile = loaded;
         }
-        foreach (var tab in workspace.Tabs) tab.Steps.Clear();
+        foreach (var tab in workspace.AllTabs()) tab.Steps.Clear();
         var hasDc = false;
         foreach (var property in pipelines.EnumerateObject())
         {
             var target = Map(property.Name);
             if (target is null) continue;
+            if (version >= 16 && !PipelineWorkspace.IsSharedRoute(target.Value))
+                throw new InvalidDataException(
+                    $"مسیر عملیاتی '{property.Name}' در نسخهٔ ۱۶ باید داخل یکی از بانک‌های ماکرو باشد.");
             var roots = property.Value.Deserialize<List<StepNode>>() ?? new();
-            var tab = workspace[target.Value];
-            foreach (var rootNode in roots)
-            {
-                DocumentService.FixParents(rootNode, null);
-                tab.Steps.Add(rootNode);
-            }
+            LoadRoots(workspace.GetTab(target.Value, PipelineMacroBank.Day), roots);
             if (target == PipelineKind.Dc) hasDc = true;
+        }
+        if (version >= 16)
+        {
+            ReadBank(dayBank, PipelineMacroBank.Day, workspace);
+            ReadBank(nightBank, PipelineMacroBank.Night, workspace);
         }
         if (version >= 4 && TryGetPropertyIgnoreCase(root, "soundProfiles", out var soundProfiles)
             && soundProfiles.ValueKind == JsonValueKind.Array)
@@ -255,7 +281,7 @@ public static class PipelineWorkspaceSerializer
                 ResponseTab = PipelineKind.Splash,
             };
         var foundCatch = false;
-        foreach (var tab in workspace.Tabs.Where(x => x.Kind != PipelineKind.Splash))
+        foreach (var tab in workspace.AllTabs().Where(x => x.Kind != PipelineKind.Splash))
             Visit(tab.Steps);
         if (foundCatch) legacyTab.Steps.Clear();
         profile.Enabled = false; // Splash is never part of the global listener.
@@ -307,6 +333,54 @@ public static class PipelineWorkspaceSerializer
                 }
                 Visit(node.Children);
             }
+        }
+    }
+
+    private static void ReadBank(JsonElement bank, PipelineMacroBank bankKind, PipelineWorkspace workspace)
+    {
+        foreach (var property in bank.EnumerateObject())
+        {
+            var target = Map(property.Name);
+            if (target is null) continue;
+            if (PipelineWorkspace.IsSharedRoute(target.Value))
+                throw new InvalidDataException(
+                    $"مسیر مشترک '{property.Name}' نباید داخل بانک {bankKind} تکرار شود.");
+            var roots = property.Value.Deserialize<List<StepNode>>() ?? new();
+            LoadRoots(workspace.GetTab(target.Value, bankKind), roots);
+        }
+    }
+
+    private static void LoadRoots(PipelineTabDocument tab, IEnumerable<StepNode> roots)
+    {
+        foreach (var rootNode in roots)
+        {
+            DocumentService.FixParents(rootNode, null);
+            tab.Steps.Add(rootNode);
+        }
+    }
+
+    private static void ValidateV16Routes(JsonElement shared, JsonElement day, JsonElement night)
+    {
+        foreach (var route in new[] { "Startup", "SwitchToDay", "SwitchToNight", "Splash" })
+            RequireRouteArray(shared, route, "pipelines");
+        var operational = new[]
+        {
+            "Desktop", "Restart", "LoginOrDc", "Dc", "CharacterDashboard",
+            "EnteringGameLoading", "Game", "Targeted", "TargetedRepeat",
+            "Whisper", "WhisperRepeat", "Finish",
+        };
+        foreach (var route in operational)
+        {
+            RequireRouteArray(day, route, "macroBanks.Day");
+            RequireRouteArray(night, route, "macroBanks.Night");
+        }
+
+        static void RequireRouteArray(JsonElement parent, string route, string container)
+        {
+            if (!TryGetPropertyIgnoreCase(parent, route, out var value)
+                || value.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException(
+                    $"مسیر '{route}' در {container} نسخهٔ ۱۶ وجود ندارد یا آرایه نیست.");
         }
     }
 

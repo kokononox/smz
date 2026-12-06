@@ -17,7 +17,8 @@ public partial class MainViewModel
     // UI-only accordion memory.  The script tree is cloned when tabs change, so
     // StepNode references cannot be used across tabs.  Stable index paths keep
     // each tab's open/closed state for the lifetime of the editor session.
-    private readonly Dictionary<PipelineKind, HashSet<string>> _collapsedPathsByTab = new();
+    private readonly Dictionary<(PipelineMacroBank Bank, PipelineKind Kind), HashSet<string>> _collapsedPathsByTab = new();
+    private PipelineMacroBank _pipelineBank = PipelineMacroBank.Day;
 
     private void CaptureProjectLightProfiles()
         => _pipelineWorkspace.LightStateProfiles = LightStateProfiles
@@ -43,11 +44,47 @@ public partial class MainViewModel
     // Splash is a legacy storage route only. Catch actions now live visibly
     // under the explicit Wait For Sound step in Game.
     public IReadOnlyList<PipelineTabDocument> PipelineTabs
-        => _pipelineWorkspace.Tabs.Where(x => x.Kind != PipelineKind.Splash).ToList();
+        => _pipelineWorkspace.GetTabsForBank(_pipelineBank)
+            .Where(x => x.Kind != PipelineKind.Splash).ToList();
+    public PipelineMacroBank ActivePipelineBank => _pipelineBank;
     public PipelineTabDocument? ActivePipelineTab => _activePipelineTab;
     public string ActivePipelineTitle => _activePipelineTab?.Title ?? "Desktop";
     public bool IsLaunchPipeline => _activePipelineTab?.Kind == PipelineKind.Launch;
     public bool IsMainPipeline => _activePipelineTab?.Kind == PipelineKind.Main;
+
+    private static bool StopExportUntilBanksSupported()
+    {
+        System.Windows.MessageBox.Show(PipelineWorkspace.MacroBankExportBlockedMessage,
+            "Export temporarily unavailable", System.Windows.MessageBoxButton.OK,
+            System.Windows.MessageBoxImage.Warning);
+        return true;
+    }
+
+    /// <summary>Selects the operational route bank; shared routes retain the same document.</summary>
+    public void SelectPipelineBank(PipelineMacroBank bank)
+    {
+        if (bank == _pipelineBank || IsRunning) return;
+        InitializePipelineTabs();
+        CaptureCollapsedPaths();
+        CaptureActivePipeline();
+        var sharedRouteActive = _activePipelineTab is not null
+            && PipelineWorkspace.IsSharedRoute(_activePipelineTab.Kind);
+        _pipelineBank = bank;
+        if (!sharedRouteActive && _activePipelineTab is not null)
+        {
+            _activePipelineTab = _pipelineWorkspace.GetTab(_activePipelineTab.Kind, bank);
+            LoadActivePipeline();
+        }
+        OnPropertyChanged(nameof(ActivePipelineBank));
+        OnPropertyChanged(nameof(PipelineTabs));
+        if (!sharedRouteActive)
+        {
+            OnPropertyChanged(nameof(ActivePipelineTab));
+            OnPropertyChanged(nameof(ActivePipelineTitle));
+            OnPropertyChanged(nameof(IsLaunchPipeline));
+            OnPropertyChanged(nameof(IsMainPipeline));
+        }
+    }
 
     public void InitializePipelineTabs()
     {
@@ -146,13 +183,13 @@ public partial class MainViewModel
         {
             if (_collapsed.Contains(node)) paths.Add(path);
         });
-        _collapsedPathsByTab[_activePipelineTab.Kind] = paths;
+        _collapsedPathsByTab[ActiveCollapseKey()] = paths;
     }
 
     private void RestoreCollapsedPathsOrApplyDefault()
     {
         if (_activePipelineTab is null) return;
-        var hasMemory = _collapsedPathsByTab.TryGetValue(_activePipelineTab.Kind, out var paths);
+        var hasMemory = _collapsedPathsByTab.TryGetValue(ActiveCollapseKey(), out var paths);
         Walk(Steps, "", (node, path) =>
         {
             // Closed is the normal first-visit state.  Afterwards the exact
@@ -167,6 +204,13 @@ public partial class MainViewModel
            || node.Type is "forLoop" or "randomPackage" or "parallelGroup"
            || (node.Type is "findImage" or "waitForSound" or "waitForLight"
                && PropEx.GetBool(node.Props, "insertIfElse"));
+
+    private (PipelineMacroBank Bank, PipelineKind Kind) ActiveCollapseKey()
+        => (_activePipelineTab is not null
+            && PipelineWorkspace.IsSharedRoute(_activePipelineTab.Kind)
+                ? PipelineMacroBank.Day
+                : _pipelineBank,
+            _activePipelineTab?.Kind ?? PipelineKind.Desktop);
 
     private static void Walk(IEnumerable<StepNode> nodes, string prefix,
         Action<StepNode, string> visitor)
@@ -189,7 +233,9 @@ public partial class MainViewModel
     }
 
     private string PipelineCounts()
-        => string.Join(", ", _pipelineWorkspace.Tabs.Select(tab =>
+        => "Day: " + string.Join(", ", _pipelineWorkspace.Tabs.Select(tab =>
+            $"{tab.Kind}={{roots:{tab.Steps.Count},total:{CountAll(tab.Steps)}}}"))
+           + " | Night: " + string.Join(", ", _pipelineWorkspace.NightTabs.Select(tab =>
             $"{tab.Kind}={{roots:{tab.Steps.Count},total:{CountAll(tab.Steps)}}}"));
 
     [RelayCommand]
@@ -198,6 +244,7 @@ public partial class MainViewModel
         if (!ConfirmDiscard()) return;
         InitializePipelineTabs();
         _pipelineWorkspace = new PipelineWorkspace();
+        _pipelineBank = PipelineMacroBank.Day;
         CaptureProjectLightProfiles();
         _collapsedPathsByTab.Clear();
         _pipelineWorkspace.EnsureDcDefaults();
@@ -206,6 +253,7 @@ public partial class MainViewModel
         _dirty = false;
         LoadActivePipeline();
         OnPropertyChanged(nameof(PipelineTabs));
+        OnPropertyChanged(nameof(ActivePipelineBank));
         OnPropertyChanged(nameof(ActivePipelineTab));
         OnPropertyChanged(nameof(ActivePipelineTitle));
         OnPropertyChanged(nameof(IsLaunchPipeline));
@@ -241,14 +289,16 @@ public partial class MainViewModel
                 _pipelineWorkspace = PipelineWorkspace.FromLegacy(legacySteps, targetKind);
                 _pipelineWorkspace.LightStateProfiles = legacyLightProfiles;
             }
+            _pipelineBank = PipelineMacroBank.Day;
             ApplyProjectLightProfiles();
             _collapsedPathsByTab.Clear();
             _activePipelineTab = _pipelineWorkspace[targetKind];
             _currentFile = dialog.FileName;
             _dirty = false;
             LoadActivePipeline();
-            foreach (var tab in _pipelineWorkspace.Tabs) tab.IsDirty = false;
+            foreach (var tab in _pipelineWorkspace.AllTabs()) tab.IsDirty = false;
             OnPropertyChanged(nameof(PipelineTabs));
+            OnPropertyChanged(nameof(ActivePipelineBank));
             OnPropertyChanged(nameof(ActivePipelineTab));
             OnPropertyChanged(nameof(ActivePipelineTitle));
             OnPropertyChanged(nameof(IsLaunchPipeline));
@@ -310,7 +360,7 @@ public partial class MainViewModel
             File.WriteAllText(path!, PipelineWorkspaceSerializer.Serialize(_pipelineWorkspace));
             _currentFile = path;
             _dirty = false;
-            foreach (var tab in _pipelineWorkspace.Tabs) tab.IsDirty = false;
+            foreach (var tab in _pipelineWorkspace.AllTabs()) tab.IsDirty = false;
             UpdateFileText();
             Log("pipeline workspace saved: " + path + " — " + PipelineCounts());
         }

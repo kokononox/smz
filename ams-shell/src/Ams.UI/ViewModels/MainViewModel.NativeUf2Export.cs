@@ -10,6 +10,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ExportNativeUf2()
     {
+        if (StopExportUntilBanksSupported()) return;
         var templateDialog = new Microsoft.Win32.OpenFileDialog
         {
             Filter = "Native ABVM UF2 template (*.uf2)|*.uf2",

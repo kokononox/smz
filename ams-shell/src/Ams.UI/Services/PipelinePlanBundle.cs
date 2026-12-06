@@ -24,6 +24,11 @@ public static class PipelinePlanBundle
     public static IReadOnlyList<string> Export(string planPath, PipelineWorkspace workspace,
         AppSettings settings, int screenW, int screenH, string sourceName, string machine)
     {
+        if (workspace.NightTabs.Any(tab => tab.Steps.Count > 0))
+            throw new PlanExporter.PlanBlockedException(new[]
+            {
+                "خروجی فعلی هنوز بانک Night را اجرا نمی‌کند؛ هیچ مسیر شبانه‌ای صادر نشد."
+            });
         ValidateRecoveryCalls(workspace);
         ValidateSoundCalibrationIds(workspace);
         workspace.EnsureDcDefaults();
