@@ -12,7 +12,9 @@ already-confirmed active profile, rejects unstable windows, and defers atomic
 Flash persistence until Guard stops. A shared Guard fix clears the rejected
 Game latch so later observations can be evaluated again. Host tests pass, and
 workflow run [47634948491](https://github.com/kokononox/smz/actions/runs/47634948491)
-passed both Windows and Pico jobs.
+passed both Windows and Pico jobs. Phase 4 is now implemented, and run
+[47636268902](https://github.com/kokononox/smz/actions/runs/47636268902) passed
+both Windows and Pico jobs.
 
 Manual physical calibration of all three LDRs, project-specific Windows/UF2
 packaging, and board acceptance remain open. The Status-tab shift-check
@@ -111,7 +113,7 @@ the nine positions still require measurement on the actual Pico and LDRs.
   unstable. Changes remain in RAM until Guard stops, then persist atomically.
   The common Guard no longer latches a rejected `game-not-expected` observation
   as an active scene. Host regression tests cover both fixes.
-- **Phase 4 — shift check (implemented; CI validation pending):** the Status
+- **Phase 4 — shift check (implemented; CI passed on Windows and Pico):** the Status
   tab exposes an enable/disable control that defaults ON for new workspaces.
   Older `.amsj` files without shift settings and legacy single-script imports
   stay OFF to preserve prior behavior. The UI explains the Desktop/Startup
