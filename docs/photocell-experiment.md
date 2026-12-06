@@ -24,9 +24,14 @@ Workflow artifacts are experimental smoke builds, not a final project-specific
 three-photocell release. Verify GP28/27/26 wiring and behavior on the actual
 Pico before deployment. The Persian work order in
 [`docs/dual-bh1750-work-order-fa.md`](dual-bh1750-work-order-fa.md) is the
-upgrade ledger. The physical day/night selector interlock is now implemented
-as Phase 5; separate day/night calibration banks and macro bundles remain
-pending.
+upgrade ledger. The physical day/night selector interlock is Phase 5 and is implemented in
+commit `2eade21`; workflow run [47647837091](https://github.com/kokononox/smz/actions/runs/47647837091)
+passed on Windows and Pico. Physical wiring/behavior on the board remains
+unverified. Phase 6 is authorized: all operational routes will have independent
+day/night macro bundles, while schedule, identity, Startup, and
+`SwitchToDay`/`SwitchToNight` remain shared. Existing calibration migrates to
+the Day bank; Night starts uncalibrated, with no cross-bank fallback. Phase 6
+implementation and tests have not yet been completed.
 
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
