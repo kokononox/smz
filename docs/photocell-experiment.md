@@ -6,13 +6,13 @@ The completion work is tracked on `feat/three-photocell-completion`. Profile
 fields, three-channel Studio export/sync, Flash v13 migration, and the v9
 two-of-three runtime vote are implemented. Workflow run
 [47589647726](https://github.com/kokononox/smz/actions/runs/47589647726)
-passed before the current recovery/Game changes. Phase 3 is now implemented
-locally: supervised five-second recovery updates only ambiguous inputs in the
+passed before the current recovery/Game changes. Phase 3 is now implemented:
+supervised five-second recovery updates only ambiguous inputs in the
 already-confirmed active profile, rejects unstable windows, and defers atomic
 Flash persistence until Guard stops. A shared Guard fix clears the rejected
-Game latch so later observations can be evaluated again. Host contracts,
-including the Game regression and recovery success/failure cases, currently
-pass; the latest edits still need CI validation.
+Game latch so later observations can be evaluated again. Host tests pass, and
+workflow run [47634948491](https://github.com/kokononox/smz/actions/runs/47634948491)
+passed both Windows and Pico jobs.
 
 Manual physical calibration of all three LDRs, the shift-check control,
 project-specific Windows/UF2 packaging, and board acceptance remain open.
@@ -102,7 +102,7 @@ the nine positions still require measurement on the actual Pico and LDRs.
   atomically. Runtime uses a two-of-three vote only to resolve candidates
   already admitted by the BH1750 pair. Manual three-channel calibration and
   on-board acceptance remain open.
-- **Phase 3 — adjudication and recovery (implemented locally; CI/board
+- **Phase 3 — adjudication and recovery (implemented; CI passed, board
   validation pending):** supervised five-second recovery repairs only
   out-of-range inputs for the confirmed active profile, requires fresh aligned
   readings and stable samples, and rejects the whole update if any target is
