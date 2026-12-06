@@ -79,12 +79,12 @@ class ScheduleTests(unittest.TestCase):
    d=pathlib.Path(t);main=(ROOT/'firmware/abvm/pico/main.c').read_text()
    # Anchor on the definition, not the bare name: a forward declaration of the same
    # name sits far above this slice.
-   adapter=main[main.index('static void fail_shift_check(uint32_t now,const char *reason) {'):main.index('static void service_game_buffs(')]
+   adapter=main[main.index('static void service_physical_shift_mode(uint32_t now) {'):main.index('static void service_game_buffs(')]
    c=d/'adapter.c';c.write_text((ROOT/'firmware/abvm/tests/shift_schedule_adapter_smoke.c').read_text().replace('/* PRODUCTION_ADAPTER */',adapter))
    exe=self.build(d,c,[ROOT/'firmware/abvm/src/abvm_vm.c',ROOT/'firmware/abvm/pico/hid_keyboard.c',ROOT/'firmware/abvm/pico/shift_identity_runtime.c',ROOT/'firmware/abvm/pico/shift_mode_runtime.c'],[ROOT/'firmware/abvm/tests/pico_stub'])
-   data=source();data['pipelines']['Desktop']=data['pipelines']['Desktop'][:1]+[{'Type':'typeText','Props':{'text':'Q','hmin':10,'hmax':10},'Children':[]}]
+   data=source();data['pipelines']['Desktop']=data['pipelines']['Desktop'][:1]+[{'Type':'delay','Props':{'minMs':1500,'maxMs':1500},'Children':[]},{'Type':'typeText','Props':{'text':'Q','hmin':10,'hmax':10},'Children':[]}]
    p=d/'p.abp';p.write_bytes(abvm.Compiler().compile_amsj(data,ROUTES).image)
-   for mode in range(9):subprocess.run([str(exe),str(p),str(mode)],check=True)
+   for mode in range(11):subprocess.run([str(exe),str(p),str(mode)],check=True)
  def test_old_identity_template_cannot_run_schedule(self):
   sys.path.insert(0,str(ROOT/'firmware/abvm/tests'));from test_abvm_uf2 import make_uf2
   from abvm_uf2 import inject,Uf2Error

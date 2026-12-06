@@ -169,6 +169,7 @@ static uint32_t game_fishing_elapsed, game_age_at, buff_status_at, buff_generati
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
+static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
 
@@ -219,6 +220,7 @@ static void led_flash(uint32_t now,uint32_t hold_ms);
 static void led_set_dim(uint16_t level);
 static void led_set_work(uint16_t level);
 static void fail_shift_check(uint32_t now,const char *reason);
+static bool begin_physical_shift_recheck(uint32_t now);
 /* The clock request.  A board that lost power owns no wall clock and can never arm
  * a window, and the only source of one is the host software that answers the shift
  * handshake.  That software is already launched by a pinned taskbar program --
@@ -958,6 +960,7 @@ static void release_all_actors(uint32_t now) {
     ui_buzzer_reply_pending=false;ui_buzzer_sequence_reply=false;
 }
 static void start_control(uint32_t now) {
+    shift_mode_interlock_latched=false;shift_recheck_only=false;shift_interlock_cycle_held=false;
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;shift_key_inflight=false;
     if(!calibration_store_shift_clear()){printf("ERR|SHIFT|nvm-reset\n");return;}
@@ -991,6 +994,7 @@ static void start_control(uint32_t now) {
     } else printf("ERR|CONTROL|start\n");
 }
 static void stop_control(uint32_t now) {
+    shift_mode_interlock_latched=false;shift_recheck_only=false;shift_interlock_cycle_held=false;
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;
     operator_stopped_since_boot=true;
@@ -1005,6 +1009,11 @@ static void stop_control(uint32_t now) {
     printf("OK|GUARD|OFF\n"); buzzer_play(BUZZER_CUE_STOP, now);
 }
 static void toggle_pause(uint32_t now) {
+    if(shift_mode_interlock_latched) {
+        if(!begin_physical_shift_recheck(now))
+            printf("CONTROL|resume-blocked|reason=shift-mode-interlock\n");
+        return;
+    }
     if (guard_runtime_running()) {
         if (guard_runtime_paused()) {
             bool watchdog=guard_runtime_watchdog_tripped();
@@ -1654,6 +1663,10 @@ static void execute_command(char *line, uint32_t now) {
         else printf("ERR|CONTROL|pause\n");
     }
     else if (!strcmp(line, "RESUME")) {
+        if(shift_mode_interlock_latched) {
+            printf("ERR|SHIFT|mode-interlock|action=close-console-and-press-resume\n");
+            return;
+        }
         bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
         bool guard_ok = !guard_runtime_running() || guard_runtime_resume();
         if (vm_ok && guard_ok) { printf("CONTROL|resume|guard=%u\n", guard_runtime_running()); buzzer_play(BUZZER_CUE_RESUME, now); }
@@ -2203,18 +2216,59 @@ static void service_physical_shift_mode(uint32_t now) {
         ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
         printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
                mode==SHIFT_NIGHT?"night":"day");
+        if(vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
+           shift_identity.phase==SHIFT_OK&&shift_identity.schedule_enabled) {
+            ShiftKind expected=shift_identity_expected(&shift_identity);
+            if(expected!=SHIFT_GLOBAL&&mode!=expected) {
+                shift_mode_interlock_latched=true;
+                printf("ERR|SHIFT|mode-mismatch|expected=%s|physical=%s|phase=active\n",
+                       expected==SHIFT_DAY?"day":"night",
+                       mode==SHIFT_DAY?"day":"night");
+                fail_shift_check(now,"physical-mode-mismatch-active");
+            }
+        }
     }
+}
+static bool begin_physical_shift_recheck(uint32_t now) {
+    if(!shift_mode_interlock_latched||vm.status!=ABVM_STATUS_PAUSED)return false;
+    if(tud_cdc_connected()) {
+        printf("ERR|SHIFT|mode-recheck|reason=serial-port-open|action=close-console\n");
+        return false;
+    }
+    ShiftKind expected=shift_identity_expected(&shift_identity);
+    ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+    if(expected==SHIFT_GLOBAL||physical!=expected) {
+        printf("ERR|SHIFT|mode-recheck|reason=mode-mismatch|expected=%s|physical=%s\n",
+               expected==SHIFT_DAY?"day":expected==SHIFT_NIGHT?"night":"none",
+               physical==SHIFT_DAY?"day":physical==SHIFT_NIGHT?"night":"unstable");
+        buzzer_watchdog_alarm_start(now);
+        return false;
+    }
+    shift_recheck_only=true;
+    shift_checkpoint=true;
+    shift_key_inflight=false;
+    shift_failure_paused=false;
+    shift_launch_pending=true;
+    shift_cue_started=false;
+    shift_identity_begin(&shift_identity,now);
+    hid_keyboard_set_shift(0u);
+    printf("EVT|SHIFT|mode-recheck|state=checking\n");
+    return true;
 }
 static void fail_shift_check(uint32_t now,const char *reason) {
     release_all_actors(now);
     shift_identity_cancel(&shift_identity);shift_failure_paused=true;hid_keyboard_set_shift(0u);
     (void)abvm_pause(&vm,now);
-    if(guard_runtime_running())(void)guard_runtime_pause();
+    if(guard_runtime_running()&&!shift_mode_interlock_latched)
+        (void)guard_runtime_pause();
+    if(shift_mode_interlock_latched&&!cycle_runtime_held())
+        shift_interlock_cycle_held=true;
     cycle_runtime_hold(now);
     buzzer_watchdog_alarm_start(now);
     printf("ERR|SHIFT|reason=%s|action=paused|resume=recheck\n",reason);
 }
 static void launch_shift_check(uint32_t now) {
+    shift_recheck_only=false;
     shift_identity_begin(&shift_identity,now);hid_keyboard_set_shift(0u);
     shift_launch_pending=true;shift_cue_started=false;shift_failure_paused=false;
     if(tud_cdc_connected())fail_shift_check(now,"serial-port-already-open");
@@ -2231,12 +2285,16 @@ static void service_shift_check(uint32_t now) {
         if(shift_checkpoint){shift_checkpoint=false;shift_identity_forget(&shift_identity);}
     }
     if(vm.status==ABVM_STATUS_STOPPED||vm.status==ABVM_STATUS_FAULT) {
-        shift_checkpoint=false;shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);return;
+        shift_checkpoint=false;shift_recheck_only=false;shift_mode_interlock_latched=false;
+        shift_interlock_cycle_held=false;
+        shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);return;
     }
-    if(!shift_checkpoint||vm.status!=ABVM_STATUS_RUNNING||vm.pending_release)return;
+    bool paused_recheck=shift_recheck_only&&vm.status==ABVM_STATUS_PAUSED;
+    if(!shift_checkpoint||
+       (vm.status!=ABVM_STATUS_RUNNING&&!paused_recheck)||vm.pending_release)return;
     if(shift_identity.phase==SHIFT_FAILED) {
         if(!shift_failure_paused)fail_shift_check(now,shift_identity.reason?shift_identity.reason:"failed");
-        else { buzzer_watchdog_alarm_stop();launch_shift_check(now); }
+        else if(!shift_recheck_only) { buzzer_watchdog_alarm_stop();launch_shift_check(now); }
         return;
     }
     if(shift_launch_pending&&!hid_keyboard_locked()&&!arm_uart_mouse_busy()) {
@@ -2261,6 +2319,8 @@ static void service_shift_check(uint32_t now) {
                 if(!cycle_runtime_begin_shift(route,(uint8_t)expected,shift_identity.max_attempts,now)){
                     fail_shift_check(now,"switch-marker-write");return;
                 }
+                shift_recheck_only=false;shift_mode_interlock_latched=false;
+                shift_interlock_cycle_held=false;
                 shift_checkpoint=false;guard_runtime_stop();abvm_stop(&vm,now);release_all_actors(now);
                 hid_keyboard_discard_completion();arm_uart_mouse_discard_completion();
                 hid_keyboard_set_shift(0u);shift_identity_forget(&shift_identity);
@@ -2312,6 +2372,26 @@ static void service_shift_check(uint32_t now) {
             printf("EVT|SHIFT|state=verified|shift=%s|bridge=closed\n",day?"day":"night");
         }
         if((int32_t)(now-shift_cue_until)>=0) {
+            if(shift_recheck_only) {
+                ShiftKind required=shift_identity_expected(&shift_identity);
+                ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+                if(required==SHIFT_GLOBAL||physical!=required) {
+                    fail_shift_check(now,"physical-mode-changed-during-recheck");
+                    return;
+                }
+                if(!abvm_resume(&vm,now)) {
+                    fail_shift_check(now,"mode-recheck-resume");
+                    return;
+                }
+                if(shift_interlock_cycle_held)cycle_runtime_continue(now);
+                shift_interlock_cycle_held=false;
+                shift_checkpoint=false;shift_recheck_only=false;
+                shift_mode_interlock_latched=false;shift_failure_paused=false;
+                buzzer_watchdog_alarm_stop();
+                printf("EVT|SHIFT|mode-recheck|state=verified|shift=%s\n",
+                       shift_identity.selected==SHIFT_DAY?"day":"night");
+                return;
+            }
             shift_checkpoint=false;
             if(!abvm_complete_action(&vm,shift_lane,now)) {
                 printf("ERR|SHIFT|checkpoint-completion\n");abvm_stop(&vm,now);

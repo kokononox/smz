@@ -20,7 +20,13 @@ static inline void gpio_set_dir(uint pin, bool out) {
     (void)pin; (void)out;
 }
 static inline void gpio_pull_up(uint pin) { (void)pin; }
-static inline bool gpio_get(uint pin) { (void)pin; return true; }
+static inline bool gpio_get(uint pin) {
+#ifdef TEST_GPIO0_INPUT
+    extern bool test_gpio0_high;
+    if (pin == 0u) return test_gpio0_high;
+#endif
+    (void)pin; return true;
+}
 static inline void sleep_ms(uint32_t value) { (void)value; }
 static inline int getchar_timeout_us(uint32_t value) {
     (void)value; return PICO_ERROR_TIMEOUT;
