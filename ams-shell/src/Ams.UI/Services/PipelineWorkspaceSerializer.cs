@@ -23,6 +23,7 @@ public static class PipelineWorkspaceSerializer
         public string nightWindowsUser { get; set; } = "";
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<LightStateProfile>? lightStateProfiles { get; set; }
+        public int photocellDisconnectThresholdAdc { get; set; } = 40;
     }
 
     private static readonly JsonSerializerOptions Options = new()
@@ -36,6 +37,8 @@ public static class PipelineWorkspaceSerializer
     public static string Serialize(PipelineWorkspace workspace)
     {
         workspace.EnsureDcDefaults();
+        if (workspace.PhotocellDisconnectThresholdAdc is < 0 or > 4095)
+            throw new InvalidDataException("آستانهٔ قطع فوتوسل باید بین ۰ تا ۴۰۹۵ باشد.");
         workspace.ShiftSchedule.Validate();
         foreach(var tab in workspace.AllTabs())ShiftTextValidation.ValidateTree(tab.Steps);
         List<LightStateProfile>? lightProfiles = null;
@@ -62,6 +65,7 @@ public static class PipelineWorkspaceSerializer
             dayWindowsUser = (workspace.DayWindowsUser ?? "").Trim(),
             nightWindowsUser = (workspace.NightWindowsUser ?? "").Trim(),
             lightStateProfiles = lightProfiles,
+            photocellDisconnectThresholdAdc = workspace.PhotocellDisconnectThresholdAdc,
         };
         foreach (var tab in workspace.Tabs)
         {
@@ -144,6 +148,15 @@ public static class PipelineWorkspaceSerializer
         }
 
         var workspace = new PipelineWorkspace();
+        if (TryGetPropertyIgnoreCase(root, "photocellDisconnectThresholdAdc", out var photocellThreshold)
+            && photocellThreshold.ValueKind != JsonValueKind.Null)
+        {
+            if (photocellThreshold.ValueKind != JsonValueKind.Number
+                || !photocellThreshold.TryGetInt32(out var threshold)
+                || threshold is < 0 or > 4095)
+                throw new InvalidDataException("آستانهٔ قطع فوتوسل باید عددی بین ۰ تا ۴۰۹۵ باشد.");
+            workspace.PhotocellDisconnectThresholdAdc = threshold;
+        }
         workspace.DayWindowsUser = ReadOptionalUsername(root, "dayWindowsUser");
         if (TryGetPropertyIgnoreCase(root, "lightStateProfiles", out var lightProfilesValue)
             && lightProfilesValue.ValueKind != JsonValueKind.Null)

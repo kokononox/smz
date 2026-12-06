@@ -244,6 +244,7 @@ public partial class MainViewModel
         if (!ConfirmDiscard()) return;
         InitializePipelineTabs();
         _pipelineWorkspace = new PipelineWorkspace();
+        OnPropertyChanged(nameof(PhotocellDisconnectThresholdAdc));
         _pipelineBank = PipelineMacroBank.Day;
         CaptureProjectLightProfiles();
         _collapsedPathsByTab.Clear();
@@ -290,6 +291,7 @@ public partial class MainViewModel
                 _pipelineWorkspace.LightStateProfiles = legacyLightProfiles;
             }
             _pipelineBank = PipelineMacroBank.Day;
+            OnPropertyChanged(nameof(PhotocellDisconnectThresholdAdc));
             ApplyProjectLightProfiles();
             _collapsedPathsByTab.Clear();
             _activePipelineTab = _pipelineWorkspace[targetKind];

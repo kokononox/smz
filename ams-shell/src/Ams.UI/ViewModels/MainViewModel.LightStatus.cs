@@ -67,6 +67,9 @@ public partial class MainViewModel
         {
             if (!SetProperty(ref _isLightWatchRunning, value)) return;
             OnPropertyChanged(nameof(LightWatchButtonText));
+#if PHOTOCELL_EXPERIMENT
+            NotifyPhotocellThresholdPreviewChanged();
+#endif
         }
     }
 
@@ -460,6 +463,7 @@ public partial class MainViewModel
                 Photocell3StatusDisplay = "فریمور PHOTO? را پشتیبانی نمی‌کند";
                 break;
         }
+        NotifyPhotocellThresholdPreviewChanged();
     }
 #endif
 

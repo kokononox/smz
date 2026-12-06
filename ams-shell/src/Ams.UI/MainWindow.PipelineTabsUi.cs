@@ -315,9 +315,9 @@ internal static class PipelineTabsUiBootstrap
         var sensor1 = Card("سنسور ۱ · 0x23", Bound(nameof(MainViewModel.CurrentLuxDisplay), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensorStatus), 12), Bound(nameof(MainViewModel.LightSensor1SampleAgeDisplay), 11));
         var sensor2 = Card("سنسور ۲ · 0x5C", Bound(nameof(MainViewModel.CurrentLux2Display), 31, FontWeights.Bold), Bound(nameof(MainViewModel.LightSensor2StatusDisplay), 12), Bound(nameof(MainViewModel.LightSensor2SampleAgeDisplay), 11));
 #if PHOTOCELL_EXPERIMENT
-        var photocell = Card("فوتوسل · GP28", Bound(nameof(MainViewModel.PhotocellAdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.PhotocellVoltageDisplay), 15), Bound(nameof(MainViewModel.PhotocellStatusDisplay), 11), Bound(nameof(MainViewModel.PhotocellAgeDisplay), 10));
-        var photocell2 = Card("فوتوسل ۲ · GP27", Bound(nameof(MainViewModel.Photocell2AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell2VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell2StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell2AgeDisplay), 10));
-        var photocell3 = Card("فوتوسل ۳ · GP26", Bound(nameof(MainViewModel.Photocell3AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell3VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell3StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell3AgeDisplay), 10));
+        var photocell = Card("فوتوسل · GP28", Bound(nameof(MainViewModel.PhotocellAdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.PhotocellVoltageDisplay), 15), Bound(nameof(MainViewModel.PhotocellStatusDisplay), 11), Bound(nameof(MainViewModel.PhotocellAgeDisplay), 10), Bound(nameof(MainViewModel.PhotocellPresencePreview1), 11));
+        var photocell2 = Card("فوتوسل ۲ · GP27", Bound(nameof(MainViewModel.Photocell2AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell2VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell2StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell2AgeDisplay), 10), Bound(nameof(MainViewModel.PhotocellPresencePreview2), 11));
+        var photocell3 = Card("فوتوسل ۳ · GP26", Bound(nameof(MainViewModel.Photocell3AdcDisplay), 27, FontWeights.Bold), Bound(nameof(MainViewModel.Photocell3VoltageDisplay), 15), Bound(nameof(MainViewModel.Photocell3StatusDisplay), 11), Bound(nameof(MainViewModel.Photocell3AgeDisplay), 10), Bound(nameof(MainViewModel.PhotocellPresencePreview3), 11));
 #endif
         Grid.SetColumn(connection, 0); Grid.SetColumn(freshness, 1); Grid.SetColumn(sensor1, 2); Grid.SetColumn(sensor2, 3);
         summary.Children.Add(connection); summary.Children.Add(freshness); summary.Children.Add(sensor1); summary.Children.Add(sensor2);
@@ -352,6 +352,35 @@ internal static class PipelineTabsUiBootstrap
         controlRow.Children.Add(new TextBlock { Text = "میلی‌ثانیه", Foreground = Brush("#AAB3C2"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
         controls.Child = controlRow;
         body.Children.Add(controls);
+#if PHOTOCELL_EXPERIMENT
+        var thresholdCard = new Border
+        {
+            Background = Brush("#22262D"), BorderBrush = Brush("#343B46"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 12),
+        };
+        var thresholdBody = new StackPanel();
+        thresholdBody.Children.Add(new TextBlock
+        {
+            Text = "آستانهٔ آزمایشی تشخیص قطع فتوسل (شمارش ADC، ۰ تا ۴۰۹۵)",
+            Foreground = Brush("#F5F7FA"), FontSize = 14, FontWeight = FontWeights.SemiBold,
+        });
+        var thresholdRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 4) };
+        thresholdRow.Children.Add(new TextBlock { Text = "آستانه:", Foreground = Brush("#D9DEE7"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var thresholdInput = new TextBox { Width = 96, Padding = new Thickness(7), FlowDirection = FlowDirection.LeftToRight,
+            Background = Brush("#181B20"), Foreground = Brush("#F5F7FA"), BorderBrush = Brush("#444A55"),
+            HorizontalContentAlignment = HorizontalAlignment.Center };
+        thresholdInput.SetBinding(TextBox.TextProperty, new Binding(nameof(MainViewModel.PhotocellDisconnectThresholdAdc))
+        { Source = vm, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus, ValidatesOnExceptions = true });
+        thresholdRow.Children.Add(thresholdInput);
+        thresholdBody.Children.Add(thresholdRow);
+        thresholdBody.Children.Add(new TextBlock
+        {
+            Text = "۴۰ مقدار شروع است. تغییر این عدد در این فاز فقط وضعیت تشخیصی را نشان می‌دهد؛ هنوز آلارم یا توقف ماکرو را فعال نمی‌کند. پروژه را ذخیره کنید تا مقدار باقی بماند.",
+            Foreground = Brush("#AAB3C2"), FontSize = 12, TextWrapping = TextWrapping.Wrap,
+        });
+        thresholdCard.Child = thresholdBody;
+        body.Children.Add(thresholdCard);
+#endif
 
         var capture = new Border
         {

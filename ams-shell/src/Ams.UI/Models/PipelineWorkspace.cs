@@ -93,6 +93,8 @@ public sealed class PipelineWorkspace
     /// document which should continue using the app's existing profile defaults.
     /// </summary>
     public List<LightStateProfile>? LightStateProfiles { get; set; }
+    /// <summary>ADC cutoff used by photocell disconnect diagnostics; 0..4095.</summary>
+    public int PhotocellDisconnectThresholdAdc { get; set; } = 40;
     public int GameMouseFatigueMinutes { get; set; } = 135;
     public ShiftScheduleSettings ShiftSchedule { get; set; } = new();
     public string DayWindowsUser { get; set; } = "";
