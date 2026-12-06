@@ -35,6 +35,10 @@ bool photocell_sensor_latest_second(uint16_t *adc_raw,uint32_t *millivolts,
                                     uint32_t *age_ms,uint32_t now){
     (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;return false;
 }
+bool photocell_sensor_latest_third(uint16_t *adc_raw,uint32_t *millivolts,
+                                   uint32_t *age_ms,uint32_t now){
+    (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;return false;
+}
 
 static int require(int condition,const char *message){
     if(!condition)fprintf(stderr,"Restart-to-Game smoke failure: %s\n",message);

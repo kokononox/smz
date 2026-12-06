@@ -37,6 +37,10 @@ bool photocell_sensor_latest_second(uint16_t *adc_raw,uint32_t *millivolts,
     *adc_raw=photocell2_sample;*millivolts=0u;*age_ms=photocell2_age;
     return true;
 }
+bool photocell_sensor_latest_third(uint16_t *adc_raw,uint32_t *millivolts,
+                                   uint32_t *age_ms,uint32_t now) {
+    (void)adc_raw;(void)millivolts;(void)age_ms;(void)now;return false;
+}
 
 static int require(bool condition,const char *message) {
     if(!condition)fprintf(stderr,"ABVM photocell Guard failure: %s\n",message);

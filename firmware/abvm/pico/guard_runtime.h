@@ -48,6 +48,11 @@ void guard_runtime_observe_pair_with_photocells(AbvmVm *vm,
     uint32_t lux1_tenths, uint32_t lux2_tenths,
     bool photocell1_valid, uint16_t photocell1_adc,
     bool photocell2_valid, uint16_t photocell2_adc, uint32_t now);
+void guard_runtime_observe_pair_with_triple_photocells(AbvmVm *vm,
+    uint32_t lux1_tenths, uint32_t lux2_tenths,
+    bool photocell1_valid, uint16_t photocell1_adc,
+    bool photocell2_valid, uint16_t photocell2_adc,
+    bool photocell3_valid, uint16_t photocell3_adc, uint32_t now);
 bool guard_runtime_route_complete(AbvmVm *vm, uint16_t route_id, uint32_t now);
 bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);

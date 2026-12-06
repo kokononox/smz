@@ -202,7 +202,7 @@ class DualGuardFormatTest(unittest.TestCase):
         self.assertTrue(abvm.Verifier.verify(
             abvm.Compiler().compile_amsj(dual_partial_source(), ROUTES).image))
 
-    def test_v9_runtime_reads_all_three_photocell_calibrations(self):
+    def test_v9_runtime_reads_and_votes_with_three_photocells(self):
         cc = shutil.which("cc") or shutil.which("gcc")
         if not cc:
             self.skipTest("host C compiler is unavailable")
