@@ -34,6 +34,12 @@ def compile_program(startup_key="C"):
         profile["photocellAdcCenter"] = 0
         profile["photocellAdcTolerance"] = 150
         profile["photocellAdcCalibrated"] = False
+        profile["photocell2AdcCenter"] = 0
+        profile["photocell2AdcTolerance"] = 150
+        profile["photocell2AdcCalibrated"] = False
+        profile["photocell3AdcCenter"] = 0
+        profile["photocell3AdcTolerance"] = 150
+        profile["photocell3AdcCalibrated"] = False
     source["pipelineVersion"] = 16
     source["pipelines"] = {
         name: copy.deepcopy(original.get(name, [])) for name in SHARED
@@ -134,13 +140,15 @@ class NativeRuntimePackageTests(unittest.TestCase):
             "day_route_count": 12,
             "night_route_count": 12,
             "shared_route_count": 4,
+            "photocell_descriptor_version": 9,
         })
         legacy = abvm.Compiler().compile_amsj(
             json.loads(
                 (ROOT / "firmware/abvm/tests/abvm_guard_smoke.amsj").read_text()),
             ROUTES,
         ).image
-        with self.assertRaisesRegex(packager.PackageError, "route inventory mismatch"):
+        with self.assertRaisesRegex(
+            packager.PackageError, "three-photocell calibration descriptor"):
             packager.verify_bank_program(legacy)
 
     def test_packages_flat_30_with_program_and_firmware_hash_parity(self):

@@ -49,6 +49,13 @@ def verify_bank_program(program: bytes) -> tuple[abvm.Image, dict[str, Any]]:
     required_flags = abvm.FLAG_HAS_GUARD | abvm.FLAG_HAS_CYCLE
     if image.flags & required_flags != required_flags:
         raise PackageError("batch ABP must include Native Guard and Native Cycle")
+    guard_descriptors = [
+        payload for kind, _, payload in image.constants
+        if kind == abvm.CONST_GUARD
+    ]
+    if len(guard_descriptors) != 1 or guard_descriptors[0][0] != 9:
+        raise PackageError(
+            "batch ABP must include the v9 three-photocell calibration descriptor")
 
     expected_names = (
         abvm.PIPELINE_OPERATIONAL_ROUTES
@@ -87,6 +94,7 @@ def verify_bank_program(program: bytes) -> tuple[abvm.Image, dict[str, Any]]:
         "day_route_count": len(abvm.PIPELINE_OPERATIONAL_ROUTES),
         "night_route_count": len(abvm.PIPELINE_OPERATIONAL_ROUTES),
         "shared_route_count": len(abvm.PIPELINE_SHARED_ROUTES),
+        "photocell_descriptor_version": 9,
     }
     return image, summary
 
@@ -220,12 +228,14 @@ def package_batch(batch_path: Path, program_path: Path, build_root: Path,
     shutil.copy2(program_path, out / program_name)
     (out / "EXPERIMENT-README.txt").write_text(
         "Experimental smoke firmware only — not a project-ready release.\n\n"
-        "This batch embeds the same verified pipeline-v16 ABP in 30 distinct "
-        "personalized Pico UF2 images. Day and Night routes are explicit; shared "
-        "routes remain common. The macro content is a repository smoke project, "
-        "not a user's saved project. Do not flash as a production replacement. "
-        "Export the actual project from Classroom Studio and perform physical "
-        "calibration and board acceptance before deployment.\n",
+        "This batch embeds the same verified pipeline-v16 ABP and v9 three-"
+        "photocell calibration descriptor in 30 distinct personalized Pico UF2 "
+        "images. Day and Night routes are explicit; shared routes remain common. "
+        "All three photocell centers are uncalibrated placeholders. The macro "
+        "content is a repository smoke project, not a user's saved project. Do "
+        "not flash as a production replacement. Export the actual project from "
+        "Classroom Studio, run physical calibration, and complete board "
+        "acceptance before deployment.\n",
         encoding="utf-8",
         newline="\n",
     )

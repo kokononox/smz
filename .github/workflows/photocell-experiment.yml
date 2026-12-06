@@ -139,9 +139,17 @@ jobs:
           guard = source["nativeGuard"]
           for profile in guard["profiles"]:
               profile.setdefault("dualSensorCalibrated", True)
+              # Calibration centers are intentionally unclaimed placeholders;
+              # the physical calibration controls establish real values on-device.
               profile["photocellAdcCenter"] = 0
               profile["photocellAdcTolerance"] = 150
               profile["photocellAdcCalibrated"] = False
+              profile["photocell2AdcCenter"] = 0
+              profile["photocell2AdcTolerance"] = 150
+              profile["photocell2AdcCalibrated"] = False
+              profile["photocell3AdcCenter"] = 0
+              profile["photocell3AdcTolerance"] = 150
+              profile["photocell3AdcCalibrated"] = False
           source["pipelineVersion"] = 16
           source["pipelines"] = {
               name: copy.deepcopy(pipelines.get(name, [])) for name in shared
