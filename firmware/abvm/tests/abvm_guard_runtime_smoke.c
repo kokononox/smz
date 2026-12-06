@@ -511,6 +511,14 @@ int main(int argc, char **argv) {
                  event.type==GUARD_EVENT_DENIED &&
                  event.reason && !strcmp(event.reason,"game-not-expected"),
                  "Game is ordered before operator acknowledgement")) return 1;
+    if (!require(guard_runtime_active_profile()==0u,
+                 "rejected Game is not latched as active")) return 1;
+    guard_runtime_observe(&vm,5000u,82600u);
+    guard_runtime_observe(&vm,5000u,82700u);
+    if (!require(guard_runtime_take_event(&event) &&
+                 event.type==GUARD_EVENT_DENIED &&
+                 event.reason && !strcmp(event.reason,"game-not-expected"),
+                 "same Game scene is re-evaluated after rejection")) return 1;
     guard_runtime_service(&vm,142300u);
     if (!require(guard_runtime_take_event(&event) &&
                  event.type==GUARD_EVENT_WATCHDOG_TRIPPED &&

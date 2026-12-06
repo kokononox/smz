@@ -80,6 +80,8 @@ uint8_t guard_runtime_unique_primary_profile(uint32_t lux1_tenths);
 uint8_t guard_runtime_unique_secondary_profile(uint32_t lux2_tenths);
 bool guard_runtime_profile_matches_photocells(uint8_t profile_id,
     uint16_t photocell1_adc, uint16_t photocell2_adc);
+bool guard_runtime_profile_matches_photocell_channel(uint8_t profile_id,
+    uint8_t channel, uint16_t adc);
 bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
     uint16_t update_mask, const uint16_t photocell1_centers[9],
     const uint16_t photocell1_tolerances[9],

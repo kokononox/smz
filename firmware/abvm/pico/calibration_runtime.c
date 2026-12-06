@@ -21,6 +21,9 @@
 #define DRIFT_MIN_SAMPLES 8u
 #define DRIFT_MAX_SAMPLES 32u
 #define DRIFT_PERSIST_RETRY_MS 5000u
+#define SELF_RECOVERY_CAPTURE_MS 5000u
+#define SELF_RECOVERY_SAMPLE_MS 150u
+#define SELF_RECOVERY_MIN_SAMPLES 20u
 #define PHOTO_INITIAL_TOLERANCE 150u
 #define PHOTO_INITIAL_MAX_MAD 12u
 #define PHOTO_INITIAL_MAX_P80 30u
@@ -70,18 +73,45 @@ typedef struct AdaptiveCapture {
     uint16_t photocell1[DRIFT_MAX_SAMPLES];
     uint16_t photocell2[DRIFT_MAX_SAMPLES];
 } AdaptiveCapture;
+enum {
+    SELF_RECOVERY_PRIMARY = 1u << 0,
+    SELF_RECOVERY_SECONDARY = 1u << 1,
+    SELF_RECOVERY_PHOTOCELL1 = 1u << 2,
+    SELF_RECOVERY_PHOTOCELL2 = 1u << 3,
+    SELF_RECOVERY_PHOTOCELL3 = 1u << 4
+};
+typedef struct TripleRecoveryCapture {
+    bool active;
+    uint8_t profile;
+    uint8_t targets;
+    uint8_t count;
+    uint32_t started_at;
+    uint32_t last_sample_at;
+    uint32_t last_at[5];
+    uint32_t lux1[DRIFT_MAX_SAMPLES];
+    uint32_t lux2[DRIFT_MAX_SAMPLES];
+    uint16_t photocells[3][DRIFT_MAX_SAMPLES];
+} TripleRecoveryCapture;
 static AdaptiveCapture photocell_learning;
 static AdaptiveCapture primary_learning;
 static AdaptiveCapture secondary_learning;
+static TripleRecoveryCapture triple_recovery;
 static uint16_t photocell_pending_mask;
 static bool photocell_persist_attempted;
 static uint32_t photocell_last_persist_at;
+static uint16_t triple_recovery_pending_mask;
+static bool triple_recovery_persist_attempted;
+static uint32_t triple_recovery_last_persist_at;
+static void emit(const char *format,...);
 
 static void reset_drift_capture(void) {
     memset(&drift, 0, sizeof(drift));
 }
 static void reset_adaptive_capture(AdaptiveCapture *capture) {
     memset(capture, 0, sizeof(*capture));
+}
+static void reset_triple_recovery(void) {
+    memset(&triple_recovery,0,sizeof(triple_recovery));
 }
 
 static void sort_u32(uint32_t *values, uint8_t count) {
@@ -267,6 +297,258 @@ static bool stable_light_axis(const uint32_t *samples,uint8_t count,
     return mad<=mad_limit&&p80<=p80_limit;
 }
 
+static bool get_profile_photocell(uint8_t profile,uint8_t channel,
+    uint16_t *center,uint16_t *tolerance,bool *calibrated) {
+    if(channel==0u)
+        return guard_runtime_get_profile_photocell_calibration(
+            profile,center,tolerance,calibrated);
+    if(channel==1u)
+        return guard_runtime_get_profile_photocell2_calibration(
+            profile,center,tolerance,calibrated);
+    if(channel==2u)
+        return guard_runtime_get_profile_photocell3_calibration(
+            profile,center,tolerance,calibrated);
+    return false;
+}
+
+static bool triple_recovery_inputs(uint32_t now,uint8_t *profile_out,
+    uint8_t *targets_out,LightSensorSnapshot *light,uint16_t photo[3],
+    uint32_t ages[5]) {
+    uint32_t millivolts=0u;
+    if(!profile_out||!targets_out||!light||!photo||!ages||
+       !guard_runtime_triple_photocell_enabled()||
+       !guard_runtime_running()||guard_runtime_paused()||
+       cal.mode!=CAL_MODE_NONE||light_sensor_calibration_active())
+        return false;
+    uint8_t profile=guard_runtime_active_profile();
+    if(profile<1u||profile>LIGHT_PROFILE_COUNT||
+       !light_sensor_latest_pair(light,now)||!light->primary_valid||
+       !light->secondary_present||!light->secondary_valid||
+       light->primary_age_ms>1000u||light->secondary_age_ms>1000u||
+       !photocell_sensor_latest(&photo[0],&millivolts,&ages[2],now)||
+       !photocell_sensor_latest_second(&photo[1],&millivolts,&ages[3],now)||
+       !photocell_sensor_latest_third(&photo[2],&millivolts,&ages[4],now))
+        return false;
+    ages[0]=light->primary_age_ms;
+    ages[1]=light->secondary_age_ms;
+    for(uint8_t i=0u;i<5u;++i)
+        if(ages[i]>1000u)return false;
+    uint32_t min_age=ages[0],max_age=ages[0];
+    for(uint8_t i=1u;i<5u;++i) {
+        if(ages[i]<min_age)min_age=ages[i];
+        if(ages[i]>max_age)max_age=ages[i];
+    }
+    if(max_age-min_age>250u||photo[0]>4095u||photo[1]>4095u||
+       photo[2]>4095u||light->primary_lux_tenths>10000000u||
+       light->secondary_lux_tenths>10000000u)
+        return false;
+
+    uint8_t primary=guard_runtime_unique_primary_profile(
+        light->primary_lux_tenths);
+    uint8_t secondary=guard_runtime_unique_secondary_profile(
+        light->secondary_lux_tenths);
+    bool photo_match[3]={false,false,false};
+    uint8_t photo_votes=0u;
+    for(uint8_t channel=0u;channel<3u;++channel) {
+        uint16_t center=0u,tolerance=0u;
+        bool calibrated=false;
+        if(!get_profile_photocell(profile,channel,&center,&tolerance,
+                                  &calibrated))
+            return false;
+        photo_match[channel]=calibrated&&
+            guard_runtime_profile_matches_photocell_channel(
+                profile,channel,photo[channel]);
+        if(photo_match[channel])++photo_votes;
+    }
+    bool both_axes_confirm=primary==profile&&secondary==profile;
+    bool pair_confirms=guard_runtime_profile_matches_pair(profile,
+        light->primary_lux_tenths,light->secondary_lux_tenths);
+    bool photo_majority=photo_votes>=2u;
+    if(!both_axes_confirm&&
+       !(photo_majority&&(pair_confirms||primary==profile||
+                          secondary==profile)))
+        return false;
+
+    uint8_t targets=0u;
+    if(!both_axes_confirm&&photo_majority) {
+        if(primary!=profile)targets|=SELF_RECOVERY_PRIMARY;
+        if(secondary!=profile)targets|=SELF_RECOVERY_SECONDARY;
+    }
+    if(both_axes_confirm||photo_majority) {
+        if(!photo_match[0])targets|=SELF_RECOVERY_PHOTOCELL1;
+        if(!photo_match[1])targets|=SELF_RECOVERY_PHOTOCELL2;
+        if(!photo_match[2])targets|=SELF_RECOVERY_PHOTOCELL3;
+    }
+    if(!targets)return false;
+    *profile_out=profile;
+    *targets_out=targets;
+    return true;
+}
+
+static bool apply_triple_recovery(const TripleRecoveryCapture *capture) {
+    if(!capture||capture->count<SELF_RECOVERY_MIN_SAMPLES||
+       !guard_runtime_running()||guard_runtime_paused()||
+       guard_runtime_active_profile()!=capture->profile)
+        return false;
+    const uint8_t index=(uint8_t)(capture->profile-1u);
+    const uint16_t bit=(uint16_t)(1u<<index);
+    uint32_t means[LIGHT_PROFILE_COUNT]={0};
+    uint32_t mean_tolerances[LIGHT_PROFILE_COUNT]={0};
+    int32_t differences[LIGHT_PROFILE_COUNT]={0};
+    uint32_t difference_tolerances[LIGHT_PROFILE_COUNT]={0};
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)
+        if(!guard_runtime_get_profile_pair_calibration((uint8_t)(i+1u),
+                &means[i],&mean_tolerances[i],&differences[i],
+                &difference_tolerances[i]))
+            return false;
+
+    uint32_t current_mean=means[index];
+    int32_t current_difference=differences[index];
+    int64_t current1_twice=(int64_t)current_mean-current_difference;
+    int64_t current2_twice=(int64_t)current_mean+current_difference;
+    if(current1_twice<0||current2_twice<0)return false;
+    int64_t next1=(current1_twice+1)/2;
+    int64_t next2=(current2_twice+1)/2;
+    uint64_t radius64=((uint64_t)mean_tolerances[index]+
+                       difference_tolerances[index]+1u)/2u+1u;
+    if(radius64>UINT32_MAX)return false;
+    uint32_t radius=(uint32_t)radius64;
+    if(capture->targets&SELF_RECOVERY_PRIMARY) {
+        uint32_t samples[DRIFT_MAX_SAMPLES];
+        memcpy(samples,capture->lux1,
+               (size_t)capture->count*sizeof(samples[0]));
+        uint32_t center=median_u32(samples,capture->count);
+        if(!stable_light_axis(capture->lux1,capture->count,radius)||
+           center>10000000u)return false;
+        next1=center;
+    }
+    if(capture->targets&SELF_RECOVERY_SECONDARY) {
+        uint32_t samples[DRIFT_MAX_SAMPLES];
+        memcpy(samples,capture->lux2,
+               (size_t)capture->count*sizeof(samples[0]));
+        uint32_t center=median_u32(samples,capture->count);
+        if(!stable_light_axis(capture->lux2,capture->count,radius)||
+           center>10000000u)return false;
+        next2=center;
+    }
+    if(next1<0||next1>10000000||next2<0||next2>10000000)
+        return false;
+    if(capture->targets&(SELF_RECOVERY_PRIMARY|
+                         SELF_RECOVERY_SECONDARY)) {
+        int64_t next_mean=next1+next2;
+        int64_t next_difference=next2-next1;
+        if(next_mean<0||next_mean>20000000||
+           next_difference<-10000000||next_difference>10000000)
+            return false;
+        means[index]=(uint32_t)next_mean;
+        differences[index]=(int32_t)next_difference;
+        uint16_t pair_mask=(uint16_t)(
+            guard_runtime_dual_calibration_mask()|bit);
+        if(!guard_runtime_validate_profile_pair_calibrations_mask(
+                pair_mask,means,mean_tolerances,differences,
+                difference_tolerances))
+            return false;
+    }
+
+    uint16_t centers1[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t tolerances1[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t centers2[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t tolerances2[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t centers3[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t tolerances3[LIGHT_PROFILE_COUNT]={0u};
+    uint16_t calibrated1_mask=0u,calibrated2_mask=0u,
+             calibrated3_mask=0u;
+    for(uint8_t channel=0u;channel<3u;++channel) {
+        bool calibrated=false;
+        uint16_t *center_slot=channel==0u?&centers1[index]:
+            channel==1u?&centers2[index]:&centers3[index];
+        uint16_t *tolerance_slot=channel==0u?&tolerances1[index]:
+            channel==1u?&tolerances2[index]:&tolerances3[index];
+        uint16_t *calibrated_mask=channel==0u?&calibrated1_mask:
+            channel==1u?&calibrated2_mask:&calibrated3_mask;
+        if(!get_profile_photocell(capture->profile,channel,
+                center_slot,tolerance_slot,&calibrated)||
+           !*tolerance_slot||*tolerance_slot>4095u)
+            return false;
+        if(calibrated)*calibrated_mask=bit;
+        uint8_t target_bit=(uint8_t)(SELF_RECOVERY_PHOTOCELL1<<channel);
+        if(!(capture->targets&target_bit))continue;
+        uint16_t observed_center=median_u16_samples(
+            capture->photocells[channel],capture->count);
+        if(!stable_photocell_samples(capture->photocells[channel],
+                capture->count,observed_center,*tolerance_slot,calibrated))
+            return false;
+        *center_slot=observed_center;
+        if(!calibrated)*tolerance_slot=PHOTO_INITIAL_TOLERANCE;
+        *calibrated_mask=bit;
+    }
+
+    if(capture->targets&(SELF_RECOVERY_PRIMARY|
+                         SELF_RECOVERY_SECONDARY)) {
+        if(!guard_runtime_set_profile_pair_calibrations_mask(bit,means,
+                mean_tolerances,differences,difference_tolerances))
+            return false;
+    }
+    if(!guard_runtime_set_profile_photocell_triple_calibrations_mask(bit,
+            centers1,tolerances1,calibrated1_mask,
+            centers2,tolerances2,calibrated2_mask,
+            centers3,tolerances3,calibrated3_mask))
+        return false;
+    triple_recovery_pending_mask|=bit;
+    emit("EVT|CAL|recovery=complete|profile=%u|inputs=0x%02x|samples=%u|persist=guard-stop",
+         capture->profile,capture->targets,capture->count);
+    return true;
+}
+
+static void collect_triple_self_recovery(uint32_t now) {
+    uint8_t profile=0u,targets=0u;
+    LightSensorSnapshot light;
+    uint16_t photo[3]={0u,0u,0u};
+    uint32_t ages[5]={0u,0u,0u,0u,0u};
+    if(!triple_recovery_inputs(now,&profile,&targets,&light,photo,ages)) {
+        reset_triple_recovery();
+        return;
+    }
+    if(!triple_recovery.active||triple_recovery.profile!=profile||
+       triple_recovery.targets!=targets) {
+        reset_triple_recovery();
+        triple_recovery.active=true;
+        triple_recovery.profile=profile;
+        triple_recovery.targets=targets;
+        triple_recovery.started_at=now;
+        triple_recovery.last_sample_at=now;
+        return;
+    }
+    if(triple_recovery.count<DRIFT_MAX_SAMPLES&&
+       (uint32_t)(now-triple_recovery.last_sample_at)>=
+           SELF_RECOVERY_SAMPLE_MS) {
+        uint32_t timestamps[5];
+        for(uint8_t i=0u;i<5u;++i)timestamps[i]=now-ages[i];
+        bool fresh=true;
+        if(triple_recovery.count)
+            for(uint8_t i=0u;i<5u;++i)
+                if(timestamps[i]==triple_recovery.last_at[i])fresh=false;
+        if(fresh) {
+            uint8_t at=triple_recovery.count++;
+            triple_recovery.lux1[at]=light.primary_lux_tenths;
+            triple_recovery.lux2[at]=light.secondary_lux_tenths;
+            for(uint8_t i=0u;i<3u;++i)
+                triple_recovery.photocells[i][at]=photo[i];
+            memcpy(triple_recovery.last_at,timestamps,
+                   sizeof(triple_recovery.last_at));
+            triple_recovery.last_sample_at=now;
+        }
+    }
+    if((uint32_t)(now-triple_recovery.started_at)>=
+       SELF_RECOVERY_CAPTURE_MS) {
+        if(!apply_triple_recovery(&triple_recovery))
+            emit("ERR|CAL|recovery|reason=unstable-or-invalid|profile=%u|inputs=0x%02x|samples=%u",
+                 triple_recovery.profile,triple_recovery.targets,
+                 triple_recovery.count);
+        reset_triple_recovery();
+    }
+}
+
 static void apply_photocell_capture(const AdaptiveCapture *capture) {
     if(capture->count<DRIFT_MIN_SAMPLES||!guard_runtime_running()||
        guard_runtime_paused()||guard_runtime_active_profile()!=capture->profile)
@@ -445,6 +727,15 @@ static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
 }
 
 static void collect_supervised_learning(uint32_t now) {
+    /* v9 recovery uses a dedicated five-second capture and independent channel
+     * masks; the legacy two-channel learner must not modify healthy channels
+     * while the triple-sensor recovery path is active. */
+    if(guard_runtime_triple_photocell_enabled()) {
+        reset_adaptive_capture(&photocell_learning);
+        reset_adaptive_capture(&primary_learning);
+        reset_adaptive_capture(&secondary_learning);
+        return;
+    }
     if(!guard_runtime_running()||guard_runtime_paused()||
        !guard_runtime_dual_sensor_enabled()||
        !guard_runtime_photocell_enabled()||cal.mode!=CAL_MODE_NONE||
@@ -513,6 +804,10 @@ static void collect_supervised_learning(uint32_t now) {
 }
 
 static void collect_dual_drift(uint32_t now) {
+    if(guard_runtime_triple_photocell_enabled()) {
+        reset_drift_capture();
+        return;
+    }
     if (!guard_runtime_running() || guard_runtime_paused() ||
         !guard_runtime_dual_sensor_enabled() || cal.mode != CAL_MODE_NONE) {
         reset_drift_capture();
@@ -638,6 +933,57 @@ static void persist_pending_photocells(uint32_t now) {
             centers1,tolerances1,centers2,tolerances2)) {
         photocell_pending_mask=0u;
         photocell_persist_attempted=false;
+    }
+}
+
+static void persist_pending_triple_recovery(uint32_t now) {
+    if(!triple_recovery_pending_mask||guard_runtime_running()||
+       (triple_recovery_persist_attempted&&
+        (uint32_t)(now-triple_recovery_last_persist_at)<
+            DRIFT_PERSIST_RETRY_MS))
+        return;
+    uint32_t means[LIGHT_PROFILE_COUNT]={0};
+    uint32_t mean_tolerances[LIGHT_PROFILE_COUNT]={0};
+    int32_t differences[LIGHT_PROFILE_COUNT]={0};
+    uint32_t difference_tolerances[LIGHT_PROFILE_COUNT]={0};
+    uint16_t centers1[LIGHT_PROFILE_COUNT]={0};
+    uint16_t tolerances1[LIGHT_PROFILE_COUNT]={0};
+    uint16_t centers2[LIGHT_PROFILE_COUNT]={0};
+    uint16_t tolerances2[LIGHT_PROFILE_COUNT]={0};
+    uint16_t centers3[LIGHT_PROFILE_COUNT]={0};
+    uint16_t tolerances3[LIGHT_PROFILE_COUNT]={0};
+    uint16_t calibrated1_mask=0u,calibrated2_mask=0u,
+             calibrated3_mask=0u;
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i) {
+        const uint16_t bit=(uint16_t)(1u<<i);
+        if(!(triple_recovery_pending_mask&bit))continue;
+        bool calibrated1=false,calibrated2=false,calibrated3=false;
+        uint8_t profile=(uint8_t)(i+1u);
+        if(!guard_runtime_get_profile_pair_calibration(profile,&means[i],
+                &mean_tolerances[i],&differences[i],
+                &difference_tolerances[i])||
+           !get_profile_photocell(profile,0u,&centers1[i],
+                &tolerances1[i],&calibrated1)||
+           !get_profile_photocell(profile,1u,&centers2[i],
+                &tolerances2[i],&calibrated2)||
+           !get_profile_photocell(profile,2u,&centers3[i],
+                &tolerances3[i],&calibrated3))
+            return;
+        if(calibrated1)calibrated1_mask|=bit;
+        if(calibrated2)calibrated2_mask|=bit;
+        if(calibrated3)calibrated3_mask|=bit;
+    }
+    triple_recovery_persist_attempted=true;
+    triple_recovery_last_persist_at=now;
+    if(calibration_store_dual_light_triple_sync(
+            triple_recovery_pending_mask,means,mean_tolerances,differences,
+            difference_tolerances,centers1,tolerances1,calibrated1_mask,
+            centers2,tolerances2,calibrated2_mask,centers3,tolerances3,
+            calibrated3_mask)) {
+        triple_recovery_pending_mask=0u;
+        triple_recovery_persist_attempted=false;
+        emit("EVT|CAL|recovery=saved|revision=%lu",
+             (unsigned long)calibration_store_revision());
     }
 }
 
@@ -780,7 +1126,7 @@ static void apply_saved_light(void){
     for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i)
         (void)guard_runtime_set_profile_range((uint8_t)(i+1u),fitted_low[i],fitted_high[i]);
 }
-void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;calibration_store_init(vm);apply_saved_light();}
+void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);reset_triple_recovery();drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;triple_recovery_pending_mask=0u;triple_recovery_persist_attempted=false;calibration_store_init(vm);apply_saved_light();}
 bool calibration_runtime_active(void){return cal.mode!=CAL_MODE_NONE;}
 CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
@@ -1024,5 +1370,5 @@ static void service_light(void){
 }
 static void request_sound(uint32_t now){if(!arm_uart_sound_calibration_start(now,SOUND_SAMPLE_MS))emit("ERR|SOUNDCAL|ARM-BUSY|id=%u",cal.profile);}
 static void service_sound(uint32_t now){uint16_t avg,peak;if(cal.mode!=CAL_MODE_SOUND||!arm_uart_sound_calibration_take(&avg,&peak))return;if(cal.phase==PHASE_SOUND_SILENCE){if(avg>cal.silence_peak)cal.silence_peak=avg;if(peak>cal.silence_peak)cal.silence_peak=peak;if((int32_t)(now-(cal.phase_started+SOUND_SILENCE_MS))>=0){cal.phase=PHASE_SOUND_TARGET;cal.phase_started=now;emit("EVT|SOUNDCAL|mode=sound|id=%u|seconds=30|silence=%u",cal.profile,cal.silence_peak);}request_sound(now);return;}if(cal.phase==PHASE_SOUND_TARGET){if(avg>cal.sound_peak)cal.sound_peak=avg;if(peak>cal.sound_peak)cal.sound_peak=peak;if((int32_t)(now-(cal.phase_started+SOUND_TARGET_MS))<0){request_sound(now);return;}if(cal.sound_peak<=cal.silence_peak+SOUND_MIN_SEPARATION){cal.phase=PHASE_READY;emit("ERR|SOUNDCAL|NO-SEPARATION|id=%u|silence=%u|peak=%u",cal.profile,cal.silence_peak,cal.sound_peak);return;}uint16_t threshold=(uint16_t)((cal.silence_peak+cal.sound_peak)/2u);if(!calibration_store_sound_set(cal.profile,threshold,SOUND_MINIMUM_MS,cal.silence_peak,cal.sound_peak)){cal.phase=PHASE_READY;emit("ERR|SOUNDCAL|SAVE|id=%u",cal.profile);return;}cal.phase=PHASE_SOUND_COMPLETE;emit("EVT|SOUNDCAL|mode=saved|id=%u|threshold=%u|min=%u|silence=%u|peak=%u|revision=%lu",cal.profile,threshold,SOUND_MINIMUM_MS,cal.silence_peak,cal.sound_peak,(unsigned long)calibration_store_revision());}}
-void calibration_runtime_service(uint32_t now){service_light();service_sound(now);collect_supervised_learning(now);collect_dual_drift(now);persist_pending_drift(now);persist_pending_photocells(now);}
+void calibration_runtime_service(uint32_t now){service_light();service_sound(now);collect_triple_self_recovery(now);collect_supervised_learning(now);collect_dual_drift(now);persist_pending_drift(now);persist_pending_photocells(now);persist_pending_triple_recovery(now);}
 bool calibration_runtime_take_event(char *out,uint32_t size){if(!cal.event_pending||!out||!size)return false;snprintf(out,size,"%s",cal.event);cal.event_pending=false;return true;}

@@ -94,6 +94,16 @@ jobs:
           python firmware/abvm/tests/test_light_range_fit.py
           python firmware/abvm/tests/test_abvm_shift_wake.py
           python firmware/abvm/tests/test_shift_schedule.py
+          python tools/abvm.py compile firmware/abvm/tests/abvm_guard_smoke.amsj \
+            "$RUNNER_TEMP/guard-game-smoke.abp" \
+            --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
+          cc -std=c11 -Wall -Wextra -Werror \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/src/abvm_vm.c firmware/abvm/pico/guard_runtime.c \
+            firmware/abvm/tests/abvm_guard_runtime_smoke.c \
+            -o "$RUNNER_TEMP/guard-game-runtime-smoke"
+          "$RUNNER_TEMP/guard-game-runtime-smoke" \
+            "$RUNNER_TEMP/guard-game-smoke.abp"
           cc -std=c11 -Wall -Wextra -Werror \
             -Ifirmware/abvm/tests/pico_stub -Ifirmware/abvm/pico \
             firmware/abvm/pico/photocell_sensor.c \

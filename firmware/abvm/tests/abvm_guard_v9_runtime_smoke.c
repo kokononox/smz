@@ -67,6 +67,20 @@ static bool make_pair_profiles_ambiguous(void) {
         2u,means,mean_tolerances,differences,difference_tolerances);
 }
 
+static bool move_second_profile_away_from_primary_axis(void) {
+    uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
+    int32_t differences[9];
+    for(uint8_t id=1u;id<=9u;++id)
+        if(!guard_runtime_get_profile_pair_calibration(id,&means[id-1u],
+                &mean_tolerances[id-1u],&differences[id-1u],
+                &difference_tolerances[id-1u]))
+            return false;
+    means[1]=1000000u;
+    differences[1]=0;
+    return guard_runtime_set_profile_pair_calibrations_mask(
+        2u,means,mean_tolerances,differences,difference_tolerances);
+}
+
 static bool start_ambiguous_runtime(AbvmVm *vm,uint32_t now) {
     return guard_runtime_init(vm)&&make_pair_profiles_ambiguous()&&
         guard_runtime_start(now);
@@ -263,6 +277,54 @@ int main(int argc,char **argv) {
             ok=require(guard_runtime_take_event(&event)&&
                        event.type==GUARD_EVENT_STATE&&event.profile_id==1u,
                        "runtime picks the freshest coherent 2-channel subset");
+        }
+        if(ok) {
+            guard_runtime_stop();
+            ok=require(start_ambiguous_runtime(&vm,200u),
+                       "runtime restarts for active-scene recovery");
+        }
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1043u,true,1000u,true,900u,true,800u,210u);
+            ok=require(guard_runtime_take_event(&event)&&
+                       event.type==GUARD_EVENT_STATE&&event.profile_id==1u,
+                       "active-scene recovery setup nominates P1");
+        }
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1043u,true,1000u,true,900u,true,800u,310u);
+            ok=require(guard_runtime_active_profile()==1u&&
+                       guard_runtime_take_event(&event)&&event.profile_id==1u,
+                       "active-scene recovery setup stabilizes P1");
+        }
+        if(ok) {
+            ok=require(move_second_profile_away_from_primary_axis(),
+                       "one BH1750 axis becomes uniquely informative");
+        }
+        if(ok) {
+            ok=require(guard_runtime_unique_primary_profile(957u)==1u&&
+                       guard_runtime_unique_secondary_profile(5000000u)!=1u&&
+                       guard_runtime_profile_matches_photocell_channel(
+                           1u,0u,1000u)&&
+                       guard_runtime_profile_matches_photocell_channel(
+                           1u,1u,900u)&&
+                       guard_runtime_profile_matches_photocell_channel(
+                           1u,2u,800u),
+                       "only the primary axis supports active P1");
+        }
+        if(ok) {
+            bool pair_match=false;
+            for(uint8_t id=1u;id<=9u;++id)
+                if(guard_runtime_profile_matches_pair(id,957u,5000000u))
+                    pair_match=true;
+            ok=require(!pair_match,"recovery input has no joint BH candidate");
+        }
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,5000000u,true,1000u,true,900u,true,800u,310u);
+            ok=require(!guard_runtime_take_event(&event)&&
+                       guard_runtime_active_profile()==1u,
+                       "photo majority preserves active scene with one bad BH axis");
         }
     }
     free(image);

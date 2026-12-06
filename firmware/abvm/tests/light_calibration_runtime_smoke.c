@@ -23,18 +23,23 @@ static uint16_t photocell_saved_center_mask,photocell_saved_tolerance_mask;
 static uint16_t photocell_runtime_mask;
 static uint16_t photocell2_saved_center_mask,photocell2_saved_tolerance_mask;
 static uint16_t photocell2_runtime_mask;
+static uint16_t photocell3_saved_center_mask,photocell3_saved_tolerance_mask;
+static uint16_t photocell3_runtime_mask;
 static uint16_t photocell_centers[9],photocell_tolerances[9]=
  {150,150,150,150,150,150,150,150,150};
 static uint16_t photocell2_centers[9],photocell2_tolerances[9]=
  {150,150,150,150,150,150,150,150,150};
+static uint16_t photocell3_centers[9],photocell3_tolerances[9]=
+ {150,150,150,150,150,150,150,150,150};
 static uint16_t stored_photocell_centers[9],stored_photocell_tolerances[9];
 static uint16_t stored_photocell2_centers[9],stored_photocell2_tolerances[9];
+static uint16_t stored_photocell3_centers[9],stored_photocell3_tolerances[9];
 static uint16_t photocell_capture_center=187u;
 static uint16_t photocell2_capture_center=287u;
-static bool photocell_enabled,photocell_capture_active;
+static bool photocell_enabled,triple_photocell_enabled,photocell_capture_active;
 static bool photocell_live_available,photocell_pair_unique;
-static uint16_t photocell_live1,photocell_live2;
-static uint32_t photocell_live_age1,photocell_live_age2;
+static uint16_t photocell_live1,photocell_live2,photocell_live3;
+static uint32_t photocell_live_age1,photocell_live_age2,photocell_live_age3;
 static uint8_t unique_primary_result=1u,unique_secondary_result=1u;
 static uint32_t pair_saved_mean[9];
 static uint32_t pair_saved_mean_tolerance[9];
@@ -97,10 +102,14 @@ bool calibration_store_photocell2_tolerance_get(uint8_t id,uint16_t *tolerance){
  *tolerance=stored_photocell2_tolerances[id-1u];return true;
 }
 bool calibration_store_photocell3_center_get(uint8_t id,uint16_t *center){
- (void)id;(void)center;return false;
+ if(id<1u||id>9u||!center||
+    !(photocell3_saved_center_mask&(uint16_t)(1u<<(id-1u))))return false;
+ *center=stored_photocell3_centers[id-1u];return true;
 }
 bool calibration_store_photocell3_tolerance_get(uint8_t id,uint16_t *tolerance){
- (void)id;(void)tolerance;return false;
+ if(id<1u||id>9u||!tolerance||
+    !(photocell3_saved_tolerance_mask&(uint16_t)(1u<<(id-1u))))return false;
+ *tolerance=stored_photocell3_tolerances[id-1u];return true;
 }
 bool calibration_store_photocell_sync(uint16_t mask,const uint16_t centers[9],
  const uint16_t tolerances[9]){
@@ -128,6 +137,45 @@ bool calibration_store_photocell_pair_sync(uint16_t mask,
  photocell2_saved_tolerance_mask|=mask;
  return true;
 }
+bool calibration_store_dual_light_triple_sync(uint16_t mask,
+ const uint32_t means[9],const uint32_t mean_tolerances[9],
+ const int32_t differences[9],const uint32_t difference_tolerances[9],
+ const uint16_t centers1[9],const uint16_t tolerances1[9],
+ uint16_t calibrated1_mask,const uint16_t centers2[9],
+ const uint16_t tolerances2[9],uint16_t calibrated2_mask,
+ const uint16_t centers3[9],const uint16_t tolerances3[9],
+ uint16_t calibrated3_mask){
+ if(fail_save||!means||!mean_tolerances||!differences||
+    !difference_tolerances||!centers1||!tolerances1||!centers2||
+    !tolerances2||!centers3||!tolerances3)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i)){
+  pair_saved_mean[i]=means[i];
+  pair_saved_mean_tolerance[i]=mean_tolerances[i];
+  pair_saved_difference[i]=differences[i];
+  pair_saved_difference_tolerance[i]=difference_tolerances[i];
+  if(calibrated1_mask&(uint16_t)(1u<<i)){
+   stored_photocell_centers[i]=centers1[i];
+   photocell_saved_center_mask|=(uint16_t)(1u<<i);
+  }
+  stored_photocell_tolerances[i]=tolerances1[i];
+  photocell_saved_tolerance_mask|=(uint16_t)(1u<<i);
+  if(calibrated2_mask&(uint16_t)(1u<<i)){
+   stored_photocell2_centers[i]=centers2[i];
+   photocell2_saved_center_mask|=(uint16_t)(1u<<i);
+  }
+  stored_photocell2_tolerances[i]=tolerances2[i];
+  photocell2_saved_tolerance_mask|=(uint16_t)(1u<<i);
+  if(calibrated3_mask&(uint16_t)(1u<<i)){
+   stored_photocell3_centers[i]=centers3[i];
+   photocell3_saved_center_mask|=(uint16_t)(1u<<i);
+  }
+  stored_photocell3_tolerances[i]=tolerances3[i];
+  photocell3_saved_tolerance_mask|=(uint16_t)(1u<<i);
+ }
+ pair_saved_mask|=mask;
+ pair_tolerance_saved_mask|=mask;
+ return true;
+}
 bool guard_runtime_get_profile_range(uint8_t id,uint32_t *l,uint32_t *h){
  if(id<1u||id>9u)return false;
  *l=lo[id-1u];*h=hi[id-1u];return true;
@@ -138,7 +186,9 @@ bool guard_runtime_set_profile_range(uint8_t id,uint32_t l,uint32_t h){
 }
 bool guard_runtime_dual_sensor_enabled(void){return dual_sensor_enabled;}
 bool guard_runtime_photocell_enabled(void){return photocell_enabled;}
-bool guard_runtime_triple_photocell_enabled(void){return false;}
+bool guard_runtime_triple_photocell_enabled(void){
+ return photocell_enabled&&triple_photocell_enabled;
+}
 bool guard_runtime_get_profile_photocell_calibration(uint8_t id,
  uint16_t *center,uint16_t *tolerance,bool *calibrated){
  if(!photocell_enabled||id<1u||id>9u||!center||!tolerance||!calibrated)
@@ -159,7 +209,12 @@ bool guard_runtime_get_profile_photocell2_calibration(uint8_t id,
 }
 bool guard_runtime_get_profile_photocell3_calibration(uint8_t id,
  uint16_t *center,uint16_t *tolerance,bool *calibrated){
- (void)id;(void)center;(void)tolerance;(void)calibrated;return false;
+ if(!photocell_enabled||id<1u||id>9u||!center||!tolerance||!calibrated)
+  return false;
+ *center=photocell3_centers[id-1u];
+ *tolerance=photocell3_tolerances[id-1u];
+ *calibrated=(photocell3_runtime_mask&(uint16_t)(1u<<(id-1u)))!=0u;
+ return true;
 }
 bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
  uint16_t mask,const uint16_t centers1[9],const uint16_t tolerances1[9],
@@ -167,10 +222,21 @@ bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
  const uint16_t tolerances2[9],uint16_t calibrated2_mask,
  const uint16_t centers3[9],const uint16_t tolerances3[9],
  uint16_t calibrated3_mask){
- (void)mask;(void)centers1;(void)tolerances1;(void)calibrated1_mask;
- (void)centers2;(void)tolerances2;(void)calibrated2_mask;
- (void)centers3;(void)tolerances3;(void)calibrated3_mask;
- return false;
+ if(!guard_runtime_triple_photocell_enabled()||!mask||
+    (mask&~0x1ffu)||!centers1||!tolerances1||!centers2||!tolerances2||
+    !centers3||!tolerances3)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i)){
+  photocell_centers[i]=centers1[i];photocell_tolerances[i]=tolerances1[i];
+  photocell2_centers[i]=centers2[i];photocell2_tolerances[i]=tolerances2[i];
+  photocell3_centers[i]=centers3[i];photocell3_tolerances[i]=tolerances3[i];
+ }
+ photocell_runtime_mask=(uint16_t)((photocell_runtime_mask&~mask)|
+                                    calibrated1_mask);
+ photocell2_runtime_mask=(uint16_t)((photocell2_runtime_mask&~mask)|
+                                     calibrated2_mask);
+ photocell3_runtime_mask=(uint16_t)((photocell3_runtime_mask&~mask)|
+                                     calibrated3_mask);
+ return true;
 }
 uint8_t guard_runtime_unique_primary_profile(uint32_t lux){
  (void)lux;return unique_primary_result;
@@ -182,6 +248,22 @@ bool guard_runtime_profile_matches_photocells(uint8_t id,uint16_t first,
  uint16_t second){
  (void)first;(void)second;
  return photocell_pair_unique&&id==active_profile;
+}
+bool guard_runtime_profile_matches_photocell_channel(uint8_t id,
+ uint8_t channel,uint16_t adc){
+ if(!guard_runtime_triple_photocell_enabled()||id<1u||id>9u||channel>2u)
+  return false;
+ uint16_t center=channel==0u?photocell_centers[id-1u]:
+  channel==1u?photocell2_centers[id-1u]:photocell3_centers[id-1u];
+ uint16_t tolerance=channel==0u?photocell_tolerances[id-1u]:
+  channel==1u?photocell2_tolerances[id-1u]:photocell3_tolerances[id-1u];
+ uint16_t mask=channel==0u?photocell_runtime_mask:
+  channel==1u?photocell2_runtime_mask:photocell3_runtime_mask;
+ uint16_t low=center>tolerance?(uint16_t)(center-tolerance):0u;
+ uint32_t high=(uint32_t)center+tolerance;
+ if(high>4095u)high=4095u;
+ return (mask&(uint16_t)(1u<<(id-1u)))&&
+  adc>=low&&adc<=high;
 }
 bool guard_runtime_set_profile_photocell_centers_mask(uint16_t mask,
  const uint16_t centers[9]){
@@ -358,6 +440,12 @@ bool photocell_sensor_latest_second(uint16_t *adc,uint32_t *mv,uint32_t *age,
  (void)now;
  if(!photocell_live_available||!adc||!mv||!age)return false;
  *adc=photocell_live2;*mv=0u;*age=photocell_live_age2;return true;
+}
+bool photocell_sensor_latest_third(uint16_t *adc,uint32_t *mv,uint32_t *age,
+ uint32_t now){
+ (void)now;
+ if(!photocell_live_available||!adc||!mv||!age)return false;
+ *adc=photocell_live3;*mv=0u;*age=photocell_live_age3;return true;
 }
 uint32_t calibration_store_revision(void){return 42;}
 bool light_sensor_calibration_start(uint32_t duration,uint32_t now){(void)duration;(void)now;ready=true;return true;}
@@ -661,6 +749,86 @@ int main(void){
  calibration_runtime_service(11000u);
  assert(photocell_centers[0]==275u&&photocell2_centers[0]==375u);
  guard_running=false;
+
+ /* Triple recovery uses the active profile and healthy inputs to repair only
+  * an ambiguous BH1750 axis and the dissenting LDR, after five stable seconds.
+  * The in-memory update is deferred to the atomic v13 Flash transaction. */
+ dual_sensor_enabled=true;photocell_enabled=true;
+ triple_photocell_enabled=true;guard_running=true;guard_paused_state=false;
+ active_profile=1u;pair_calibrated_mask=1u;
+ pair_mean[0]=2000u;pair_difference[0]=100;
+ pair_mean_tolerance[0]=100u;pair_difference_tolerance[0]=50u;
+ pair_mean[1]=4000u;pair_difference[1]=200;
+ pair_saved_mask=pair_tolerance_saved_mask=0u;
+ unique_primary_result=0u;unique_secondary_result=1u;
+ photocell_runtime_mask=photocell2_runtime_mask=photocell3_runtime_mask=1u;
+ photocell_centers[0]=100u;photocell2_centers[0]=200u;
+ photocell3_centers[0]=300u;
+ photocell_tolerances[0]=photocell2_tolerances[0]=
+  photocell3_tolerances[0]=150u;
+ photocell_saved_center_mask=photocell_saved_tolerance_mask=0u;
+ photocell2_saved_center_mask=photocell2_saved_tolerance_mask=0u;
+ photocell3_saved_center_mask=photocell3_saved_tolerance_mask=0u;
+ live_pair_available=true;memset(&live_pair,0,sizeof(live_pair));
+ live_pair.primary_valid=live_pair.secondary_present=live_pair.secondary_valid=true;
+ live_pair.primary_lux_tenths=1100u;live_pair.secondary_lux_tenths=1050u;
+ photocell_live_available=true;photocell_live1=100u;
+ photocell_live2=200u;photocell_live3=700u;
+ photocell_live_age1=photocell_live_age2=photocell_live_age3=0u;
+ calibration_runtime_init(NULL);
+ calibration_runtime_service(0u);
+ for(uint32_t now=150u;now<=5100u;now+=150u)
+  calibration_runtime_service(now);
+ assert(pair_mean[0]==2150u&&pair_difference[0]==-50);
+ assert(photocell_centers[0]==100u&&photocell2_centers[0]==200u);
+ assert(photocell3_centers[0]==700u);
+ assert(pair_mean[1]==4000u&&pair_difference[1]==200);
+ assert(photocell3_centers[1]==0u);
+ assert(pair_saved_mask==0u&&photocell3_saved_center_mask==0u);
+ guard_running=false;calibration_runtime_service(5200u);
+ assert(calibration_store_dual_light_get(1,&restored_mean,
+                                         &restored_difference));
+ assert(restored_mean==2150u&&restored_difference==-50);
+ uint16_t restored_photo3;
+ assert(calibration_store_photocell3_center_get(1,&restored_photo3));
+ assert(restored_photo3==700u);
+ assert(calibration_store_photocell_center_get(1,&restored_photo_center)&&
+        restored_photo_center==100u);
+ assert(calibration_store_photocell2_center_get(1,&restored_photo_center2)&&
+        restored_photo_center2==200u);
+
+ /* A five-second recovery window containing an unstable target is rejected
+  * as a whole: neither the healthy axis nor the dissenting LDR is committed. */
+ pair_mean[0]=2000u;pair_difference[0]=100;
+ pair_mean_tolerance[0]=100u;pair_difference_tolerance[0]=50u;
+ pair_mean[1]=4000u;pair_difference[1]=200;
+ pair_saved_mask=pair_tolerance_saved_mask=0u;
+ unique_primary_result=0u;unique_secondary_result=1u;
+ photocell_runtime_mask=photocell2_runtime_mask=photocell3_runtime_mask=1u;
+ photocell_centers[0]=100u;photocell2_centers[0]=200u;
+ photocell3_centers[0]=300u;
+ photocell_tolerances[0]=photocell2_tolerances[0]=
+  photocell3_tolerances[0]=150u;
+ photocell_saved_center_mask=photocell_saved_tolerance_mask=0u;
+ photocell2_saved_center_mask=photocell2_saved_tolerance_mask=0u;
+ photocell3_saved_center_mask=photocell3_saved_tolerance_mask=0u;
+ live_pair.primary_lux_tenths=1100u;live_pair.secondary_lux_tenths=1050u;
+ photocell_live1=100u;photocell_live2=200u;photocell_live3=700u;
+ photocell_live_age1=photocell_live_age2=photocell_live_age3=0u;
+ guard_running=true;active_profile=1u;
+ calibration_runtime_init(NULL);
+ calibration_runtime_service(6000u);
+ for(uint32_t now=6150u;now<=11100u;now+=150u) {
+  photocell_live3=(now/150u)%2u?700u:1200u;
+  calibration_runtime_service(now);
+ }
+ assert(pair_mean[0]==2000u&&pair_difference[0]==100);
+ assert(photocell3_centers[0]==300u);
+ assert(pair_saved_mask==0u&&photocell3_saved_center_mask==0u);
+ guard_running=false;calibration_runtime_service(11110u);
+ assert(!calibration_store_dual_light_get(1,&restored_mean,
+                                          &restored_difference));
+ assert(!calibration_store_photocell3_center_get(1,&restored_photo3));
 
  puts("physical calibration: bounded supervised photocell and dual-axis recovery passed");
  return 0;

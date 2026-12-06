@@ -423,6 +423,31 @@ static GuardProfile *unique_pair_or_photocell_match(
             if(matches_out)*matches_out=1u;
             return photo;
         }
+    } else if(matches==0u&&guard.photocell_experiment&&
+              guard.triple_photocell_descriptor&&guard.active>=1u&&
+              guard.active<=GUARD_PROFILE_COUNT) {
+        /*
+         * Recovery-only continuation: a single healthy BH1750 axis plus a
+         * two-of-three photocell vote may retain the already-active scene when
+         * the other BH1750 has drifted outside its paired ellipse. This never
+         * invents a new scene; the active profile and one unique BH axis must
+         * agree, and the photocells only corroborate that profile.
+         */
+        uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
+        uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
+        if((primary==guard.active)!=(secondary==guard.active)) {
+            const uint16_t adc[3]={photocell1_adc,photocell2_adc,
+                                   photocell3_adc};
+            const bool valid[3]={photocell1_valid,photocell2_valid,
+                                 photocell3_valid};
+            uint8_t photo_matches=0u;
+            GuardProfile *photo=unique_triple_photocell_majority(
+                adc,valid,(uint16_t)(1u<<(guard.active-1u)),&photo_matches);
+            if(photo&&photo_matches==1u) {
+                if(matches_out)*matches_out=1u;
+                return photo;
+            }
+        }
     } else if(matches>1u&&guard.photocell_experiment&&
               photocell1_valid&&photocell2_valid) {
         uint8_t photo_matches=0u;
@@ -591,6 +616,20 @@ bool guard_runtime_profile_matches_photocells(uint8_t profile_id,
         }
     }
     return matches==1u&&match_id==profile_id;
+}
+bool guard_runtime_profile_matches_photocell_channel(uint8_t profile_id,
+    uint8_t channel,uint16_t adc) {
+    GuardProfile *profile=profile_by_id(profile_id);
+    if(!guard_runtime_triple_photocell_enabled()||!profile||channel>2u)
+        return false;
+    bool calibrated=channel==0u?profile->photocell_calibrated:
+        channel==1u?profile->photocell2_calibrated:
+                    profile->photocell3_calibrated;
+    uint16_t low=channel==0u?profile->photocell_low:
+        channel==1u?profile->photocell2_low:profile->photocell3_low;
+    uint16_t high=channel==0u?profile->photocell_high:
+        channel==1u?profile->photocell2_high:profile->photocell3_high;
+    return calibrated&&adc>=low&&adc<=high;
 }
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask,const uint16_t centers[GUARD_PROFILE_COUNT]) {
@@ -987,8 +1026,18 @@ static void transition(AbvmVm *vm, uint8_t profile_id, uint32_t lux,
             watchdog_advance(now);
             execute(vm, profile_id, profile->route_id, 0u, lux, now,
                     "stage-4-to-stage-5");
-        } else emit(GUARD_EVENT_DENIED, profile_id, 0u, 0u, lux,
-                    "game-not-expected");
+        } else {
+            /*
+             * A rejected Game observation is not a stable optical latch.
+             * Loading may have been missed or too brief; keep evaluating the
+             * scene so a later valid stage/explicit catch-up can reconsider it.
+             */
+            guard.active=0u;
+            guard.candidate=0u;
+            guard.last_stable=0u;
+            emit(GUARD_EVENT_DENIED, profile_id, 0u, 0u, lux,
+                 "game-not-expected");
+        }
         return;
     }
     if (profile_id == 6u || profile_id == 9u) {
