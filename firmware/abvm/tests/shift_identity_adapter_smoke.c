@@ -5,11 +5,13 @@
 #include "abvm_vm.h"
 #include "hid_keyboard.h"
 #include "shift_identity_runtime.h"
+#include "shift_mode_runtime.h"
 #include "tusb.h"
 #define SHIFT_KEY_LANE 252u
 typedef struct BuzzerTone { uint16_t hz,duration,gap; } BuzzerTone;
 static AbvmVm vm;
 static ShiftIdentityRuntime shift_identity;
+static ShiftModeRuntime physical_shift_mode;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;

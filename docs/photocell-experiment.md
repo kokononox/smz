@@ -24,7 +24,9 @@ Workflow artifacts are experimental smoke builds, not a final project-specific
 three-photocell release. Verify GP28/27/26 wiring and behavior on the actual
 Pico before deployment. The Persian work order in
 [`docs/dual-bh1750-work-order-fa.md`](dual-bh1750-work-order-fa.md) is the
-upgrade ledger. Day/night mode remains out of scope.
+upgrade ledger. The physical day/night selector interlock is now implemented
+as Phase 5; separate day/night calibration banks and macro bundles remain
+pending.
 
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
@@ -119,5 +121,16 @@ the nine positions still require measurement on the actual Pico and LDRs.
   stay OFF to preserve prior behavior. The UI explains the Desktop/Startup
   root checks, switch routes, and Windows usernames required for Native UF2.
   No separate day/night mode switch was added.
+- **Phase 5 — physical shift-mode interlock (implemented locally; host tests
+  passed, CI and board validation pending):** the existing schedule windows and
+  `SwitchToDay`/`SwitchToNight` routes stay authoritative and run before the
+  interlock. After the expected Windows identity is confirmed, the active-low
+  selector on GP0 must match the scheduled day/night mode. An unstable or
+  mismatched selector releases held actors, pauses macro execution, and raises
+  the existing watchdog-style alarm; Resume performs a fresh check. Manual
+  calibration remains available, and schedule gaps keep their current
+  `gap-ignored` behavior. GP0 open means day and closed-to-GND means night,
+  debounced for 50 ms. Separate per-shift calibration banks and complete
+  per-shift macro bundles are not part of this increment.
 - Add profile/tolerance save-load-export round-trip tests and verify all
   channel wiring and behavior on the actual Pico before production use.

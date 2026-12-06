@@ -20,12 +20,14 @@
 #include "game_buff_runtime.h"
 #include "mirror_receiver.h"
 #include "shift_identity_runtime.h"
+#include "shift_mode_runtime.h"
 #include "wake_scheduler.h"
 
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
 #define BUTTON_PAUSE_PIN 3u
 #define BUTTON_START_STOP_PIN 4u
+#define SHIFT_MODE_SELECTOR_PIN 0u
 #define BUTTON_DEBOUNCE_MS 30u
 #define BUTTON_LONG_MS 3000u
 #define MIRROR_MODE_HOLD_MS 3000u
@@ -165,6 +167,7 @@ static uint32_t game_fishing_elapsed, game_age_at, buff_status_at, buff_generati
 #define BUFF_KEY_LANE 253u
 #define SHIFT_KEY_LANE 252u
 static ShiftIdentityRuntime shift_identity;
+static ShiftModeRuntime physical_shift_mode;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
@@ -2194,7 +2197,16 @@ static void service_cycle(uint32_t now) {
         }
     }
 }
+static void service_physical_shift_mode(uint32_t now) {
+    bool switch_closed=gpio_get(SHIFT_MODE_SELECTOR_PIN)==0u;
+    if(shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now)) {
+        ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
+        printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
+               mode==SHIFT_NIGHT?"night":"day");
+    }
+}
 static void fail_shift_check(uint32_t now,const char *reason) {
+    release_all_actors(now);
     shift_identity_cancel(&shift_identity);shift_failure_paused=true;hid_keyboard_set_shift(0u);
     (void)abvm_pause(&vm,now);
     if(guard_runtime_running())(void)guard_runtime_pause();
@@ -2266,6 +2278,28 @@ static void service_shift_check(uint32_t now) {
             }
             printf("OK|SHIFT-SCHEDULE|v=2|minute=%u|expected=%s\n",shift_identity.minute,
                    expected==SHIFT_DAY?"day":expected==SHIFT_NIGHT?"night":"gap-ignored");
+        }
+        /*
+         * The authored clock window and its SwitchToDay/SwitchToNight route
+         * remain authoritative. Once the correct Windows identity is present,
+         * the physical switch is a fail-closed interlock for macros only:
+         * calibration is handled by its separate button path and is not gated
+         * here. A mismatch pauses and alarms; Resume performs a fresh check.
+         */
+        if(shift_identity.schedule_enabled) {
+            ShiftKind required_mode=shift_identity_expected(&shift_identity);
+            if(required_mode!=SHIFT_GLOBAL) {
+                ShiftKind physical_mode=shift_mode_runtime_current(&physical_shift_mode);
+                if(physical_mode==SHIFT_GLOBAL||physical_mode!=required_mode) {
+                    printf("ERR|SHIFT|mode-mismatch|expected=%s|physical=%s\n",
+                           required_mode==SHIFT_DAY?"day":"night",
+                           physical_mode==SHIFT_DAY?"day":
+                           physical_mode==SHIFT_NIGHT?"night":"unstable");
+                    fail_shift_check(now,physical_mode==SHIFT_GLOBAL
+                        ?"physical-mode-unstable":"physical-mode-mismatch");
+                    return;
+                }
+            }
         }
         if(!shift_cue_started) {
             BuzzerTone cue[2];
@@ -3258,6 +3292,10 @@ int main(void) {
     status_led_init(now_ms());
     gpio_init(BUTTON_PAUSE_PIN); gpio_set_dir(BUTTON_PAUSE_PIN, GPIO_IN); gpio_pull_up(BUTTON_PAUSE_PIN);
     gpio_init(BUTTON_START_STOP_PIN); gpio_set_dir(BUTTON_START_STOP_PIN, GPIO_IN); gpio_pull_up(BUTTON_START_STOP_PIN);
+    gpio_init(SHIFT_MODE_SELECTOR_PIN);
+    gpio_set_dir(SHIFT_MODE_SELECTOR_PIN,GPIO_IN);
+    gpio_pull_up(SHIFT_MODE_SELECTOR_PIN);
+    shift_mode_runtime_reset(&physical_shift_mode);
     mirror_receiver_init();
     const uint8_t *program = abvm_program_data(); size_t program_size = abvm_program_size();
     bool program_verified = abvm_init(&vm, program, program_size);
@@ -3350,7 +3388,7 @@ int main(void) {
         while (true) { tud_task(); printf("ERR|ABVM|boot-verify|reason=%s\n", vm.fault ? vm.fault : "unknown"); sleep_ms(1000); }
     }
     printf("BOOT|ABVM|format=%u|abi=%u|bytes=%lu|state-bytes=%lu|frames=%u|lanes=%u|interrupts=%u|hid=keyboard+type+arm-rmouse|light=bh1750|photocell=adc-gp28+gp27|guard=%u|cycle=%u|buzzer=legacy-calibration-gp6\n", ABVM_FORMAT_VERSION, ABVM_VM_ABI, (unsigned long)program_size, (unsigned long)sizeof(vm), vm.resources.max_frames, vm.resources.max_lanes, vm.resources.max_interrupts, guard_available, cycle_runtime_available());
-    printf("READY|keys=GP3-pause-long-soundcal,GP4-guard-long-lightcal|mirror-client=GP3+GP4-hold-3s,UART1-GP9-RX|arm=UART0-GP16-GP17-57600|buzzer=GP6-legacy-calibration-nonblocking|watch-timeout-alarm=v1|pwrbtn=GP%u-momentary%s|cdc=PING,STATUS,SETRES,WSND,BEEP,BEEPSEQ,LUX?,LUX2?,PHOTO?,LCAL-ms,SCAL-ms,GUARD-ON-OFF,PAUSE,RESUME,WHISPER,WHISPER-REPEAT,SOUND-id,TIME!HH:MM,WAKE!s-WAKE!s!dry-WAKE!OFF,WAKE?,PWRBTN-ms,LED!0-999,LEDW!0-999\n",
+    printf("READY|keys=GP3-pause-long-soundcal,GP4-guard-long-lightcal|shift-mode=GP0-open-day-closed-night|mirror-client=GP3+GP4-hold-3s,UART1-GP9-RX|arm=UART0-GP16-GP17-57600|buzzer=GP6-legacy-calibration-nonblocking|watch-timeout-alarm=v1|pwrbtn=GP%u-momentary%s|cdc=PING,STATUS,SETRES,WSND,BEEP,BEEPSEQ,LUX?,LUX2?,PHOTO?,LCAL-ms,SCAL-ms,GUARD-ON-OFF,PAUSE,RESUME,WHISPER,WHISPER-REPEAT,SOUND-id,TIME!HH:MM,WAKE!s-WAKE!s!dry-WAKE!OFF,WAKE?,PWRBTN-ms,LED!0-999,LEDW!0-999\n",
            (unsigned)POWER_BUTTON_PIN,POWER_BUTTON_ENABLED?"":"-disabled");
     if(schedule_from_program)
         printf("EVT|WAKE|schedule|source=program|enabled=%u|day=%02u:%02u-%02u:%02u|night=%02u:%02u-%02u:%02u|lead=%u\n",
@@ -3379,6 +3417,7 @@ int main(void) {
         service_cdc(now);
         service_status_led(now);
         service_buttons(now);
+        service_physical_shift_mode(now);
         if(mirror_receiver_active()||mirror_receiver_cleanup_pending()) {
             uint8_t completed_lane=0u;
             (void)hid_keyboard_service(now,&completed_lane);

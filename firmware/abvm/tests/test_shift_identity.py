@@ -21,7 +21,8 @@ class ShiftIdentityTests(unittest.TestCase):
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",
             "-I"+str(ROOT/"firmware/abvm/tests/pico_stub"),
             "-I"+str(ROOT/"firmware/abvm/include"),"-I"+str(ROOT/"firmware/abvm/pico"),
-            str(harness),str(ROOT/"firmware/abvm/pico/shift_identity_runtime.c"),*map(str,extra),"-o",str(exe)],check=True)
+            str(harness),str(ROOT/"firmware/abvm/pico/shift_identity_runtime.c"),
+            str(ROOT/"firmware/abvm/pico/shift_mode_runtime.c"),*map(str,extra),"-o",str(exe)],check=True)
         return exe
     def test_real_core(self):
         with tempfile.TemporaryDirectory() as temp:

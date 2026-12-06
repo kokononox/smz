@@ -16,6 +16,9 @@ class ScheduleTests(unittest.TestCase):
  def test_all_minutes_actual_core(self):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_schedule_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_identity_runtime.c']);subprocess.run([str(exe)],check=True)
+ def test_physical_selector_debounce_and_comparison(self):
+  with tempfile.TemporaryDirectory() as t:
+   d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_mode_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_mode_runtime.c']);subprocess.run([str(exe)],check=True)
  def test_compiler_and_verifier(self):
   p=abvm.Compiler().compile_amsj(source(),ROUTES);v=abvm.Verifier.verify(p.image)
   desc=[v.const(i.a,abvm.CONST_SHIFT) for i in v.instructions if i.op==abvm.OP_SHIFT_CHECK]
@@ -78,10 +81,10 @@ class ScheduleTests(unittest.TestCase):
    # name sits far above this slice.
    adapter=main[main.index('static void fail_shift_check(uint32_t now,const char *reason) {'):main.index('static void service_game_buffs(')]
    c=d/'adapter.c';c.write_text((ROOT/'firmware/abvm/tests/shift_schedule_adapter_smoke.c').read_text().replace('/* PRODUCTION_ADAPTER */',adapter))
-   exe=self.build(d,c,[ROOT/'firmware/abvm/src/abvm_vm.c',ROOT/'firmware/abvm/pico/hid_keyboard.c',ROOT/'firmware/abvm/pico/shift_identity_runtime.c'],[ROOT/'firmware/abvm/tests/pico_stub'])
+   exe=self.build(d,c,[ROOT/'firmware/abvm/src/abvm_vm.c',ROOT/'firmware/abvm/pico/hid_keyboard.c',ROOT/'firmware/abvm/pico/shift_identity_runtime.c',ROOT/'firmware/abvm/pico/shift_mode_runtime.c'],[ROOT/'firmware/abvm/tests/pico_stub'])
    data=source();data['pipelines']['Desktop']=data['pipelines']['Desktop'][:1]+[{'Type':'typeText','Props':{'text':'Q','hmin':10,'hmax':10},'Children':[]}]
    p=d/'p.abp';p.write_bytes(abvm.Compiler().compile_amsj(data,ROUTES).image)
-   for mode in range(7):subprocess.run([str(exe),str(p),str(mode)],check=True)
+   for mode in range(9):subprocess.run([str(exe),str(p),str(mode)],check=True)
  def test_old_identity_template_cannot_run_schedule(self):
   sys.path.insert(0,str(ROOT/'firmware/abvm/tests'));from test_abvm_uf2 import make_uf2
   from abvm_uf2 import inject,Uf2Error
