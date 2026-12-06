@@ -90,6 +90,23 @@ static void load_v12(AbvmVm *vm){
  old.crc32=crc32_bytes(bytes,sizeof(bytes));
  memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
 }
+static void load_v13(AbvmVm *vm){
+ LegacyCalibrationRecordV13 old={0};old.magic=CAL_MAGIC;old.version=13u;
+ old.size=sizeof(old.payload);old.sequence=80u;
+ memcpy(old.payload.binding,vm->header.program_sha256,32u);
+ old.payload.light_mask=1u;old.payload.light_low[0]=81u;old.payload.light_high[0]=119u;
+ old.payload.light_center[0]=100u;old.payload.light_center_mask=1u;
+ old.payload.light_default_tolerance=20u;
+ old.payload.dual_mean_center_half_tenths[0]=3250u;
+ old.payload.dual_difference_center_tenths[0]=-750;
+ old.payload.dual_light_center_mask=1u;
+ old.payload.photocell3_center_mask=1u;old.payload.photocell3_adc_center[0]=3456u;
+ uint8_t bytes[sizeof(old.sequence)+sizeof(old.payload)];
+ memcpy(bytes,&old.sequence,sizeof(old.sequence));
+ memcpy(bytes+sizeof(old.sequence),&old.payload,sizeof(old.payload));
+ old.crc32=crc32_bytes(bytes,sizeof(bytes));
+ memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
+}
 int main(void){
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);memset(test_flash,255,PICO_FLASH_SIZE_BYTES);
  AbvmVm vm={0};memset(vm.header.program_sha256,0x11,32);load_v4(&vm);calibration_store_init(&vm);
@@ -224,13 +241,33 @@ int main(void){
  assert(calibration_store_photocell_center_get(1,&photo1)&&photo1==1235u);
  assert(calibration_store_photocell2_center_get(1,&photo2)&&photo2==2346u);
  assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ /* A v13 record migrates its only calibration set to Day; Night remains empty.
+  * Saving Night must not change Day, and both copies survive a reload. */
+ memset(test_flash,255,PICO_FLASH_SIZE_BYTES);load_v13(&vm);calibration_store_init(&vm);
+ assert(calibration_store_selected_shift()==SHIFT_DAY);
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
+ assert(calibration_store_dual_light_get(1,&mean,&difference)&&
+        mean==3250u&&difference==-750);
+ assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(!calibration_store_light_get(1,&lo,&hi));
+ uint32_t night_lows[9]={150u},night_highs[9]={170u},night_centers[9]={160u};
+ assert(calibration_store_light_sync(1u,night_lows,night_highs,night_centers,20u));
+ assert(calibration_store_select_shift(SHIFT_DAY));
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==150u&&hi==170u);
+ calibration_store_init(&vm);
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==150u&&hi==170u);
  means[0]=4440u;mean_tolerances[0]=120u;differences[0]=900;
  difference_tolerances[0]=70u;c3[0]=3500u;corrupt_write=true;
  assert(!calibration_store_dual_light_triple_sync(1u,means,mean_tolerances,
         differences,difference_tolerances,c1,t1,1u,c2,t2,1u,c3,t3,1u));
  corrupt_write=false;calibration_store_init(&vm);
  assert(calibration_store_dual_light_get(1,&mean,&difference)&&
-        mean==3330u&&difference==-680);
+        mean==3250u&&difference==-750);
  assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
  free(test_flash);puts("actual NVM migration, paired centers/tolerances, atomic save and rollback passed");return 0;
 }

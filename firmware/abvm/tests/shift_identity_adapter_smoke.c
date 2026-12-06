@@ -12,10 +12,12 @@ typedef struct BuzzerTone { uint16_t hz,duration,gap; } BuzzerTone;
 static AbvmVm vm;
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
 static bool connected,guard_paused,alarm;
+static bool cycle_held;
 static unsigned attempts,day_cues,night_cues;
 static char typed[8];static unsigned typed_count;
 bool tud_mounted(void){return true;}
@@ -34,7 +36,9 @@ bool tud_hid_keyboard_report(uint8_t id,uint8_t modifiers,const uint8_t keys[6])
 static bool arm_uart_mouse_busy(void){return false;}
 static bool guard_runtime_running(void){return true;}
 static bool guard_runtime_pause(void){guard_paused=true;return true;}
-static void cycle_runtime_hold(uint32_t now){(void)now;}
+static void cycle_runtime_hold(uint32_t now){(void)now;cycle_held=true;}
+static bool cycle_runtime_held(void){return cycle_held;}
+static void cycle_runtime_continue(uint32_t now){(void)now;cycle_held=false;}
 static void buzzer_watchdog_alarm_start(uint32_t now){(void)now;alarm=true;}
 static void buzzer_watchdog_alarm_stop(void){alarm=false;}
 static void buzzer_play_sequence(const BuzzerTone *cue,uint8_t count,uint8_t volume,uint8_t envelope,uint32_t now) {

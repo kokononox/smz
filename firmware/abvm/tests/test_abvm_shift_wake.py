@@ -123,7 +123,10 @@ class ShiftWakeTests(unittest.TestCase):
 
     def test_persisted_wake_record_is_versioned(self):
         store=(ROOT/'firmware/abvm/pico/calibration_store.c').read_text()
-        self.assertIn('#define CAL_VERSION 13u',store)
+        self.assertIn('#define CAL_VERSION 14u',store)
+        self.assertIn('LegacyCalibrationRecordV13',store)
+        self.assertIn('legacy_v13_record_valid(v13a,binding)',store)
+        self.assertIn('offsetof(CalibrationPayload,day_bank)==sizeof(LegacyCalibrationPayloadV13)',store)
         self.assertIn('LegacyCalibrationRecordV12',store)
         self.assertIn('legacy_v7_record_valid(v7a,binding)',store)
         self.assertIn('typedef struct LegacyCalibrationPayloadV5',store)
@@ -139,8 +142,8 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('legacy_v9_record_valid(v9a,binding)',store)
         self.assertIn('dual_light_tolerance_mask=0u',store)
         self.assertIn('_Static_assert(sizeof(LegacyCalibrationPayloadV7)==sizeof(LegacyCalibrationPayloadV6),',store)
-        self.assertIn('_Static_assert(sizeof(CalibrationRecord) <= 2u * FLASH_PAGE_SIZE',store)
-        self.assertIn('uint8_t page[2u * FLASH_PAGE_SIZE]',store)
+        self.assertIn('_Static_assert(sizeof(CalibrationRecord) <= CAL_SLOT_SIZE',store)
+        self.assertIn('uint8_t page[CAL_SLOT_SIZE]',store)
         # A record that has not changed must never erase a flash sector.
         self.assertIn('current.payload.wake_next_start==state->next_start&&',store)
         self.assertIn('current.payload.host_boot_s==state->host_boot_s)return true;',store)

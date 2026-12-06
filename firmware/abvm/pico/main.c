@@ -2214,6 +2214,7 @@ static void service_physical_shift_mode(uint32_t now) {
     bool switch_closed=gpio_get(SHIFT_MODE_SELECTOR_PIN)==0u;
     if(shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now)) {
         ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
+        (void)calibration_store_select_shift(mode);
         printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
                mode==SHIFT_NIGHT?"night":"day");
         if(vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&

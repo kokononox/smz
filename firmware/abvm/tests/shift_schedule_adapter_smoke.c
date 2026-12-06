@@ -24,7 +24,11 @@ static bool connected,guard_on=true,guard_paused,alarm,cycle_held;
 static unsigned switch_calls,reset_calls,typed,day_cues,night_cues;
 static uint8_t attempt_count,pending_target;
 static uint16_t switched_route;
+static ShiftKind selected_calibration_shift=SHIFT_GLOBAL;
 static void fail_shift_check(uint32_t now,const char *reason);
+bool calibration_store_select_shift(ShiftKind shift){
+ selected_calibration_shift=shift;return shift==SHIFT_DAY||shift==SHIFT_NIGHT;
+}
 bool tud_mounted(void){return true;}
 bool tud_hid_ready(void){return true;}
 static bool tud_cdc_connected(void){return connected;}

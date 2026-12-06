@@ -30,8 +30,9 @@ passed on Windows and Pico. Physical wiring/behavior on the board remains
 unverified. Phase 6 is authorized: all operational routes will have independent
 day/night macro bundles, while schedule, identity, Startup, and
 `SwitchToDay`/`SwitchToNight` remain shared. Existing calibration migrates to
-the Day bank; Night starts uncalibrated, with no cross-bank fallback. Phase 6
-implementation and tests have not yet been completed.
+the Day bank; Night starts uncalibrated, with no cross-bank fallback. The v14
+Flash-bank substep and its host tests are implemented; CI/Pico build confirmation
+and independent macro bundles with their execution gates remain outstanding.
 
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and

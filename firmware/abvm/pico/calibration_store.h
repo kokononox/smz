@@ -3,7 +3,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "abvm_vm.h"
+#include "shift_identity_runtime.h"
 void calibration_store_init(const AbvmVm *vm);
+bool calibration_store_select_shift(ShiftKind shift);
+ShiftKind calibration_store_selected_shift(void);
 bool calibration_store_light_get(uint8_t profile_id, uint32_t *low_tenths, uint32_t *high_tenths);
 bool calibration_store_light_set(uint8_t profile_id, uint32_t low_tenths, uint32_t high_tenths);
 bool calibration_store_light_update(uint16_t update_mask, const uint32_t low_tenths[9],

@@ -6,7 +6,7 @@
 #include "pico/stdlib.h"
 
 #define CAL_MAGIC 0x314c4143u
-#define CAL_VERSION 13u
+#define CAL_VERSION 14u
 #define LIGHT_PROFILE_COUNT 9u
 #define SOUND_PROFILE_COUNT 3u
 #define CAL_SLOT_SIZE FLASH_SECTOR_SIZE
@@ -48,46 +48,57 @@ typedef struct LegacyCalibrationRecordV7 {
     uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
     LegacyCalibrationPayloadV7 payload;
 } LegacyCalibrationRecordV7;
-typedef struct CalibrationPayload {
-    uint8_t binding[32];
+typedef struct ShiftCalibrationBank {
     uint16_t light_mask;
-    uint8_t sound_mask,cycle_armed,cycle_count;
     uint32_t light_low[LIGHT_PROFILE_COUNT],light_high[LIGHT_PROFILE_COUNT];
-    uint16_t sound_threshold[SOUND_PROFILE_COUNT],sound_minimum[SOUND_PROFILE_COUNT];
-    uint16_t sound_silence[SOUND_PROFILE_COUNT],sound_peak[SOUND_PROFILE_COUNT];
-    uint8_t shift_attempts,shift_target;
-    /* bit0 host asleep at last observation, bit1 a wake was still owed */
-    uint8_t wake_flags;
-    uint8_t wake_recovery;
-    uint16_t wake_next_start;
-    /* Learned cold start of this machine, in seconds; 0 = never measured.  It
-     * lands in the two bytes v6 left as trailing padding, so a v6 record and a v7
-     * record are the same size and the migration is a copy of the named fields. */
-    uint16_t host_boot_s;
     uint32_t light_center[LIGHT_PROFILE_COUNT];
-    uint16_t light_center_mask;
-    uint16_t light_default_tolerance; /* 0 = legacy/default 1.0 lux */
+    uint16_t light_center_mask,light_default_tolerance;
     uint32_t dual_mean_center_half_tenths[LIGHT_PROFILE_COUNT];
     int32_t dual_difference_center_tenths[LIGHT_PROFILE_COUNT];
     uint16_t dual_light_center_mask;
     uint32_t dual_mean_tolerance_half_tenths[LIGHT_PROFILE_COUNT];
     uint32_t dual_difference_tolerance_tenths[LIGHT_PROFILE_COUNT];
-    uint16_t dual_light_tolerance_mask;
-    /* Preserve the tail padding of the v10 payload as part of its prefix. */
-    uint16_t legacy_v10_padding;
-    uint16_t photocell_center_mask;
-    uint16_t photocell_tolerance_mask;
-    uint16_t photocell_adc_center[LIGHT_PROFILE_COUNT];
-    uint16_t photocell_adc_tolerance[LIGHT_PROFILE_COUNT];
-    uint16_t photocell2_center_mask;
-    uint16_t photocell2_tolerance_mask;
-    uint16_t photocell2_adc_center[LIGHT_PROFILE_COUNT];
-    uint16_t photocell2_adc_tolerance[LIGHT_PROFILE_COUNT];
-    uint16_t photocell3_center_mask;
-    uint16_t photocell3_tolerance_mask;
-    uint16_t photocell3_adc_center[LIGHT_PROFILE_COUNT];
-    uint16_t photocell3_adc_tolerance[LIGHT_PROFILE_COUNT];
+    uint16_t dual_light_tolerance_mask,legacy_v10_padding;
+    uint16_t photocell_center_mask,photocell_tolerance_mask;
+    uint16_t photocell_adc_center[LIGHT_PROFILE_COUNT],photocell_adc_tolerance[LIGHT_PROFILE_COUNT];
+    uint16_t photocell2_center_mask,photocell2_tolerance_mask;
+    uint16_t photocell2_adc_center[LIGHT_PROFILE_COUNT],photocell2_adc_tolerance[LIGHT_PROFILE_COUNT];
+    uint16_t photocell3_center_mask,photocell3_tolerance_mask;
+    uint16_t photocell3_adc_center[LIGHT_PROFILE_COUNT],photocell3_adc_tolerance[LIGHT_PROFILE_COUNT];
+} ShiftCalibrationBank;
+#define CAL_V13_FIELDS \
+    uint8_t binding[32]; \
+    uint16_t light_mask; \
+    uint8_t sound_mask,cycle_armed,cycle_count; \
+    uint32_t light_low[LIGHT_PROFILE_COUNT],light_high[LIGHT_PROFILE_COUNT]; \
+    uint16_t sound_threshold[SOUND_PROFILE_COUNT],sound_minimum[SOUND_PROFILE_COUNT]; \
+    uint16_t sound_silence[SOUND_PROFILE_COUNT],sound_peak[SOUND_PROFILE_COUNT]; \
+    uint8_t shift_attempts,shift_target,wake_flags,wake_recovery; \
+    uint16_t wake_next_start,host_boot_s; \
+    uint32_t light_center[LIGHT_PROFILE_COUNT]; \
+    uint16_t light_center_mask,light_default_tolerance; \
+    uint32_t dual_mean_center_half_tenths[LIGHT_PROFILE_COUNT]; \
+    int32_t dual_difference_center_tenths[LIGHT_PROFILE_COUNT]; \
+    uint16_t dual_light_center_mask; \
+    uint32_t dual_mean_tolerance_half_tenths[LIGHT_PROFILE_COUNT]; \
+    uint32_t dual_difference_tolerance_tenths[LIGHT_PROFILE_COUNT]; \
+    uint16_t dual_light_tolerance_mask,legacy_v10_padding; \
+    uint16_t photocell_center_mask,photocell_tolerance_mask; \
+    uint16_t photocell_adc_center[LIGHT_PROFILE_COUNT],photocell_adc_tolerance[LIGHT_PROFILE_COUNT]; \
+    uint16_t photocell2_center_mask,photocell2_tolerance_mask; \
+    uint16_t photocell2_adc_center[LIGHT_PROFILE_COUNT],photocell2_adc_tolerance[LIGHT_PROFILE_COUNT]; \
+    uint16_t photocell3_center_mask,photocell3_tolerance_mask; \
+    uint16_t photocell3_adc_center[LIGHT_PROFILE_COUNT],photocell3_adc_tolerance[LIGHT_PROFILE_COUNT];
+typedef struct LegacyCalibrationPayloadV13 { CAL_V13_FIELDS } LegacyCalibrationPayloadV13;
+typedef struct LegacyCalibrationRecordV13 {
+    uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
+    LegacyCalibrationPayloadV13 payload;
+} LegacyCalibrationRecordV13;
+typedef struct CalibrationPayload {
+    CAL_V13_FIELDS
+    ShiftCalibrationBank day_bank,night_bank;
 } CalibrationPayload;
+#undef CAL_V13_FIELDS
 typedef struct LegacyCalibrationPayloadV12 {
     uint8_t binding[32];
     uint16_t light_mask;
@@ -120,6 +131,8 @@ typedef struct LegacyCalibrationRecordV12 {
     uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
     LegacyCalibrationPayloadV12 payload;
 } LegacyCalibrationRecordV12;
+_Static_assert(offsetof(CalibrationPayload,day_bank)==sizeof(LegacyCalibrationPayloadV13),
+               "v13 payload must remain the exact v14 prefix");
 _Static_assert(offsetof(CalibrationPayload, photocell3_center_mask) ==
                sizeof(LegacyCalibrationPayloadV12),
                "v12 calibration payload must remain an exact v13 prefix");
@@ -298,10 +311,62 @@ typedef struct LegacyCalibrationRecordV3 {
     LegacyCalibrationPayloadV3 payload;
 } LegacyCalibrationRecordV3;
 
-_Static_assert(sizeof(CalibrationRecord) <= 2u * FLASH_PAGE_SIZE,
-               "calibration record fits the two-page write buffer");
+_Static_assert(sizeof(CalibrationRecord) <= CAL_SLOT_SIZE,
+               "calibration record fits one A/B flash sector");
 static CalibrationRecord current;
 static uint32_t active_offset;
+static ShiftKind active_calibration_shift=SHIFT_GLOBAL;
+
+#define CAL_BANK_FIELDS(X) \
+    X(light_mask) X(light_low) X(light_high) X(light_center) \
+    X(light_center_mask) X(light_default_tolerance) \
+    X(dual_mean_center_half_tenths) X(dual_difference_center_tenths) \
+    X(dual_light_center_mask) X(dual_mean_tolerance_half_tenths) \
+    X(dual_difference_tolerance_tenths) X(dual_light_tolerance_mask) \
+    X(legacy_v10_padding) X(photocell_center_mask) X(photocell_tolerance_mask) \
+    X(photocell_adc_center) X(photocell_adc_tolerance) \
+    X(photocell2_center_mask) X(photocell2_tolerance_mask) \
+    X(photocell2_adc_center) X(photocell2_adc_tolerance) \
+    X(photocell3_center_mask) X(photocell3_tolerance_mask) \
+    X(photocell3_adc_center) X(photocell3_adc_tolerance)
+
+static void calibration_bank_capture(ShiftCalibrationBank *bank) {
+    if(!bank)return;
+#define COPY_TO_BANK(field) memcpy(&bank->field,&current.payload.field,sizeof(bank->field));
+    CAL_BANK_FIELDS(COPY_TO_BANK)
+#undef COPY_TO_BANK
+}
+static void calibration_bank_restore(const ShiftCalibrationBank *bank) {
+    if(!bank)return;
+#define COPY_FROM_BANK(field) memcpy(&current.payload.field,&bank->field,sizeof(bank->field));
+    CAL_BANK_FIELDS(COPY_FROM_BANK)
+#undef COPY_FROM_BANK
+}
+static void calibration_bank_save_active(void) {
+    if(active_calibration_shift==SHIFT_DAY)
+        calibration_bank_capture(&current.payload.day_bank);
+    else if(active_calibration_shift==SHIFT_NIGHT)
+        calibration_bank_capture(&current.payload.night_bank);
+}
+bool calibration_store_select_shift(ShiftKind shift) {
+    if(shift!=SHIFT_DAY&&shift!=SHIFT_NIGHT) {
+        calibration_bank_save_active();
+        active_calibration_shift=SHIFT_GLOBAL;
+        return false;
+    }
+    if(shift==active_calibration_shift)return true;
+    calibration_bank_save_active();
+    calibration_bank_restore(shift==SHIFT_DAY
+        ?&current.payload.day_bank:&current.payload.night_bank);
+    active_calibration_shift=shift;
+    return true;
+}
+ShiftKind calibration_store_selected_shift(void) {
+    return active_calibration_shift;
+}
+static void calibration_bank_seed_day(void) {
+    calibration_bank_capture(&current.payload.day_bank);
+}
 
 static uint32_t crc32_bytes(const uint8_t *data, size_t size) {
     uint32_t crc=0xffffffffu;
@@ -382,6 +447,15 @@ static bool legacy_v12_record_valid(const LegacyCalibrationRecordV12 *r,
     memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
     return r->crc32==crc32_bytes(bytes,sizeof(bytes));
 }
+static bool legacy_v13_record_valid(const LegacyCalibrationRecordV13 *r,
+                                    const uint8_t binding[32]) {
+    if(r->magic!=CAL_MAGIC||r->version!=13u||r->size!=sizeof(r->payload)||
+       memcmp(r->payload.binding,binding,32u))return false;
+    uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
+    memcpy(bytes,&r->sequence,sizeof(r->sequence));
+    memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
+    return r->crc32==crc32_bytes(bytes,sizeof(bytes));
+}
 static bool legacy_v10_record_valid(const LegacyCalibrationRecordV10 *r,const uint8_t binding[32]) {
     if(r->magic!=CAL_MAGIC||r->version!=10u||r->size!=sizeof(r->payload)||memcmp(r->payload.binding,binding,32u))return false;
     uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
@@ -414,12 +488,26 @@ static const CalibrationRecord *flash_record(uint32_t offset) {
 void calibration_store_init(const AbvmVm *vm) {
     uint8_t binding[32]={0};
     if(vm)memcpy(binding,vm->header.program_sha256,sizeof(binding));
+    active_calibration_shift=SHIFT_DAY; /* legacy-safe default until GP0 settles */
     const CalibrationRecord *a=flash_record(CAL_OFFSET_A),*b=flash_record(CAL_OFFSET_B);
     bool av=record_valid(a,binding),bv=record_valid(b,binding);
     memset(&current,0,sizeof(current));
-    if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;}
-    else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;}
+    if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;calibration_bank_restore(&current.payload.day_bank);}
+    else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;calibration_bank_restore(&current.payload.day_bank);}
     else {
+        const LegacyCalibrationRecordV13 *v13a=(const LegacyCalibrationRecordV13 *)a;
+        const LegacyCalibrationRecordV13 *v13b=(const LegacyCalibrationRecordV13 *)b;
+        bool v13av=legacy_v13_record_valid(v13a,binding),v13bv=legacy_v13_record_valid(v13b,binding);
+        const LegacyCalibrationRecordV13 *v13=NULL;
+        if(v13av&&(!v13bv||(int32_t)(v13a->sequence-v13b->sequence)>0)){v13=v13a;active_offset=CAL_OFFSET_A;}
+        else if(v13bv){v13=v13b;active_offset=CAL_OFFSET_B;}
+        if(v13){
+            current.magic=CAL_MAGIC;current.version=CAL_VERSION;
+            current.size=sizeof(CalibrationPayload);current.sequence=v13->sequence;
+            memcpy(&current.payload,&v13->payload,sizeof(v13->payload));
+            calibration_bank_seed_day();
+            return;
+        }
         const LegacyCalibrationRecordV12 *v12a=(const LegacyCalibrationRecordV12 *)a;
         const LegacyCalibrationRecordV12 *v12b=(const LegacyCalibrationRecordV12 *)b;
         bool v12av=legacy_v12_record_valid(v12a,binding);
@@ -433,6 +521,7 @@ void calibration_store_init(const AbvmVm *vm) {
             current.size=sizeof(CalibrationPayload);
             current.sequence=v12->sequence;
             memcpy(&current.payload,&v12->payload,sizeof(v12->payload));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV11 *v11a=(const LegacyCalibrationRecordV11 *)a;
@@ -448,6 +537,7 @@ void calibration_store_init(const AbvmVm *vm) {
             current.size=sizeof(CalibrationPayload);
             current.sequence=v11->sequence;
             memcpy(&current.payload,&v11->payload,sizeof(v11->payload));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV10 *v10a=(const LegacyCalibrationRecordV10 *)a;
@@ -463,6 +553,7 @@ void calibration_store_init(const AbvmVm *vm) {
             current.size=sizeof(CalibrationPayload);
             current.sequence=v10->sequence;
             memcpy(&current.payload,&v10->payload,sizeof(v10->payload));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV9 *v9a=(const LegacyCalibrationRecordV9 *)a,*v9b=(const LegacyCalibrationRecordV9 *)b;
@@ -477,6 +568,7 @@ void calibration_store_init(const AbvmVm *vm) {
             /* v9 stored paired centers but had no mutable tolerance fields. Keep
              * those centers and fall back to the matching descriptor tolerances. */
             current.payload.dual_light_tolerance_mask=0u;
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV8 *v8a=(const LegacyCalibrationRecordV8 *)a,*v8b=(const LegacyCalibrationRecordV8 *)b;
@@ -488,6 +580,7 @@ void calibration_store_init(const AbvmVm *vm) {
             current.magic=CAL_MAGIC;current.version=CAL_VERSION;current.size=sizeof(CalibrationPayload);
             current.sequence=v8->sequence;
             memcpy(&current.payload,&v8->payload,sizeof(v8->payload));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV7 *v7a=(const LegacyCalibrationRecordV7 *)a,*v7b=(const LegacyCalibrationRecordV7 *)b;
@@ -499,6 +592,7 @@ void calibration_store_init(const AbvmVm *vm) {
             current.magic=CAL_MAGIC;current.version=CAL_VERSION;current.size=sizeof(CalibrationPayload);
             current.sequence=v7->sequence;
             memcpy(&current.payload,&v7->payload,sizeof(v7->payload));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV6 *v6a=(const LegacyCalibrationRecordV6 *)a,*v6b=(const LegacyCalibrationRecordV6 *)b;
@@ -514,6 +608,7 @@ void calibration_store_init(const AbvmVm *vm) {
              * reading the padding it used to carry would invent one. */
             memcpy(&current.payload,&v6->payload,offsetof(CalibrationPayload,host_boot_s));
             current.payload.host_boot_s=0u;
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV5 *v5a=(const LegacyCalibrationRecordV5 *)a,*v5b=(const LegacyCalibrationRecordV5 *)b;
@@ -527,6 +622,7 @@ void calibration_store_init(const AbvmVm *vm) {
             /* Wake fields follow v5's trailing padding; copy named common bytes
              * only, so the migrated record starts with no wake history. */
             memcpy(&current.payload,&v5->payload,offsetof(CalibrationPayload,wake_flags));
+            calibration_bank_seed_day();
             return;
         }
         const LegacyCalibrationRecordV4 *v4a=(const LegacyCalibrationRecordV4 *)a,*v4b=(const LegacyCalibrationRecordV4 *)b;
@@ -539,7 +635,8 @@ void calibration_store_init(const AbvmVm *vm) {
             current.sequence=v4->sequence;
             /* New fields follow v4's trailing padding; copy named common bytes only. */
             memcpy(&current.payload,&v4->payload,offsetof(CalibrationPayload,shift_attempts));
-            current.payload.shift_attempts=0u;current.payload.shift_target=0u;return;
+            current.payload.shift_attempts=0u;current.payload.shift_target=0u;
+            calibration_bank_seed_day();return;
         }
         const LegacyCalibrationRecordV3 *v3a=(const LegacyCalibrationRecordV3 *)a;
         const LegacyCalibrationRecordV3 *v3b=(const LegacyCalibrationRecordV3 *)b;
@@ -596,17 +693,19 @@ void calibration_store_init(const AbvmVm *vm) {
             memcpy(current.payload.sound_peak,legacy->payload.sound_peak,
                    sizeof(legacy->payload.sound_peak));
         }
+        calibration_bank_seed_day();
     }
 }
 static bool persist(void) {
+    calibration_bank_save_active();
     uint32_t target=active_offset==CAL_OFFSET_A?CAL_OFFSET_B:CAL_OFFSET_A;
-    uint8_t page[2u * FLASH_PAGE_SIZE];
+    static uint8_t page[CAL_SLOT_SIZE] __attribute__((aligned(4)));
     ++current.sequence;
     current.crc32=record_crc(&current);
-    memset(page,0xff,sizeof(page));memcpy(page,&current,sizeof(current));
+    memset(page,0xff,CAL_SLOT_SIZE);memcpy(page,&current,sizeof(current));
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(target,CAL_SLOT_SIZE);
-    flash_range_program(target,page,sizeof(page));
+    flash_range_program(target,page,CAL_SLOT_SIZE);
     restore_interrupts(irq);
     const CalibrationRecord *written=flash_record(target);
     if(!record_valid(written,current.payload.binding)||written->sequence!=current.sequence)return false;
