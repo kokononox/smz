@@ -17,7 +17,14 @@ passed both Windows and Pico jobs. Phase 4 is now implemented, and run
 both Windows and Pico jobs.
 
 Manual physical calibration of all three LDRs, project-specific Windows/UF2
-packaging, and board acceptance remain open. The Status-tab shift-check
+packaging, and board acceptance remain open. Phase 6 is implemented through
+Native export and runtime bank selection: Studio v16 keeps operational routes
+in independent Day/Night banks and shared routes common; Native UF2 validates
+and compiles both banks, while unsupported single-bank legacy exports remain
+blocked. Workflow run
+[47665971867](https://github.com/kokononox/smz/actions/runs/47665971867)
+passed both Windows and Pico jobs on commit `6cd4df9`. The actual project UF2
+has not yet been flashed or accepted on hardware. The Status-tab shift-check
 enable/disable control is implemented; new workspaces default to ON while
 older `.amsj` projects retain their prior identity-only behavior.
 Workflow artifacts are experimental smoke builds, not a final project-specific
@@ -27,12 +34,12 @@ Pico before deployment. The Persian work order in
 upgrade ledger. The physical day/night selector interlock is Phase 5 and is implemented in
 commit `2eade21`; workflow run [47647837091](https://github.com/kokononox/smz/actions/runs/47647837091)
 passed on Windows and Pico. Physical wiring/behavior on the board remains
-unverified. Phase 6 is authorized: all operational routes will have independent
-day/night macro bundles, while schedule, identity, Startup, and
-`SwitchToDay`/`SwitchToNight` remain shared. Existing calibration migrates to
-the Day bank; Night starts uncalibrated, with no cross-bank fallback. The v14
-Flash-bank substep and its host tests are implemented; CI/Pico build confirmation
-and independent macro bundles with their execution gates remain outstanding.
+unverified. Phase 6 keeps schedule, identity, Startup, and
+`SwitchToDay`/`SwitchToNight` shared. Existing calibration migrates to the Day
+bank; Night starts uncalibrated, with no cross-bank fallback. The v14 Flash
+migration, Studio v16 banks, Native UF2 export, and firmware bank selection
+are implemented; CI passed, while project-specific UF2 flashing and physical
+board acceptance remain outstanding.
 
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
