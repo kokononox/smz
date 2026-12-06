@@ -49,6 +49,20 @@ bool calibration_store_photocell_triple_sync(
     const uint16_t adc_tolerances[9], const uint16_t adc_centers2[9],
     const uint16_t adc_tolerances2[9], const uint16_t adc_centers3[9],
     const uint16_t adc_tolerances3[9]);
+bool calibration_store_dual_light_triple_sync(
+    uint16_t mask, const uint32_t mean_centers_half_tenths[9],
+    const uint32_t mean_tolerances_half_tenths[9],
+    const int32_t difference_centers_tenths[9],
+    const uint32_t difference_tolerances_tenths[9],
+    const uint16_t photocell1_centers[9],
+    const uint16_t photocell1_tolerances[9],
+    uint16_t photocell1_calibrated_mask,
+    const uint16_t photocell2_centers[9],
+    const uint16_t photocell2_tolerances[9],
+    uint16_t photocell2_calibrated_mask,
+    const uint16_t photocell3_centers[9],
+    const uint16_t photocell3_tolerances[9],
+    uint16_t photocell3_calibrated_mask);
 bool calibration_store_photocell_pair_sync(
     uint16_t mask, const uint16_t adc_centers[9],
     const uint16_t adc_tolerances[9], const uint16_t adc_centers2[9],

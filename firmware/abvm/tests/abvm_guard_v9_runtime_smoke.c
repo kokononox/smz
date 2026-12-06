@@ -39,9 +39,13 @@ int main(int argc,char **argv) {
     AbvmVm vm;
     uint16_t center=0u,tolerance=0u;
     bool calibrated=false;
+    uint16_t centers1[9]={1111u},tolerances1[9]={101u};
+    uint16_t centers2[9]={2222u},tolerances2[9]={102u};
+    uint16_t centers3[9]={3333u},tolerances3[9]={103u};
     int ok=require(abvm_init(&vm,image,(size_t)length),"ABP image")&&
         require(guard_runtime_init(&vm),"v9 descriptor")&&
         require(guard_runtime_photocell_enabled(),"photocell mode enabled")&&
+        require(guard_runtime_triple_photocell_enabled(),"triple photocell mode enabled")&&
         require(guard_runtime_get_profile_photocell_calibration(
             1u,&center,&tolerance,&calibrated)&&calibrated&&
             center==1000u&&tolerance==150u,"photocell 1 values")&&
@@ -51,8 +55,31 @@ int main(int argc,char **argv) {
         require(guard_runtime_get_profile_photocell3_calibration(
             1u,&center,&tolerance,&calibrated)&&calibrated&&
             center==800u&&tolerance==175u,"photocell 3 values")&&
+        require(guard_runtime_set_profile_photocell_triple_calibrations_mask(
+            1u,centers1,tolerances1,1u,centers2,tolerances2,0u,
+            centers3,tolerances3,1u),"atomic triple runtime update")&&
+        require(guard_runtime_get_profile_photocell_calibration(
+            1u,&center,&tolerance,&calibrated)&&calibrated&&
+            center==1111u&&tolerance==101u,"updated photocell 1")&&
+        require(guard_runtime_get_profile_photocell2_calibration(
+            1u,&center,&tolerance,&calibrated)&&!calibrated&&
+            center==2222u&&tolerance==102u,"updated photocell 2 state")&&
+        require(guard_runtime_get_profile_photocell3_calibration(
+            1u,&center,&tolerance,&calibrated)&&calibrated&&
+            center==3333u&&tolerance==103u,"updated photocell 3")&&
         require(!guard_runtime_profile_matches_photocells(1u,1000u,900u),
             "v9 does not fall back to the two-photocell policy");
+    if(ok){
+        tolerances2[0]=0u;
+        ok=require(!guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                1u,centers1,tolerances1,1u,centers2,tolerances2,0u,
+                centers3,tolerances3,1u),
+            "invalid triple update rejected before mutation")&&
+            require(guard_runtime_get_profile_photocell_calibration(
+                1u,&center,&tolerance,&calibrated)&&calibrated&&
+                center==1111u&&tolerance==101u,
+                "failed triple update leaves prior channels intact");
+    }
     free(image);
     return ok?0:1;
 }

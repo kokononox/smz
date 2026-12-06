@@ -442,6 +442,9 @@ bool guard_runtime_dual_sensor_enabled(void) { return guard.dual_sensor; }
 bool guard_runtime_photocell_enabled(void) {
     return guard.dual_sensor&&guard.photocell_experiment;
 }
+bool guard_runtime_triple_photocell_enabled(void) {
+    return guard_runtime_photocell_enabled()&&guard.triple_photocell_descriptor;
+}
 uint16_t guard_runtime_dual_calibration_mask(void) {
     uint16_t mask = 0u;
     if (!guard.dual_sensor) return 0u;
@@ -586,6 +589,52 @@ bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
     }
     fit_photocell_ranges(false);
     fit_photocell_ranges(true);
+    return true;
+}
+bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
+    uint16_t update_mask,
+    const uint16_t centers1[GUARD_PROFILE_COUNT],
+    const uint16_t tolerances1[GUARD_PROFILE_COUNT],
+    uint16_t calibrated1_mask,
+    const uint16_t centers2[GUARD_PROFILE_COUNT],
+    const uint16_t tolerances2[GUARD_PROFILE_COUNT],
+    uint16_t calibrated2_mask,
+    const uint16_t centers3[GUARD_PROFILE_COUNT],
+    const uint16_t tolerances3[GUARD_PROFILE_COUNT],
+    uint16_t calibrated3_mask) {
+    if(!guard_runtime_triple_photocell_enabled()||!update_mask||
+       (update_mask&(uint16_t)~0x01ffu)||
+       (calibrated1_mask&(uint16_t)~update_mask)||
+       (calibrated2_mask&(uint16_t)~update_mask)||
+       (calibrated3_mask&(uint16_t)~update_mask)||
+       !centers1||!tolerances1||!centers2||!tolerances2||
+       !centers3||!tolerances3)return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        const uint16_t bit=(uint16_t)(1u<<i);
+        if(!(update_mask&bit))continue;
+        if(centers1[i]>GUARD_PHOTOCELL_ADC_MAX||!tolerances1[i]||
+           tolerances1[i]>GUARD_PHOTOCELL_ADC_MAX||
+           centers2[i]>GUARD_PHOTOCELL_ADC_MAX||!tolerances2[i]||
+           tolerances2[i]>GUARD_PHOTOCELL_ADC_MAX||
+           centers3[i]>GUARD_PHOTOCELL_ADC_MAX||!tolerances3[i]||
+           tolerances3[i]>GUARD_PHOTOCELL_ADC_MAX)return false;
+    }
+    /* Validate the complete selected row set before mutating any live channel.
+     * Sync must never leave a half-updated profile in RAM. */
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        const uint16_t bit=(uint16_t)(1u<<i);
+        if(!(update_mask&bit))continue;
+        GuardProfile *profile=&guard.profiles[i];
+        profile->photocell_center=centers1[i];
+        profile->photocell_tolerance=tolerances1[i];
+        profile->photocell_calibrated=(calibrated1_mask&bit)!=0u;
+        profile->photocell2_center=centers2[i];
+        profile->photocell2_tolerance=tolerances2[i];
+        profile->photocell2_calibrated=(calibrated2_mask&bit)!=0u;
+        profile->photocell3_center=centers3[i];
+        profile->photocell3_tolerance=tolerances3[i];
+        profile->photocell3_calibrated=(calibrated3_mask&bit)!=0u;
+    }
     return true;
 }
 bool guard_runtime_set_profile_photocell_tolerances_mask(

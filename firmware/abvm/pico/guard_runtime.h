@@ -52,6 +52,7 @@ bool guard_runtime_route_complete(AbvmVm *vm, uint16_t route_id, uint32_t now);
 bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);
 bool guard_runtime_photocell_enabled(void);
+bool guard_runtime_triple_photocell_enabled(void);
 bool guard_runtime_dual_sensor_ready(uint32_t now);
 uint16_t guard_runtime_dual_calibration_mask(void);
 uint16_t guard_runtime_photocell_calibration_mask(void);
@@ -79,6 +80,17 @@ bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
     const uint16_t photocell1_tolerances[9],
     const uint16_t photocell2_centers[9],
     const uint16_t photocell2_tolerances[9]);
+bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
+    uint16_t update_mask,
+    const uint16_t photocell1_centers[9],
+    const uint16_t photocell1_tolerances[9],
+    uint16_t photocell1_calibrated_mask,
+    const uint16_t photocell2_centers[9],
+    const uint16_t photocell2_tolerances[9],
+    uint16_t photocell2_calibrated_mask,
+    const uint16_t photocell3_centers[9],
+    const uint16_t photocell3_tolerances[9],
+    uint16_t photocell3_calibrated_mask);
 bool guard_runtime_set_profile_photocell_centers_mask(
     uint16_t update_mask, const uint16_t adc_centers[9]);
 bool guard_runtime_set_profile_photocell_tolerances_mask(

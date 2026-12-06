@@ -794,6 +794,135 @@ static void set_dual_light_sync(char *p){
     printf("OK|CALSYNC|DUAL|SET|revision=%lu\n",
            (unsigned long)calibration_store_revision());
 }
+static void print_triple_light_sync_profile(char *p){
+    uint32_t profile_id;
+    if(!guard_runtime_triple_photocell_enabled()){
+        printf("ERR|STATE|CALSYNC|TRIPLE\n");return;
+    }
+    if(strncmp(p,"profile=",8u)){printf("ERR|ARG|CALSYNC|TRIPLE\n");return;}
+    p+=8;
+    if(!parse_dual_sync_uint(&p,'\0',9u,&profile_id)||profile_id==0u){
+        printf("ERR|ARG|CALSYNC|TRIPLE\n");return;
+    }
+    uint32_t mean,mean_tolerance,difference_tolerance;
+    int32_t difference;
+    uint16_t centers[3],tolerances[3];
+    bool calibrated[3];
+    if(!guard_runtime_get_profile_pair_calibration((uint8_t)profile_id,
+           &mean,&mean_tolerance,&difference,&difference_tolerance)||
+       !guard_runtime_get_profile_photocell_calibration((uint8_t)profile_id,
+           &centers[0],&tolerances[0],&calibrated[0])||
+       !guard_runtime_get_profile_photocell2_calibration((uint8_t)profile_id,
+           &centers[1],&tolerances[1],&calibrated[1])||
+       !guard_runtime_get_profile_photocell3_calibration((uint8_t)profile_id,
+           &centers[2],&tolerances[2],&calibrated[2])){
+        printf("ERR|STATE|CALSYNC|TRIPLE\n");return;
+    }
+    printf("OK|CALSYNC|TRIPLE|revision=%lu|profile=%u:%u:%lu:%lu:%ld:%lu:"
+           "%u:%u:%u:%u:%u:%u:%u:%u:%u\n",
+        (unsigned long)calibration_store_revision(),(unsigned)profile_id,
+        guard_runtime_profile_pair_calibrated((uint8_t)profile_id)?1u:0u,
+        (unsigned long)mean,(unsigned long)mean_tolerance,(long)difference,
+        (unsigned long)difference_tolerance,
+        (unsigned)centers[0],(unsigned)tolerances[0],calibrated[0]?1u:0u,
+        (unsigned)centers[1],(unsigned)tolerances[1],calibrated[1]?1u:0u,
+        (unsigned)centers[2],(unsigned)tolerances[2],calibrated[2]?1u:0u);
+}
+static void set_triple_light_sync(char *p){
+    uint32_t profile_id,mean,mean_tolerance,difference_tolerance;
+    uint32_t centers[3],tolerances[3],calibrated[3];
+    int32_t difference;
+    uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
+    int32_t differences[9];
+    uint16_t centers1[9]={0},tolerances1[9]={0};
+    uint16_t centers2[9]={0},tolerances2[9]={0};
+    uint16_t centers3[9]={0},tolerances3[9]={0};
+    if(guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||
+       vm.status==ABVM_STATUS_PAUSED||calibration_runtime_active()){
+        printf("ERR|BUSY|CALSYNC|TRIPLE\n");return;
+    }
+    if(!guard_runtime_triple_photocell_enabled()){
+        printf("ERR|STATE|CALSYNC|TRIPLE\n");return;
+    }
+    if(strncmp(p,"profile=",8u)){printf("ERR|ARG|CALSYNC|TRIPLE\n");return;}
+    p+=8;
+    if(!parse_dual_sync_uint(&p,':',9u,&profile_id)||profile_id==0u||
+       !parse_dual_sync_uint(&p,':',20000000u,&mean)||
+       !parse_dual_sync_uint(&p,':',20000000u,&mean_tolerance)||
+       mean_tolerance<40u||
+       !parse_dual_sync_int(&p,':',-10000000,10000000,&difference)||
+       !parse_dual_sync_uint(&p,':',10000000u,&difference_tolerance)||
+       difference_tolerance<20u){
+        printf("ERR|ARG|CALSYNC|TRIPLE\n");return;
+    }
+    for(uint8_t channel=0u;channel<3u;++channel){
+        if(!parse_dual_sync_uint(&p,':',4095u,&centers[channel])||
+           !parse_dual_sync_uint(&p,':',4095u,&tolerances[channel])||
+           tolerances[channel]==0u||
+           !parse_dual_sync_uint(&p,channel==2u?'\0':':',1u,
+                                 &calibrated[channel])){
+            printf("ERR|ARG|CALSYNC|TRIPLE\n");return;
+        }
+    }
+    const uint8_t index=(uint8_t)(profile_id-1u);
+    const uint16_t bit=(uint16_t)(1u<<index);
+    for(uint8_t i=0u;i<9u;++i)
+        if(!guard_runtime_get_profile_pair_calibration((uint8_t)(i+1u),
+               &means[i],&mean_tolerances[i],&differences[i],
+               &difference_tolerances[i])){
+            printf("ERR|STATE|CALSYNC|TRIPLE\n");return;
+        }
+    means[index]=mean;
+    mean_tolerances[index]=mean_tolerance;
+    differences[index]=difference;
+    difference_tolerances[index]=difference_tolerance;
+    centers1[index]=(uint16_t)centers[0];
+    tolerances1[index]=(uint16_t)tolerances[0];
+    centers2[index]=(uint16_t)centers[1];
+    tolerances2[index]=(uint16_t)tolerances[1];
+    centers3[index]=(uint16_t)centers[2];
+    tolerances3[index]=(uint16_t)tolerances[2];
+    uint16_t calibrated_masks[3]={0u,0u,0u};
+    for(uint8_t channel=0u;channel<3u;++channel){
+        uint16_t old_center,old_tolerance;
+        bool old_calibrated=false;
+        bool have_old=channel==0u
+            ?guard_runtime_get_profile_photocell_calibration((uint8_t)profile_id,
+                &old_center,&old_tolerance,&old_calibrated)
+            :channel==1u
+                ?guard_runtime_get_profile_photocell2_calibration(
+                    (uint8_t)profile_id,&old_center,&old_tolerance,&old_calibrated)
+                :guard_runtime_get_profile_photocell3_calibration(
+                    (uint8_t)profile_id,&old_center,&old_tolerance,&old_calibrated);
+        if(!have_old||(old_calibrated&&!calibrated[channel])){
+            printf("ERR|ARG|CALSYNC|TRIPLE\n");return;
+        }
+        if(calibrated[channel])calibrated_masks[channel]=bit;
+    }
+    const uint16_t calibrated_pair_mask=(uint16_t)(
+        guard_runtime_dual_calibration_mask()|bit);
+    if(!guard_runtime_validate_profile_pair_calibration_values_mask(
+           calibrated_pair_mask,means,mean_tolerances,differences,
+           difference_tolerances)){
+        printf("ERR|FIT|CALSYNC|TRIPLE\n");return;
+    }
+    if(!calibration_store_dual_light_triple_sync(bit,means,mean_tolerances,
+           differences,difference_tolerances,centers1,tolerances1,
+           calibrated_masks[0],centers2,tolerances2,calibrated_masks[1],
+           centers3,tolerances3,calibrated_masks[2])){
+        printf("ERR|FLASH|CALSYNC|TRIPLE\n");return;
+    }
+    if(!guard_runtime_set_profile_pair_calibrations_mask(bit,means,
+           mean_tolerances,differences,difference_tolerances)||
+       !guard_runtime_set_profile_photocell_triple_calibrations_mask(bit,
+           centers1,tolerances1,calibrated_masks[0],
+           centers2,tolerances2,calibrated_masks[1],
+           centers3,tolerances3,calibrated_masks[2])){
+        printf("ERR|STATE|CALSYNC|TRIPLE\n");return;
+    }
+    printf("OK|CALSYNC|TRIPLE|SET|revision=%lu\n",
+           (unsigned long)calibration_store_revision());
+}
 static void release_all_actors(uint32_t now) {
     if(shift_checkpoint && shift_identity.phase!=SHIFT_FAILED) {
         shift_identity_cancel(&shift_identity);shift_failure_paused=true;
@@ -1536,6 +1665,13 @@ static void execute_command(char *line, uint32_t now) {
     else if (!strcmp(line,"CALSYNC|DUAL|GET")) print_dual_light_sync();
     else if (!strncmp(line,"CALSYNC|DUAL|SET|",17u))
         set_dual_light_sync(line+17u);
+    else if (!strncmp(line,"CALSYNC|TRIPLE|GET|",
+                      sizeof("CALSYNC|TRIPLE|GET|")-1u))
+        print_triple_light_sync_profile(
+            line+sizeof("CALSYNC|TRIPLE|GET|")-1u);
+    else if (!strncmp(line,"CALSYNC|TRIPLE|SET|",
+                      sizeof("CALSYNC|TRIPLE|SET|")-1u))
+        set_triple_light_sync(line+sizeof("CALSYNC|TRIPLE|SET|")-1u);
     else if (!strcmp(line,"CALSYNC|GET")) print_light_sync();
     else if (!strncmp(line,"CALSYNC|SET|",12)) set_light_sync(line+12);
     else if (!strcmp(line, "WHISPER")) { if (abvm_interrupt_route(&vm, WHISPER_ROUTE_ID, now)) printf("CONTROL|interrupt|route=Whisper\n"); else printf("ERR|CONTROL|interrupt\n"); }

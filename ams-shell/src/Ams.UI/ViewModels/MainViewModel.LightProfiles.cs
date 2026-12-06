@@ -143,6 +143,22 @@ public partial class MainViewModel
         try
         {
             LightProfileSaveStatus = "در حال خواندن کالیبراسیون نوری از برد…";
+            var tripleReply = await _bridge.SendAsync(
+                "CALSYNC|TRIPLE|GET|profile=1", 3);
+            if (tripleReply.StartsWith("OK|CALSYNC|TRIPLE|", StringComparison.Ordinal))
+            {
+                var tripleSnapshot = await ReadTriplePhotocellSnapshotAsync(tripleReply);
+                var importedTriple = TriplePhotocellBoardSync.Apply(
+                    tripleSnapshot, LightStateProfiles);
+                if (!SaveLightStateProfiles()) return false;
+                LightProfileSaveStatus =
+                    $"{importedTriple} پروفایل سه‌فتوسلی از برد وارد و ذخیره شد · revision {tripleSnapshot.Revision}. "
+                    + "مرکزهای فتوسل ۱ تا ۳ و تلورانس هر کانال بازیابی شدند.";
+                return true;
+            }
+            if (!IsTripleSyncUnsupported(tripleReply))
+                throw new InvalidOperationException(tripleReply);
+
             var dualReply = await _bridge.SendAsync("CALSYNC|DUAL|GET", 3);
             if (dualReply.StartsWith("OK|CALSYNC|DUAL|", StringComparison.Ordinal))
             {
@@ -228,6 +244,27 @@ public partial class MainViewModel
         try
         {
             LightProfileSaveStatus = $"در حال خواندن «{profile.Name}» از برد…";
+            var tripleReply = await _bridge.SendAsync(
+                $"CALSYNC|TRIPLE|GET|profile={Array.IndexOf(BoardLightSync.Ids, profileId) + 1}", 3);
+            if (tripleReply.StartsWith("OK|CALSYNC|TRIPLE|", StringComparison.Ordinal))
+            {
+                var tripleSnapshot = TriplePhotocellBoardSync.Parse(tripleReply);
+                if (!TriplePhotocellBoardSync.ApplyProfile(
+                        tripleSnapshot, LightStateProfiles, profileId))
+                {
+                    LightProfileSaveStatus =
+                        $"برد برای «{profile.Name}» داده‌ای ندارد؛ پروفایل‌های دیگر تغییر نکردند.";
+                    return false;
+                }
+                if (!SaveLightStateProfiles()) return false;
+                LightProfileSaveStatus =
+                    $"کالیبراسیون سه‌فتوسلی «{profile.Name}» از برد وارد و ذخیره شد · revision {tripleSnapshot.Revision}. "
+                    + "هشت وضعیت دیگر تغییر نکردند.";
+                return true;
+            }
+            if (!IsTripleSyncUnsupported(tripleReply))
+                throw new InvalidOperationException(tripleReply);
+
             var reply = await _bridge.SendAsync("CALSYNC|DUAL|GET", 3);
             if (!reply.StartsWith("OK|CALSYNC|DUAL|", StringComparison.Ordinal))
             {
@@ -271,6 +308,23 @@ public partial class MainViewModel
         }
         try
         {
+            var useTripleSync = LightStateProfiles.Any(profile =>
+                profile.TriplePhotocellCalibrationRequired);
+            if (useTripleSync)
+            {
+                var tripleProfileIds = LightStateProfiles
+                    .Where(profile => profile.Enabled && profile.HasDualSensorCalibration)
+                    .Select(profile => profile.Id)
+                    .ToArray();
+                if (tripleProfileIds.Length == 0)
+                {
+                    LightProfileSaveStatus =
+                        "ارسال انجام نشد: ابتدا کالیبراسیون جفتی یک وضعیت را کامل و اعمال کنید.";
+                    return false;
+                }
+                return await SendTriplePhotocellProfilesToBoardAsync(tripleProfileIds);
+            }
+
             var useDualSync = LightStateProfiles.Any(profile =>
                 profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired);
             if (useDualSync)
@@ -323,7 +377,121 @@ public partial class MainViewModel
                 "ارسال انجام نشد: این وضعیت باید فعال و جفت‌کالیبره باشد.";
             return false;
         }
+        if (LightStateProfiles.Any(candidate =>
+                candidate.TriplePhotocellCalibrationRequired))
+            return await SendTriplePhotocellProfilesToBoardAsync(new[] { profileId });
         return await SendDualLightProfilesToBoardAsync(new[] { profileId });
+    }
+
+    private async Task<TriplePhotocellBoardSnapshot> ReadTriplePhotocellSnapshotAsync(
+        string firstReply)
+    {
+        var snapshots = new List<TriplePhotocellBoardSnapshot>
+        {
+            TriplePhotocellBoardSync.Parse(firstReply),
+        };
+        if (snapshots[0].Profiles.Single().ProfileId != 1)
+            throw new FormatException("برد در پاسخ نخست شناسهٔ پروفایل نادرست برگرداند.");
+        for (var id = 2; id <= BoardLightSync.Ids.Length; id++)
+        {
+            var reply = await _bridge!.SendAsync(
+                $"CALSYNC|TRIPLE|GET|profile={id}", 3);
+            if (!reply.StartsWith("OK|CALSYNC|TRIPLE|", StringComparison.Ordinal))
+                throw new InvalidOperationException(reply);
+            var snapshot = TriplePhotocellBoardSync.Parse(reply);
+            if (snapshot.Profiles.Single().ProfileId != id)
+                throw new FormatException("برد شناسهٔ پروفایل درخواستی را برنگرداند.");
+            snapshots.Add(snapshot);
+        }
+        return TriplePhotocellBoardSync.Combine(snapshots);
+    }
+
+    private static bool IsTripleSyncUnsupported(string reply)
+        => reply == "ERR|COMMAND|unknown=CALSYNC|TRIPLE|GET|profile=1"
+           || reply == "ERR|STATE|CALSYNC|TRIPLE"
+           || reply.StartsWith("ERR|COMMAND|unknown=CALSYNC|TRIPLE|GET|profile=",
+               StringComparison.Ordinal);
+
+    private async Task<bool> SendTriplePhotocellProfilesToBoardAsync(
+        IReadOnlyCollection<string> profileIds)
+    {
+        if (_bridge is null || Connection != ConnectionState.Connected
+                            || _bridge.State != BridgeState.Connected)
+        {
+            LightProfileSaveStatus = "ارسال انجام نشد: ابتدا برد را متصل کنید.";
+            return false;
+        }
+
+        try
+        {
+            foreach (var profile in LightStateProfiles)
+            {
+                profile.DualSensorCalibrationRequired = true;
+                profile.TriplePhotocellCalibrationRequired = true;
+            }
+            if (!SaveLightStateProfiles()) return false;
+            LightProfileSaveStatus =
+                $"در حال ارسال {profileIds.Count} وضعیت سه‌فتوسلی به برد…";
+            foreach (var profileId in profileIds)
+            {
+                var command = TriplePhotocellBoardSync.BuildCommand(
+                    LightStateProfiles, profileId);
+                var reply = await _bridge.SendAsync(command, 5);
+                if (!reply.StartsWith("OK|CALSYNC|TRIPLE|SET|revision=",
+                        StringComparison.Ordinal))
+                {
+                    LightProfileSaveStatus = reply switch
+                    {
+                        _ when reply.StartsWith("ERR|COMMAND|unknown=", StringComparison.Ordinal)
+                            => "فریمور برد همگام‌سازی سه‌فتوسلی را نمی‌شناسد؛ Native UF2 نسخهٔ ۹ را روی برد فلش کنید.",
+                        _ when reply.StartsWith("ERR|FIT|CALSYNC|TRIPLE", StringComparison.Ordinal)
+                            => "برد این وضعیت را به‌دلیل هم‌پوشانی یا فاصلهٔ ایمنی ناکافی نپذیرفت.",
+                        _ when reply.StartsWith("ERR|BUSY|CALSYNC|TRIPLE", StringComparison.Ordinal)
+                            => "برد در حال اجرا یا کالیبراسیون است؛ آن را متوقف و دوباره تلاش کنید.",
+                        _ => "همگام‌سازی سه‌فتوسلی متوقف شد؛ ممکن است بعضی وضعیت‌ها ذخیره شده باشند. "
+                             + "پیش از تلاش دوباره از برد وارد کنید: " + reply,
+                    };
+                    return false;
+                }
+            }
+
+            var snapshots = new List<TriplePhotocellBoardSnapshot>();
+            foreach (var profileId in profileIds)
+            {
+                var numericId = Array.IndexOf(BoardLightSync.Ids, profileId) + 1;
+                var reply = await _bridge.SendAsync(
+                    $"CALSYNC|TRIPLE|GET|profile={numericId}", 3);
+                if (!reply.StartsWith("OK|CALSYNC|TRIPLE|", StringComparison.Ordinal))
+                    throw new InvalidOperationException(reply);
+                snapshots.Add(TriplePhotocellBoardSync.Parse(reply));
+            }
+            var snapshot = TriplePhotocellBoardSync.Combine(snapshots);
+            if (!TriplePhotocellBoardSync.Matches(
+                    snapshot, LightStateProfiles, profileIds))
+            {
+                LightProfileSaveStatus =
+                    "تأیید برد با مقادیر ارسالی یکسان نبود؛ پیش از تلاش دوباره، از برد وارد کنید.";
+                return false;
+            }
+
+            var unsentCount = LightStateProfiles.Count(profile =>
+                profile.Enabled && profile.DualSensorCalibrationRequired
+                && !profile.HasDualSensorCalibration);
+            var unsentNote = unsentCount > 0
+                ? $" {unsentCount} وضعیتِ هنوز جفت‌کالیبره‌نشده ارسال نشد."
+                : "";
+            LightProfileSaveStatus =
+                $"{profileIds.Count} وضعیت سه‌فتوسلی روی برد ذخیره و تأیید شد · revision {snapshot.Revision}. "
+                + $"وضعیت‌های دیگر تغییر نکردند.{unsentNote}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LightProfileSaveStatus = "ارسال یا خواندن تأیید سه‌فتوسلی ناموفق بود: "
+                                     + ex.Message
+                                     + "؛ پیش از تلاش دوباره، از برد وارد کنید.";
+            return false;
+        }
     }
 
     private async Task<bool> SendDualLightProfilesToBoardAsync(

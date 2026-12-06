@@ -217,6 +217,51 @@ var partialDualCommand = DualBoardLightSync.BuildCommand(
 Check(partialDualCommand
       == "CALSYNC|DUAL|SET|profiles=1:410:85:0:37:150,5:2010:60:0:30:150",
     "dual board sync can send selected calibrated profiles and photocell tolerance sparsely");
+var tripleTargets = dualTargets.Select(profile => profile.Copy()).ToList();
+tripleTargets[0].PhotocellAdcCenter = 1000;
+tripleTargets[0].HasPhotocellCalibration = true;
+tripleTargets[0].Photocell2AdcCenter = 1200;
+tripleTargets[0].Photocell3AdcCenter = 3000;
+tripleTargets[0].Photocell3AdcTolerance = 99;
+tripleTargets[0].HasPhotocell3Calibration = true;
+var tripleCommand = TriplePhotocellBoardSync.BuildCommand(tripleTargets, "desktop");
+Check(tripleCommand
+      == "CALSYNC|TRIPLE|SET|profile=1:410:85:0:37:1000:150:1:1200:150:0:3000:99:1",
+    "triple sync serializes paired values and three channel calibration states");
+var tripleReplies = tripleTargets.Select((profile, index) =>
+{
+    var id = index + 1;
+    return "OK|CALSYNC|TRIPLE|revision=88|profile="
+        + $"{id}:1:{(uint)Math.Round(profile.MeanLuxCenter * 20)}:"
+        + $"{(uint)Math.Round(profile.MeanLuxTolerance * 20)}:"
+        + $"{(int)Math.Round(profile.DifferenceLuxCenter * 10)}:"
+        + $"{(uint)Math.Round(profile.DifferenceLuxTolerance * 10)}:"
+        + $"{profile.PhotocellAdcCenter}:{profile.PhotocellAdcTolerance}:"
+        + $"{(profile.HasPhotocellCalibration ? 1 : 0)}:"
+        + $"{profile.Photocell2AdcCenter}:{profile.Photocell2AdcTolerance}:"
+        + $"{(profile.HasPhotocell2Calibration ? 1 : 0)}:"
+        + $"{profile.Photocell3AdcCenter}:{profile.Photocell3AdcTolerance}:"
+        + $"{(profile.HasPhotocell3Calibration ? 1 : 0)}";
+}).ToArray();
+var tripleSingleSnapshot = TriplePhotocellBoardSync.Parse(tripleReplies[0]);
+var tripleSnapshot = TriplePhotocellBoardSync.Combine(tripleReplies.Select(
+    TriplePhotocellBoardSync.Parse));
+var tripleImportTargets = LightStateDefaults.CreateInitialProfiles();
+Check(tripleSingleSnapshot.Revision == 88
+      && tripleSingleSnapshot.Profiles.Single().HasDualCalibration
+      && tripleSingleSnapshot.Profiles.Single().HasPhotocell3Calibration
+      && tripleSnapshot.Profiles.Count == 9
+      && TriplePhotocellBoardSync.Matches(
+          tripleSnapshot, tripleTargets, new[] { "desktop" })
+      && TriplePhotocellBoardSync.Apply(tripleSnapshot, tripleImportTargets) == 9
+      && tripleImportTargets.All(profile => profile.TriplePhotocellCalibrationRequired)
+      && tripleImportTargets[0].HasPhotocellCalibration
+      && tripleImportTargets[0].PhotocellAdcCenter == 1000
+      && !tripleImportTargets[0].HasPhotocell2Calibration
+      && tripleImportTargets[0].Photocell2AdcCenter == 1200
+      && tripleImportTargets[0].HasPhotocell3Calibration
+      && tripleImportTargets[0].Photocell3AdcCenter == 3000,
+    "triple sync parses coherent snapshots, verifies, and imports all channel centers");
 var dualSnapshot = DualBoardLightSync.Parse(
     "OK|CALSYNC|DUAL|revision=73|photocell=1|profiles="
     + string.Join(",", BoardLightSync.Ids.Select((profileId, index) =>

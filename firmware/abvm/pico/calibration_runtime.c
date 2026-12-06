@@ -651,12 +651,19 @@ static void apply_saved_light(void){
         uint16_t photocell_tolerances[LIGHT_PROFILE_COUNT]={0};
         uint16_t photocell2_centers[LIGHT_PROFILE_COUNT]={0};
         uint16_t photocell2_tolerances[LIGHT_PROFILE_COUNT]={0};
+        uint16_t photocell3_centers[LIGHT_PROFILE_COUNT]={0};
+        uint16_t photocell3_tolerances[LIGHT_PROFILE_COUNT]={0};
         uint16_t saved_mask=0u;
         uint16_t saved_photocell_center_mask=0u;
         uint16_t saved_photocell_tolerance_mask=0u;
         uint16_t saved_photocell2_mask=0u;
+        uint16_t saved_photocell_triple_mask=0u;
+        uint16_t photocell1_calibrated_mask=0u;
+        uint16_t photocell2_calibrated_mask=0u;
+        uint16_t photocell3_calibrated_mask=0u;
         for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i){
             uint8_t id=(uint8_t)(i+1u);
+            uint16_t bit=(uint16_t)(1u<<i);
             if(!guard_runtime_get_profile_pair_calibration(id,&means[i],
                     &mean_tolerances[i],&differences[i],
                     &difference_tolerances[i]))return;
@@ -676,22 +683,57 @@ static void apply_saved_light(void){
             if(guard_runtime_get_profile_photocell_calibration(id,
                     &photocell_centers[i],&photocell_tolerances[i],
                     &photocell_calibrated)){
+                if(photocell_calibrated)photocell1_calibrated_mask|=bit;
                 uint16_t saved_center,saved_tolerance;
                 if(calibration_store_photocell_center_get(id,&saved_center)){
                     photocell_centers[i]=saved_center;
                     saved_photocell_center_mask|=(uint16_t)(1u<<i);
+                    photocell1_calibrated_mask|=bit;
+                    saved_photocell_triple_mask|=bit;
                 }
                 if(calibration_store_photocell_tolerance_get(id,
                         &saved_tolerance)){
                     photocell_tolerances[i]=saved_tolerance;
                     saved_photocell_tolerance_mask|=(uint16_t)(1u<<i);
+                    saved_photocell_triple_mask|=bit;
                 }
-                if(calibration_store_photocell2_center_get(id,&saved_center)&&
-                   calibration_store_photocell2_tolerance_get(id,
-                        &saved_tolerance)){
+                if(guard_runtime_triple_photocell_enabled()){
+                    bool calibrated2=false,calibrated3=false;
+                    if(!guard_runtime_get_profile_photocell2_calibration(id,
+                            &photocell2_centers[i],
+                            &photocell2_tolerances[i],&calibrated2)||
+                       !guard_runtime_get_profile_photocell3_calibration(id,
+                            &photocell3_centers[i],
+                            &photocell3_tolerances[i],&calibrated3))return;
+                    if(calibrated2)photocell2_calibrated_mask|=bit;
+                    if(calibrated3)photocell3_calibrated_mask|=bit;
+                    if(calibration_store_photocell2_center_get(id,&saved_center)){
+                        photocell2_centers[i]=saved_center;
+                        photocell2_calibrated_mask|=bit;
+                        saved_photocell2_mask|=bit;
+                        saved_photocell_triple_mask|=bit;
+                    }
+                    if(calibration_store_photocell2_tolerance_get(id,
+                            &saved_tolerance)){
+                        photocell2_tolerances[i]=saved_tolerance;
+                        saved_photocell_triple_mask|=bit;
+                    }
+                    if(calibration_store_photocell3_center_get(id,&saved_center)){
+                        photocell3_centers[i]=saved_center;
+                        photocell3_calibrated_mask|=bit;
+                        saved_photocell_triple_mask|=bit;
+                    }
+                    if(calibration_store_photocell3_tolerance_get(id,
+                            &saved_tolerance)){
+                        photocell3_tolerances[i]=saved_tolerance;
+                        saved_photocell_triple_mask|=bit;
+                    }
+                } else if(calibration_store_photocell2_center_get(id,&saved_center)&&
+                          calibration_store_photocell2_tolerance_get(id,
+                                &saved_tolerance)){
                     photocell2_centers[i]=saved_center;
                     photocell2_tolerances[i]=saved_tolerance;
-                    saved_photocell2_mask|=(uint16_t)(1u<<i);
+                    saved_photocell2_mask|=bit;
                 }
             }
         }
@@ -700,13 +742,21 @@ static void apply_saved_light(void){
         if(saved_mask)
             (void)guard_runtime_set_profile_pair_calibrations_mask(saved_mask,
                 means,mean_tolerances,differences,difference_tolerances);
-        if(saved_photocell_tolerance_mask)
+        if(saved_photocell_triple_mask&&
+           guard_runtime_triple_photocell_enabled())
+            (void)guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                saved_photocell_triple_mask,photocell_centers,
+                photocell_tolerances,photocell1_calibrated_mask,
+                photocell2_centers,photocell2_tolerances,
+                photocell2_calibrated_mask,photocell3_centers,
+                photocell3_tolerances,photocell3_calibrated_mask);
+        else if(saved_photocell_tolerance_mask)
             (void)guard_runtime_set_profile_photocell_tolerances_mask(
                 saved_photocell_tolerance_mask,photocell_tolerances);
-        if(saved_photocell_center_mask)
+        if(!guard_runtime_triple_photocell_enabled()&&saved_photocell_center_mask)
             (void)guard_runtime_set_profile_photocell_centers_mask(
                 saved_photocell_center_mask,photocell_centers);
-        if(saved_photocell2_mask)
+        if(!guard_runtime_triple_photocell_enabled()&&saved_photocell2_mask)
             (void)guard_runtime_set_profile_photocell2_calibrations_mask(
                 saved_photocell2_mask,photocell2_centers,
                 photocell2_tolerances);

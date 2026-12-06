@@ -806,6 +806,64 @@ bool calibration_store_photocell_triple_sync(uint16_t mask,
     if(persist())return true;
     current=before;active_offset=before_offset;return false;
 }
+bool calibration_store_dual_light_triple_sync(uint16_t mask,
+    const uint32_t means[9],const uint32_t mean_tolerances[9],
+    const int32_t differences[9],const uint32_t difference_tolerances[9],
+    const uint16_t centers1[9],const uint16_t tolerances1[9],
+    uint16_t calibrated1_mask,const uint16_t centers2[9],
+    const uint16_t tolerances2[9],uint16_t calibrated2_mask,
+    const uint16_t centers3[9],const uint16_t tolerances3[9],
+    uint16_t calibrated3_mask){
+    if(!mask||(mask&~0x01ffu)||!means||!mean_tolerances||!differences||
+       !difference_tolerances||!centers1||!tolerances1||!centers2||
+       !tolerances2||!centers3||!tolerances3||
+       (calibrated1_mask&~mask)||(calibrated2_mask&~mask)||
+       (calibrated3_mask&~mask))return false;
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)if(mask&(uint16_t)(1u<<i)){
+        if(means[i]>20000000u||differences[i]<-10000000||
+           differences[i]>10000000||!mean_tolerances[i]||
+           mean_tolerances[i]>20000000u||!difference_tolerances[i]||
+           difference_tolerances[i]>10000000u||
+           centers1[i]>4095u||!tolerances1[i]||tolerances1[i]>4095u||
+           centers2[i]>4095u||!tolerances2[i]||tolerances2[i]>4095u||
+           centers3[i]>4095u||!tolerances3[i]||tolerances3[i]>4095u)
+            return false;
+    }
+    CalibrationRecord before=current;
+    uint32_t before_offset=active_offset;
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;++i)if(mask&(uint16_t)(1u<<i)){
+        const uint16_t bit=(uint16_t)(1u<<i);
+        current.payload.dual_mean_center_half_tenths[i]=means[i];
+        current.payload.dual_mean_tolerance_half_tenths[i]=mean_tolerances[i];
+        current.payload.dual_difference_center_tenths[i]=differences[i];
+        current.payload.dual_difference_tolerance_tenths[i]=difference_tolerances[i];
+        if(calibrated1_mask&bit){
+            current.payload.photocell_adc_center[i]=centers1[i];
+            current.payload.photocell_center_mask|=bit;
+        } else if(!(current.payload.photocell_center_mask&bit))
+            current.payload.photocell_adc_center[i]=centers1[i];
+        current.payload.photocell_adc_tolerance[i]=tolerances1[i];
+        if(calibrated2_mask&bit){
+            current.payload.photocell2_adc_center[i]=centers2[i];
+            current.payload.photocell2_center_mask|=bit;
+        } else if(!(current.payload.photocell2_center_mask&bit))
+            current.payload.photocell2_adc_center[i]=centers2[i];
+        current.payload.photocell2_adc_tolerance[i]=tolerances2[i];
+        if(calibrated3_mask&bit){
+            current.payload.photocell3_adc_center[i]=centers3[i];
+            current.payload.photocell3_center_mask|=bit;
+        } else if(!(current.payload.photocell3_center_mask&bit))
+            current.payload.photocell3_adc_center[i]=centers3[i];
+        current.payload.photocell3_adc_tolerance[i]=tolerances3[i];
+        current.payload.photocell_tolerance_mask|=bit;
+        current.payload.photocell2_tolerance_mask|=bit;
+        current.payload.photocell3_tolerance_mask|=bit;
+    }
+    current.payload.dual_light_center_mask|=mask;
+    current.payload.dual_light_tolerance_mask|=mask;
+    if(persist())return true;
+    current=before;active_offset=before_offset;return false;
+}
 bool calibration_store_photocell_pair_sync(uint16_t mask,
     const uint16_t centers[9],const uint16_t tolerances[9],
     const uint16_t centers2[9],const uint16_t tolerances2[9]){

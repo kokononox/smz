@@ -89,7 +89,9 @@ public static class NativeUf2Exporter
     {
         var profiles = new JsonArray();
         var configuredProfiles = LightStateProfileStore.Load();
-        var dualSensor = configuredProfiles.Any(profile =>
+        var triplePhotocell = configuredProfiles.Any(profile =>
+            profile.TriplePhotocellCalibrationRequired);
+        var dualSensor = triplePhotocell || configuredProfiles.Any(profile =>
             profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired);
         if (dualSensor)
         {
@@ -144,9 +146,23 @@ public static class NativeUf2Exporter
                 nativeProfile["differenceLuxTolerance"] = pairedCalibration
                     ? profile.DifferenceLuxTolerance : DualLightCalibration.MinimumAxisToleranceLux;
                 nativeProfile["photocellAdcCalibrated"] = profile.HasPhotocellCalibration;
-                nativeProfile["photocellAdcCenter"] = profile.HasPhotocellCalibration
-                    ? profile.PhotocellAdcCenter : 0;
+                nativeProfile["photocellAdcCenter"] = triplePhotocell
+                    ? profile.PhotocellAdcCenter
+                    : profile.HasPhotocellCalibration ? profile.PhotocellAdcCenter : 0;
                 nativeProfile["photocellAdcTolerance"] = profile.PhotocellAdcTolerance;
+                if (triplePhotocell)
+                {
+                    nativeProfile["photocell2AdcCalibrated"] =
+                        profile.HasPhotocell2Calibration;
+                    nativeProfile["photocell2AdcCenter"] = profile.Photocell2AdcCenter;
+                    nativeProfile["photocell2AdcTolerance"] =
+                        profile.Photocell2AdcTolerance;
+                    nativeProfile["photocell3AdcCalibrated"] =
+                        profile.HasPhotocell3Calibration;
+                    nativeProfile["photocell3AdcCenter"] = profile.Photocell3AdcCenter;
+                    nativeProfile["photocell3AdcTolerance"] =
+                        profile.Photocell3AdcTolerance;
+                }
             }
             profiles.Add(nativeProfile);
         }

@@ -42,6 +42,12 @@ public class LightStateProfile
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool DualSensorCalibrationRequired { get; set; }
+    /// <summary>
+    /// The active native Guard layout uses all three photocell channels.
+    /// Preserves the v9 export format after importing or synchronizing a board.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TriplePhotocellCalibrationRequired { get; set; }
     /// <summary>Center of (L1 + L2) / 2, in Lux.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public double MeanLuxCenter { get; set; }

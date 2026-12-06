@@ -214,5 +214,23 @@ int main(void){
  c3[0]=4096u;
  assert(!calibration_store_photocell_triple_sync(1u,c1,t1,c2,t2,c3,t3));
  assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ means[0]=3330u;mean_tolerances[0]=100u;differences[0]=-680;
+ difference_tolerances[0]=60u;c3[0]=3456u;
+ assert(calibration_store_dual_light_triple_sync(1u,means,mean_tolerances,
+        differences,difference_tolerances,c1,t1,1u,c2,t2,1u,c3,t3,1u));
+ calibration_store_init(&vm);
+ assert(calibration_store_dual_light_get(1,&mean,&difference)&&
+        mean==3330u&&difference==-680);
+ assert(calibration_store_photocell_center_get(1,&photo1)&&photo1==1235u);
+ assert(calibration_store_photocell2_center_get(1,&photo2)&&photo2==2346u);
+ assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ means[0]=4440u;mean_tolerances[0]=120u;differences[0]=900;
+ difference_tolerances[0]=70u;c3[0]=3500u;corrupt_write=true;
+ assert(!calibration_store_dual_light_triple_sync(1u,means,mean_tolerances,
+        differences,difference_tolerances,c1,t1,1u,c2,t2,1u,c3,t3,1u));
+ corrupt_write=false;calibration_store_init(&vm);
+ assert(calibration_store_dual_light_get(1,&mean,&difference)&&
+        mean==3330u&&difference==-680);
+ assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
  free(test_flash);puts("actual NVM migration, paired centers/tolerances, atomic save and rollback passed");return 0;
 }

@@ -244,6 +244,7 @@ public static class DualBoardLightSync
             var target = targetById[id];
             target.HasDualSensorCalibration = candidate.HasDualSensorCalibration;
             target.DualSensorCalibrationRequired = candidate.DualSensorCalibrationRequired;
+            target.TriplePhotocellCalibrationRequired = false;
             target.MeanLuxCenter = candidate.MeanLuxCenter;
             target.MeanLuxTolerance = candidate.MeanLuxTolerance;
             target.DifferenceLuxCenter = candidate.DifferenceLuxCenter;
@@ -328,6 +329,7 @@ public static class DualBoardLightSync
 
         target.HasDualSensorCalibration = candidate.HasDualSensorCalibration;
         target.DualSensorCalibrationRequired = candidate.DualSensorCalibrationRequired;
+        target.TriplePhotocellCalibrationRequired = false;
         target.MeanLuxCenter = candidate.MeanLuxCenter;
         target.MeanLuxTolerance = candidate.MeanLuxTolerance;
         target.DifferenceLuxCenter = candidate.DifferenceLuxCenter;

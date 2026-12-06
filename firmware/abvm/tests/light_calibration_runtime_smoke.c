@@ -96,6 +96,12 @@ bool calibration_store_photocell2_tolerance_get(uint8_t id,uint16_t *tolerance){
     !(photocell2_saved_tolerance_mask&(uint16_t)(1u<<(id-1u))))return false;
  *tolerance=stored_photocell2_tolerances[id-1u];return true;
 }
+bool calibration_store_photocell3_center_get(uint8_t id,uint16_t *center){
+ (void)id;(void)center;return false;
+}
+bool calibration_store_photocell3_tolerance_get(uint8_t id,uint16_t *tolerance){
+ (void)id;(void)tolerance;return false;
+}
 bool calibration_store_photocell_sync(uint16_t mask,const uint16_t centers[9],
  const uint16_t tolerances[9]){
  if(fail_save)return false;
@@ -132,6 +138,7 @@ bool guard_runtime_set_profile_range(uint8_t id,uint32_t l,uint32_t h){
 }
 bool guard_runtime_dual_sensor_enabled(void){return dual_sensor_enabled;}
 bool guard_runtime_photocell_enabled(void){return photocell_enabled;}
+bool guard_runtime_triple_photocell_enabled(void){return false;}
 bool guard_runtime_get_profile_photocell_calibration(uint8_t id,
  uint16_t *center,uint16_t *tolerance,bool *calibrated){
  if(!photocell_enabled||id<1u||id>9u||!center||!tolerance||!calibrated)
@@ -149,6 +156,21 @@ bool guard_runtime_get_profile_photocell2_calibration(uint8_t id,
  *tolerance=photocell2_tolerances[id-1u];
  *calibrated=(photocell2_runtime_mask&(uint16_t)(1u<<(id-1u)))!=0u;
  return true;
+}
+bool guard_runtime_get_profile_photocell3_calibration(uint8_t id,
+ uint16_t *center,uint16_t *tolerance,bool *calibrated){
+ (void)id;(void)center;(void)tolerance;(void)calibrated;return false;
+}
+bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
+ uint16_t mask,const uint16_t centers1[9],const uint16_t tolerances1[9],
+ uint16_t calibrated1_mask,const uint16_t centers2[9],
+ const uint16_t tolerances2[9],uint16_t calibrated2_mask,
+ const uint16_t centers3[9],const uint16_t tolerances3[9],
+ uint16_t calibrated3_mask){
+ (void)mask;(void)centers1;(void)tolerances1;(void)calibrated1_mask;
+ (void)centers2;(void)tolerances2;(void)calibrated2_mask;
+ (void)centers3;(void)tolerances3;(void)calibrated3_mask;
+ return false;
 }
 uint8_t guard_runtime_unique_primary_profile(uint32_t lux){
  (void)lux;return unique_primary_result;
