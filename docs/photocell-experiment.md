@@ -28,7 +28,13 @@ has not yet been flashed or accepted on hardware. The Status-tab shift-check
 enable/disable control is implemented; new workspaces default to ON while
 older `.amsj` projects retain their prior identity-only behavior.
 Workflow artifacts are experimental smoke builds, not a final project-specific
-three-photocell release. Verify GP28/27/26 wiring and behavior on the actual
+three-photocell release. Phase 7 now builds and verifies a flat 30-image
+bank-aware smoke package: the index records the exact ABP hash, while the
+packager reads each UF2 slot and confirms the embedded program matches both
+the source ABP and firmware manifest. Workflow run
+[47667062431](https://github.com/kokononox/smz/actions/runs/47667062431)
+passed both Windows and Pico jobs; its artifacts are smoke-only and do not
+contain the user's project. Verify GP28/27/26 wiring and behavior on the actual
 Pico before deployment. The Persian work order in
 [`docs/dual-bh1750-work-order-fa.md`](dual-bh1750-work-order-fa.md) is the
 upgrade ledger. The physical day/night selector interlock is Phase 5 and is implemented in
@@ -38,8 +44,9 @@ unverified. Phase 6 keeps schedule, identity, Startup, and
 `SwitchToDay`/`SwitchToNight` shared. Existing calibration migrates to the Day
 bank; Night starts uncalibrated, with no cross-bank fallback. The v14 Flash
 migration, Studio v16 banks, Native UF2 export, and firmware bank selection
-are implemented; CI passed, while project-specific UF2 flashing and physical
-board acceptance remain outstanding.
+are implemented; CI passed. The 30-image smoke-package gate also passes, while
+project-specific UF2 packaging/flashing and physical board acceptance remain
+outstanding.
 
 The firmware reads and manually calibrates bare LDRs. They remain separate
 from the two BH1750 sensors; the LDRs are used only as ambiguity evidence and
