@@ -107,13 +107,14 @@ firmware remains parseable and reports no third-channel data.
   paired BH1750 readings remain outside every calibrated Lux range and its
   configured tolerance margin for three distinct samples, Guard pauses the
   macro, releases held actors, and keeps the active profile and VM step. This
-  is an out-of-range reading, not a stale/communication timeout. Recovery is
-  deliberately fail-closed: either eight fresh paired readings return to the
-  active profile with a two-of-three LDR majority, or exactly one BH1750 axis
-  uniquely supports the active profile while the LDR majority corroborates it.
-  In the latter case, twelve stable samples may build a RAM-only center overlay
-  for that active profile, bounded to three times its saved tolerances; eight
-  further verified samples are required before automatic resume. The saved
+  is an out-of-range reading, not a stale/communication timeout. Recovery
+  always requires twelve stable samples followed by eight verified samples;
+  at every sample the same saved-calibration BH1750 axis support and a
+  two-of-three LDR majority must corroborate the active profile. The temporary
+  overlay is bounded to three times the saved tolerances. It preserves the
+  supporting BH center and does not move an axis within its projected saved
+  range. Evidence of a different uniquely matching BH profile blocks recovery.
+  These checks cannot identify every uncalibrated scene. The saved
   calibration is never changed, and the temporary overlay is cleared when
   Guard stops or restarts. If both BH1750 axes are out of range, the LDRs alone
   cannot authorize recovery; Guard remains paused until the required evidence

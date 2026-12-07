@@ -121,6 +121,7 @@ typedef struct GuardState {
     uint8_t light_range_profile;
     uint8_t light_range_trip_samples;
     uint8_t light_range_cal_samples;
+    uint8_t light_range_anchor_mask;
     uint8_t light_range_verify_samples;
     uint32_t light_range_trip_last_sample_at;
     uint32_t light_range_last_sample_at;
@@ -484,6 +485,15 @@ static GuardProfile *unique_pair_or_photocell_match(
     if(matches_out)*matches_out=matches;
     return NULL;
 }
+static bool project_pair_profile(const GuardProfile *profile,bool secondary,
+                                 uint32_t *center,uint32_t *radius);
+static bool light_range_axis_outside_saved(const GuardProfile *profile,
+                                            bool secondary,int64_t value) {
+    uint32_t center=0u,radius=0u;
+    if(value<0||!project_pair_profile(profile,secondary,&center,&radius))
+        return false;
+    return magnitude_i64(value-(int64_t)center)>(uint64_t)radius;
+}
 static bool light_range_photo_supports_active(
     bool photocell1_valid,uint16_t photocell1_adc,
     bool photocell2_valid,uint16_t photocell2_adc,
@@ -501,6 +511,7 @@ static bool light_range_photo_supports_active(
 static void reset_light_range_learning(void) {
     guard.light_range_cal_samples=0u;
     guard.light_range_verify_samples=0u;
+    guard.light_range_anchor_mask=0u;
     guard.light_range_mean_sum=0u;
     guard.light_range_difference_sum=0;
     guard.light_range_seed_mean=0u;
@@ -542,15 +553,21 @@ static void service_light_range_recovery_sample(
         photocell3_valid,photocell3_adc);
     const uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
     const uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
-    const bool bh_support=primary==profile->id||secondary==profile->id;
+    const uint8_t anchor_mask=(uint8_t)((primary==profile->id?1u:0u)|
+                                         (secondary==profile->id?2u:0u));
 
-    /* Both stages require an independently calibrated, unambiguous BH axis
-     * AND the photocell majority. An overlay never supplies its own evidence. */
-    if(!photo_support||!bh_support) {
+    /* Every sample needs the same saved-calibration BH anchor and LDR vote.
+     * Switching the supporting BH axis cannot form a single stable window. */
+    if(!photo_support||!anchor_mask||
+       (primary&&primary!=profile->id)||
+       (secondary&&secondary!=profile->id)||
+       (guard.light_range_anchor_mask&&
+        guard.light_range_anchor_mask!=anchor_mask)) {
         guard.light_range_overlay_valid=false;
         reset_light_range_learning();
         return;
     }
+    if(!guard.light_range_anchor_mask)guard.light_range_anchor_mask=anchor_mask;
 
     if(guard.light_range_overlay_valid) {
         uint16_t pair_candidates=dual_pair_candidate_mask(lux1_tenths,
@@ -601,10 +618,35 @@ static void service_light_range_recovery_sample(
     }
     if(guard.light_range_cal_samples<GUARD_LIGHT_RANGE_CAL_SAMPLES)return;
 
-    const uint32_t mean_center=(uint32_t)(
+    const int64_t observed_mean=(int64_t)(
         guard.light_range_mean_sum/GUARD_LIGHT_RANGE_CAL_SAMPLES);
-    const int32_t difference_center=(int32_t)(
+    const int64_t observed_difference=(int64_t)(
         guard.light_range_difference_sum/GUARD_LIGHT_RANGE_CAL_SAMPLES);
+    int64_t mean_center=profile->mean_center_half_tenths;
+    int64_t difference_center=profile->difference_center_tenths;
+    /* M is L1+L2 and D is L2-L1. Change only the unsupported axis;
+     * the supported sensor's stored center remains exactly unchanged.
+     * If both axes support the profile, keep both saved centers. */
+    if(guard.light_range_anchor_mask==1u&&
+       light_range_axis_outside_saved(profile,true,
+                                      (observed_mean+observed_difference)/2)) {
+        int64_t delta=((observed_mean+observed_difference)-
+                       (mean_center+difference_center))/2;
+        mean_center+=delta;
+        difference_center+=delta;
+    } else if(guard.light_range_anchor_mask==2u&&
+              light_range_axis_outside_saved(profile,false,
+                                             (observed_mean-observed_difference)/2)) {
+        int64_t delta=((observed_mean-observed_difference)-
+                       (mean_center-difference_center))/2;
+        mean_center+=delta;
+        difference_center-=delta;
+    }
+    if(mean_center<0||mean_center>UINT32_MAX||
+       difference_center<INT32_MIN||difference_center>INT32_MAX) {
+        reset_light_range_learning();
+        return;
+    }
     const uint64_t mean_limit=(uint64_t)profile->mean_tolerance_half_tenths*3u;
     const uint64_t difference_limit=
         (uint64_t)profile->difference_tolerance_tenths*3u;
@@ -620,8 +662,8 @@ static void service_light_range_recovery_sample(
 
     /* This overlay is RAM-only, scoped to this active profile and cleared on
      * Guard stop/start. Persistent profile calibration is never modified. */
-    guard.light_range_overlay_mean_center=mean_center;
-    guard.light_range_overlay_difference_center=difference_center;
+    guard.light_range_overlay_mean_center=(uint32_t)mean_center;
+    guard.light_range_overlay_difference_center=(int32_t)difference_center;
     guard.light_range_overlay_valid=true;
     guard.light_range_cal_samples=0u;
     guard.light_range_mean_sum=0u;

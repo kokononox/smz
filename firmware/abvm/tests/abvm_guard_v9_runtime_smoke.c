@@ -399,8 +399,9 @@ int main(int argc,char **argv) {
             pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
             guard_runtime_service(&vm,510u);
             ok=require(guard_runtime_light_range_recovery_pending()&&
-                       guard_runtime_profile_matches_pair(1u,957u,1100u),
-                       "twelve distinct stable samples build a temporary center");
+                       guard_runtime_profile_matches_pair(1u,957u,1100u)&&
+                       !guard_runtime_profile_matches_pair(1u,970u,1100u),
+                       "temporary center preserves the saved healthy primary axis");
         }
         if(ok) {
             /* Both BH axes outside the original range must invalidate the
@@ -491,8 +492,9 @@ int main(int argc,char **argv) {
                     &vm,957u,1043u,true,1000u,true,900u,true,800u,
                     610u+sample);
             ok=require(!guard_runtime_take_event(&event)&&
-                       !guard_runtime_resume(),
-                       "both supporting axes still require verification");
+                       !guard_runtime_resume()&&
+                       !guard_runtime_profile_matches_pair(1u,970u,1043u),
+                       "both supporting axes keep their original centers");
             for(uint32_t sample=0u;sample<8u;++sample)
                 guard_runtime_observe_pair_with_triple_photocells(
                     &vm,957u,1043u,true,1000u,true,900u,true,800u,
@@ -500,6 +502,47 @@ int main(int argc,char **argv) {
             ok=ok&&require(guard_runtime_take_event(&event)&&
                        !strcmp(event.reason,"bh1750-range-recovered-auto-resume"),
                        "both supporting axes can complete full 12 plus 8 recovery");
+        }
+    }
+    if(ok) {
+        GuardRuntimeEvent event;
+        guard_runtime_stop();
+        ok=require(start_ambiguous_runtime(&vm,700u),"restart for inverse recovery");
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1043u,true,1000u,true,900u,true,800u,710u);
+            (void)guard_runtime_take_event(&event);
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1043u,true,1000u,true,900u,true,800u,810u);
+            (void)guard_runtime_take_event(&event);
+            ok=require(move_second_profile_away_from_primary_axis(),"separate BH axes");
+        }
+        if(ok) {
+            for(uint32_t i=0u;i<3u;++i)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,5000000u,1043u,true,1000u,true,900u,true,800u,820u+i);
+            ok=require(guard_runtime_take_event(&event)&&
+                event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY,"inverse recovery pauses");
+        }
+        if(ok) {
+            for(uint32_t i=0u;i<11u;++i)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,900u,1043u,true,1000u,true,900u,true,800u,830u+i);
+            /* The supporting axis changes; old samples cannot carry over. */
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1100u,true,1000u,true,900u,true,800u,841u);
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,900u,1043u,true,1000u,true,900u,true,800u,842u);
+            ok=require(!guard_runtime_profile_matches_pair(1u,900u,1043u),
+                       "changing BH anchor resets recovery samples");
+        }
+        if(ok) {
+            for(uint32_t i=1u;i<12u;++i)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,900u,1043u,true,1000u,true,900u,true,800u,842u+i);
+            ok=require(guard_runtime_profile_matches_pair(1u,900u,1043u)&&
+                       !guard_runtime_profile_matches_pair(1u,900u,1070u),
+                       "inverse recovery preserves the healthy secondary center");
         }
     }
     free(image);
