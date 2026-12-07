@@ -540,18 +540,29 @@ static void service_light_range_recovery_sample(
     const bool photo_support=light_range_photo_supports_active(
         photocell1_valid,photocell1_adc,photocell2_valid,photocell2_adc,
         photocell3_valid,photocell3_adc);
-    uint16_t pair_candidates=dual_pair_candidate_mask(lux1_tenths,
-                                                       lux2_tenths);
+    const uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
+    const uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
+    const bool bh_support=primary==profile->id||secondary==profile->id;
 
-    /* A fully calibrated paired match plus an independent LDR majority is
-     * sufficient to finish recovery without any temporary adjustment. */
-    if(pair_candidates==active_bit&&photo_support) {
-        guard.light_range_cal_samples=0u;
-        if(guard.light_range_verify_samples<
-           GUARD_LIGHT_RANGE_VERIFY_SAMPLES)
+    /* Both stages require an independently calibrated, unambiguous BH axis
+     * AND the photocell majority. An overlay never supplies its own evidence. */
+    if(!photo_support||!bh_support) {
+        guard.light_range_overlay_valid=false;
+        reset_light_range_learning();
+        return;
+    }
+
+    if(guard.light_range_overlay_valid) {
+        uint16_t pair_candidates=dual_pair_candidate_mask(lux1_tenths,
+                                                           lux2_tenths);
+        if(pair_candidates!=active_bit) {
+            guard.light_range_overlay_valid=false;
+            reset_light_range_learning();
+            return;
+        }
+        if(guard.light_range_verify_samples<GUARD_LIGHT_RANGE_VERIFY_SAMPLES)
             ++guard.light_range_verify_samples;
-        if(guard.light_range_verify_samples>=
-           GUARD_LIGHT_RANGE_VERIFY_SAMPLES) {
+        if(guard.light_range_verify_samples>=GUARD_LIGHT_RANGE_VERIFY_SAMPLES) {
             guard.light_range_recovery_ready=true;
             emit(GUARD_EVENT_LIGHT_RANGE_RECOVERY,profile->id,0u,0u,
                  (uint32_t)(((uint64_t)lux1_tenths+lux2_tenths+1u)/2u),
@@ -560,17 +571,8 @@ static void service_light_range_recovery_sample(
         return;
     }
 
-    guard.light_range_verify_samples=0u;
-    const uint8_t primary=guard_runtime_unique_primary_profile(lux1_tenths);
-    const uint8_t secondary=guard_runtime_unique_secondary_profile(lux2_tenths);
-    const bool primary_supports=primary==profile->id;
-    const bool secondary_supports=secondary==profile->id;
-    if(!photo_support||primary_supports==secondary_supports) {
-        guard.light_range_overlay_valid=false;
-        reset_light_range_learning();
-        return;
-    }
-
+    /* Always collect twelve stable corroborated pairs before verification;
+     * even a return to the original paired range cannot bypass this stage. */
     const uint32_t mean=(uint32_t)((uint64_t)lux1_tenths+lux2_tenths);
     const int32_t difference=(int32_t)((int64_t)lux2_tenths-
                                         (int64_t)lux1_tenths);

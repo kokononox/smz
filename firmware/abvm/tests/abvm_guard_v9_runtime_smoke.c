@@ -348,6 +348,20 @@ int main(int argc,char **argv) {
                        guard_runtime_active_profile()==1u,
                        "both BH axes out of range cannot recover from LDRs alone");
         }
+        if(ok) {
+            /* An in-range pair plus LDRs must not bypass the 12-sample stage. */
+            for(uint32_t sample=0u;sample<11u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1043u,true,1000u,true,900u,true,800u,
+                    341u+sample);
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_take_event(&event)&&
+                       !guard_runtime_resume(),
+                       "eleven in-range pairs cannot bypass stable learning");
+            /* Missing LDR support breaks the sequence before the next test. */
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1043u,false,0u,false,0u,false,0u,352u);
+        }
         uint32_t saved_mean=0u,saved_mean_tolerance=0u;
         int32_t saved_difference=0;
         uint32_t saved_difference_tolerance=0u;
@@ -366,11 +380,11 @@ int main(int argc,char **argv) {
             pair_snapshot.primary_lux_tenths=957u;
             pair_snapshot.secondary_lux_tenths=1100u;
             pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
-            guard_runtime_service(&vm,350u);
+            guard_runtime_service(&vm,360u);
             for(uint32_t duplicate=1u;duplicate<=10u;++duplicate) {
                 pair_snapshot.primary_age_ms=duplicate;
                 pair_snapshot.secondary_age_ms=duplicate;
-                guard_runtime_service(&vm,350u+duplicate);
+                guard_runtime_service(&vm,360u+duplicate);
             }
             for(uint32_t sample=1u;sample<=10u;++sample) {
                 pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
@@ -389,10 +403,44 @@ int main(int argc,char **argv) {
                        "twelve distinct stable samples build a temporary center");
         }
         if(ok) {
-            for(uint32_t sample=1u;sample<=8u;++sample) {
-                pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
-                guard_runtime_service(&vm,510u+sample*10u);
-            }
+            /* Both BH axes outside the original range must invalidate the
+             * overlay, even when the LDR majority agrees. */
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,5000000u,6000000u,true,1000u,true,900u,true,800u,520u);
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_take_event(&event)&&
+                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
+                       "verification cannot use photocells without a BH axis");
+        }
+        if(ok) {
+            for(uint32_t sample=0u;sample<12u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
+                    530u+sample);
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1100u,false,0u,false,0u,false,0u,542u);
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_take_event(&event)&&
+                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
+                       "verification also requires the photocell majority");
+        }
+        if(ok) {
+            for(uint32_t sample=0u;sample<12u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
+                    550u+sample);
+            for(uint32_t sample=0u;sample<7u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
+                    562u+sample);
+            ok=require(guard_runtime_light_range_recovery_pending()&&
+                       !guard_runtime_take_event(&event)&&
+                       !guard_runtime_resume(),
+                       "seven verification samples cannot resume");
+        }
+        if(ok) {
+            guard_runtime_observe_pair_with_triple_photocells(
+                &vm,957u,1100u,true,1000u,true,900u,true,800u,569u);
             bool ready_event=guard_runtime_take_event(&event);
             ok=require(ready_event&&
                        event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY&&
@@ -415,13 +463,43 @@ int main(int argc,char **argv) {
                        check_difference==saved_difference&&
                        check_difference_tolerance==saved_difference_tolerance,
                        "temporary recovery leaves persistent calibration unchanged")&&
-                require(guard_runtime_resume()&&abvm_resume(&vm,510u)&&
+                require(guard_runtime_resume()&&abvm_resume(&vm,570u)&&
                         vm.status==ABVM_STATUS_RUNNING&&
                         vm.lanes[0].pc==saved_pc&&
                         !guard_runtime_light_range_recovery_pending(),
                         "automatic recovery resumes the exact paused VM step")&&
                 require(guard_runtime_active_profile()==1u,
                         "temporary overlay retains the active profile");
+        }
+        if(ok) {
+            ok=require(guard_runtime_unique_primary_profile(957u)==1u&&
+                       guard_runtime_unique_secondary_profile(1043u)==1u,
+                       "both calibrated BH axes can support the active profile");
+        }
+        if(ok) {
+            for(uint32_t sample=0u;sample<3u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,5000000u,6000000u,true,1000u,true,900u,true,800u,
+                    600u+sample);
+            ok=require(guard_runtime_take_event(&event)&&
+                       !strcmp(event.reason,"bh1750-out-of-range-paused"),
+                       "second out-of-range episode pauses");
+        }
+        if(ok) {
+            for(uint32_t sample=0u;sample<12u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1043u,true,1000u,true,900u,true,800u,
+                    610u+sample);
+            ok=require(!guard_runtime_take_event(&event)&&
+                       !guard_runtime_resume(),
+                       "both supporting axes still require verification");
+            for(uint32_t sample=0u;sample<8u;++sample)
+                guard_runtime_observe_pair_with_triple_photocells(
+                    &vm,957u,1043u,true,1000u,true,900u,true,800u,
+                    622u+sample);
+            ok=ok&&require(guard_runtime_take_event(&event)&&
+                       !strcmp(event.reason,"bh1750-range-recovered-auto-resume"),
+                       "both supporting axes can complete full 12 plus 8 recovery");
         }
     }
     free(image);

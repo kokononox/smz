@@ -134,11 +134,13 @@ the nine positions still require measurement on the actual Pico and LDRs.
   active profile's hysteresis margin counts as an out-of-range condition.
 - Three distinct out-of-range samples pause the macro and release held actors;
   the active profile and VM instruction remain unchanged.
-- Automatic recovery requires either eight fresh in-range paired samples plus
-  a two-of-three LDR vote for the active profile, or twelve stable samples
-  where one BH1750 axis uniquely supports that profile and the LDR majority
-  corroborates it. That latter path uses a bounded, RAM-only center overlay;
-  eight additional verified samples must pass before resume.
+- Automatic recovery always requires twelve distinct, stable paired samples
+  followed by eight additional verified samples. At every sample, at least one
+  BH1750 axis must uniquely support the active profile using saved calibration
+  AND a two-of-three LDR vote must corroborate that profile. The twelve samples
+  build a bounded, RAM-only center overlay; the eight verification samples must
+  also uniquely match the active paired profile using that overlay. A return to
+  the original calibrated range cannot bypass the twelve-sample stage.
 - The saved BH1750 calibration is not modified. If both axes are out of range,
   or the required LDR/axis evidence is absent, Guard remains paused. Successful
   recovery resumes the same VM instruction; it never skips or replays a step.
