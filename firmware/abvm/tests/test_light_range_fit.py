@@ -9,6 +9,14 @@ class FitTest(unittest.TestCase):
             subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',
                 '-I'+str(ROOT/'firmware/abvm/pico'),str(ROOT/'firmware/abvm/tests/light_range_fit_smoke.c'),'-o',str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
+    def test_five_sensor_transient_filter(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = pathlib.Path(d) / 'transient'
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',
+                '-I'+str(ROOT/'firmware/abvm/pico'),
+                str(ROOT/'firmware/abvm/tests/optical_transient_filter_smoke.c'),
+                '-o',str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
     def test_asymmetric_bounds_in_compiled_guard(self):
         source=json.loads((ROOT/'firmware/abvm/tests/abvm_guard_smoke.amsj').read_text())
         profile=source['nativeGuard']['profiles'][0]
