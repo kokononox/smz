@@ -501,6 +501,14 @@ static bool apply_triple_recovery(const TripleRecoveryCapture *capture) {
 }
 
 static void collect_triple_self_recovery(uint32_t now) {
+    /* The old five-second learner changes RAM automatically and queues a
+     * Flash write on Guard stop. It cannot distinguish unknown scenes from
+     * drift and has no operator approval. Keep it disabled for the triple
+     * descriptor until the replacement approval/verification path is wired. */
+    if(guard_runtime_triple_photocell_enabled()) {
+        reset_triple_recovery();
+        return;
+    }
     uint8_t profile=0u,targets=0u;
     LightSensorSnapshot light;
     uint16_t photo[3]={0u,0u,0u};

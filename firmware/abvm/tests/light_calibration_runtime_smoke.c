@@ -750,9 +750,8 @@ int main(void){
  assert(photocell_centers[0]==275u&&photocell2_centers[0]==375u);
  guard_running=false;
 
- /* Triple recovery uses the active profile and healthy inputs to repair only
-  * an ambiguous BH1750 axis and the dissenting LDR, after five stable seconds.
-  * The in-memory update is deferred to the atomic v13 Flash transaction. */
+ /* The legacy triple learner must not change RAM or queue a Flash write,
+  * even for stable inputs that formerly passed its five-second criteria. */
  dual_sensor_enabled=true;photocell_enabled=true;
  triple_photocell_enabled=true;guard_running=true;guard_paused_state=false;
  active_profile=1u;pair_calibrated_mask=1u;
@@ -779,26 +778,55 @@ int main(void){
  calibration_runtime_service(0u);
  for(uint32_t now=150u;now<=5100u;now+=150u)
   calibration_runtime_service(now);
- assert(pair_mean[0]==2150u&&pair_difference[0]==-50);
+ assert(pair_mean[0]==2000u&&pair_difference[0]==100);
+ assert(pair_mean_tolerance[0]==100u&&pair_difference_tolerance[0]==50u);
  assert(photocell_centers[0]==100u&&photocell2_centers[0]==200u);
- assert(photocell3_centers[0]==700u);
+ assert(photocell3_centers[0]==300u);
  assert(pair_mean[1]==4000u&&pair_difference[1]==200);
  assert(photocell3_centers[1]==0u);
  assert(pair_saved_mask==0u&&photocell3_saved_center_mask==0u);
  guard_running=false;calibration_runtime_service(5200u);
- assert(calibration_store_dual_light_get(1,&restored_mean,
-                                         &restored_difference));
- assert(restored_mean==2150u&&restored_difference==-50);
  uint16_t restored_photo3;
- assert(calibration_store_photocell3_center_get(1,&restored_photo3));
- assert(restored_photo3==700u);
- assert(calibration_store_photocell_center_get(1,&restored_photo_center)&&
-        restored_photo_center==100u);
- assert(calibration_store_photocell2_center_get(1,&restored_photo_center2)&&
-        restored_photo_center2==200u);
+ assert(!calibration_store_dual_light_get(1,&restored_mean,
+                                          &restored_difference));
+ assert(!calibration_store_photocell3_center_get(1,&restored_photo3));
+ assert(!calibration_store_photocell_center_get(1,&restored_photo_center));
+ assert(!calibration_store_photocell2_center_get(1,&restored_photo_center2));
 
- /* A five-second recovery window containing an unstable target is rejected
-  * as a whole: neither the healthy axis nor the dissenting LDR is committed. */
+ /* Exercise every single dissenting input; repeated service calls and
+  * subsequent Guard stop cannot enqueue a deferred automatic transaction. */
+ for(uint8_t target=0u;target<5u;++target) {
+  pair_saved_mask=pair_tolerance_saved_mask=0u;
+  photocell_saved_center_mask=photocell_saved_tolerance_mask=0u;
+  photocell2_saved_center_mask=photocell2_saved_tolerance_mask=0u;
+  photocell3_saved_center_mask=photocell3_saved_tolerance_mask=0u;
+  pair_mean[0]=2000u;pair_difference[0]=100;
+  pair_mean_tolerance[0]=100u;pair_difference_tolerance[0]=50u;
+  photocell_centers[0]=100u;photocell2_centers[0]=200u;
+  photocell3_centers[0]=300u;
+  photocell_tolerances[0]=photocell2_tolerances[0]=
+   photocell3_tolerances[0]=150u;
+  photocell_runtime_mask=photocell2_runtime_mask=photocell3_runtime_mask=1u;
+  unique_primary_result=target==0u?0u:1u;
+  unique_secondary_result=target==1u?0u:1u;
+  live_pair.primary_lux_tenths=target==0u?1100u:950u;
+  live_pair.secondary_lux_tenths=target==1u?1200u:1050u;
+  photocell_live1=target==2u?700u:100u;
+  photocell_live2=target==3u?700u:200u;
+  photocell_live3=target==4u?700u:300u;
+  guard_running=true;calibration_runtime_init(NULL);
+  for(uint32_t now=12000u;now<=22500u;now+=150u)
+   calibration_runtime_service(now);
+  assert(pair_mean[0]==2000u&&pair_difference[0]==100);
+  assert(photocell_centers[0]==100u&&photocell2_centers[0]==200u&&
+         photocell3_centers[0]==300u);
+  guard_running=false;calibration_runtime_service(22600u);
+  assert(pair_saved_mask==0u&&pair_tolerance_saved_mask==0u&&
+         photocell_saved_center_mask==0u&&photocell2_saved_center_mask==0u&&
+         photocell3_saved_center_mask==0u);
+ }
+
+ /* No automatic mutation for unstable input either. */
  pair_mean[0]=2000u;pair_difference[0]=100;
  pair_mean_tolerance[0]=100u;pair_difference_tolerance[0]=50u;
  pair_mean[1]=4000u;pair_difference[1]=200;
