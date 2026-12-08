@@ -1,4 +1,5 @@
 #include "calibration_store.h"
+#include "optical_epoch.h"
 #include <stddef.h>
 #include <string.h>
 #include "hardware/flash.h"
@@ -316,6 +317,10 @@ _Static_assert(sizeof(CalibrationRecord) <= CAL_SLOT_SIZE,
 static CalibrationRecord current;
 static uint32_t active_offset;
 static ShiftKind active_calibration_shift=SHIFT_GLOBAL;
+static OpticalEpoch calibration_bank_epoch;
+bool calibration_store_bank_epoch(uint32_t *out) {
+    return optical_epoch_get(&calibration_bank_epoch,out);
+}
 
 #define CAL_BANK_FIELDS(X) \
     X(light_mask) X(light_low) X(light_high) X(light_center) \
@@ -350,11 +355,14 @@ static void calibration_bank_save_active(void) {
 }
 bool calibration_store_select_shift(ShiftKind shift) {
     if(shift!=SHIFT_DAY&&shift!=SHIFT_NIGHT) {
+        if(active_calibration_shift!=SHIFT_GLOBAL)
+            optical_epoch_advance(&calibration_bank_epoch);
         calibration_bank_save_active();
         active_calibration_shift=SHIFT_GLOBAL;
         return false;
     }
     if(shift==active_calibration_shift)return true;
+    optical_epoch_advance(&calibration_bank_epoch);
     calibration_bank_save_active();
     calibration_bank_restore(shift==SHIFT_DAY
         ?&current.payload.day_bank:&current.payload.night_bank);
@@ -486,6 +494,7 @@ static const CalibrationRecord *flash_record(uint32_t offset) {
     return (const CalibrationRecord *)(uintptr_t)(XIP_BASE + offset);
 }
 void calibration_store_init(const AbvmVm *vm) {
+    optical_epoch_advance(&calibration_bank_epoch);
     uint8_t binding[32]={0};
     if(vm)memcpy(binding,vm->header.program_sha256,sizeof(binding));
     active_calibration_shift=SHIFT_DAY; /* legacy-safe default until GP0 settles */

@@ -7,6 +7,9 @@
 void calibration_store_init(const AbvmVm *vm);
 bool calibration_store_select_shift(ShiftKind shift);
 ShiftKind calibration_store_selected_shift(void);
+/* Volatile token changes on initialization and each bank transition, even
+ * when the bank later returns to its prior identity. Not a Flash revision. */
+bool calibration_store_bank_epoch(uint32_t *out);
 bool calibration_store_light_get(uint8_t profile_id, uint32_t *low_tenths, uint32_t *high_tenths);
 bool calibration_store_light_set(uint8_t profile_id, uint32_t low_tenths, uint32_t high_tenths);
 bool calibration_store_light_update(uint16_t update_mask, const uint32_t low_tenths[9],

@@ -87,6 +87,10 @@ typedef enum GuardReturnScene {
 GuardReturnScene guard_runtime_assess_return_scene(uint8_t previous_profile,
     uint32_t now, uint32_t max_age_ms, uint32_t max_skew_ms,
     GuardOpticalSnapshot *out);
+/* Volatile RAM-calibration change token; false until initialized or on
+ * exhaustion. It does not identify a bank, prove Flash parity, or authorize
+ * recovery. Any accepted calibration setter (even a no-op) advances it. */
+bool guard_runtime_calibration_epoch(uint32_t *out);
 uint16_t guard_runtime_dual_calibration_mask(void);
 uint16_t guard_runtime_photocell_calibration_mask(void);
 bool guard_runtime_profile_pair_calibrated(uint8_t profile_id);

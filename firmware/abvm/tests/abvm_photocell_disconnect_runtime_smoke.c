@@ -129,6 +129,46 @@ int main(int argc, char **argv) {
                      "macro route starts");
     }
 
+    /* Verify every public RAM calibration mutation invalidates a token, even
+     * on an identical write. Failed mutations do not invalidate it. */
+    if (ok) {
+        uint32_t epoch=0u,next=0u,means[9],mt[9],dt[9]; int32_t diffs[9];
+        uint16_t c1[9]={1000u},c2[9]={900u},c3[9]={800u};
+        uint16_t t1[9]={150u},t2[9]={125u},t3[9]={175u};
+        ok=require(guard_runtime_calibration_epoch(&epoch),"initial Guard epoch") &&
+           require(!guard_runtime_set_profile_photocell_centers_mask(0u,c1) &&
+                   guard_runtime_calibration_epoch(&next) && next==epoch,
+                   "failed mutation leaves epoch unchanged");
+#define CHECK_EPOCH(expr, msg) do { \
+        if(ok) {ok=require((expr),msg) && require(guard_runtime_calibration_epoch(&next) && \
+                      next==epoch+1u,"successful setter advances epoch");epoch=next;} \
+    } while(0)
+        CHECK_EPOCH(guard_runtime_set_profile_photocell_centers_mask(1u,c1),"first photocell setter");
+        CHECK_EPOCH(guard_runtime_set_profile_photocell2_calibrations_mask(1u,c2,t2),"second photocell setter");
+        CHECK_EPOCH(guard_runtime_set_profile_photocell_pair_calibrations_mask(1u,c1,t1,c2,t2),"paired photocell setter");
+        CHECK_EPOCH(guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                    1u,c1,t1,1u,c2,t2,1u,c3,t3,1u),"triple photocell setter");
+        CHECK_EPOCH(guard_runtime_set_profile_photocell_tolerances_mask(1u,t1),"photocell tolerance setter");
+        for(unsigned i=0;i<9;i++)
+            ok=ok && require(guard_runtime_get_profile_pair_calibration((uint8_t)(i+1),
+                 &means[i],&mt[i],&diffs[i],&dt[i]),"read pair for epoch test");
+        CHECK_EPOCH(guard_runtime_set_profile_pair_calibrations_mask(1u,means,mt,diffs,dt),"pair calibration setter");
+        CHECK_EPOCH(guard_runtime_set_profile_pair_centers_mask(1u,means,diffs),"pair centers mask setter");
+        CHECK_EPOCH(guard_runtime_set_profile_pair_centers(1u,means[0],diffs[0]),"pair centers setter");
+        OpticalReturnWindow w; uint32_t ts[5]={1000u,1000u,1000u,1000u,1000u};
+        ok=ok && require(optical_return_init(&w,1u,1u,epoch,2u,50u,100u,200u),"epoch window init") &&
+           require(optical_return_observe(&w,1u,1u,epoch,1000u,ts,0x1fu,true,true,false)==
+                   OPTICAL_RETURN_WAIT,"initial epoch accepted");
+        CHECK_EPOCH(guard_runtime_set_profile_photocell_centers_mask(1u,c1),"same calibration reapply");
+        ok=ok && require(optical_return_observe(&w,1u,1u,epoch,1000u,ts,0x1fu,true,true,false)==
+                   OPTICAL_RETURN_CONTEXT_CHANGED,"actual RAM edit latches context change") &&
+           require(optical_return_observe(&w,1u,1u,w.calibration_generation,1000u,ts,0x1fu,true,true,false)==
+                   OPTICAL_RETURN_CONTEXT_CHANGED,"old epoch cannot unlock window");
+        CHECK_EPOCH(guard_runtime_init(&vm),"Guard reinitialization advances epoch");
+#undef CHECK_EPOCH
+        ok=ok && require(guard_runtime_start(1000u),"restart Guard after epoch tests");
+    }
+
     /* Capture actual per-sensor ages without changing Guard/VM state. This
      * exercises the real Guard reader and the existing return-window helper,
      * but uses synthetic classification; production resume stays disabled. */

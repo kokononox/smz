@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "calibration_store.c"
+#include "optical_return_window.h"
 uint8_t *test_flash;
 static bool corrupt_write;
 uint32_t save_and_disable_interrupts(void){return 0;}
@@ -245,6 +246,28 @@ int main(void){
   * Saving Night must not change Day, and both copies survive a reload. */
  memset(test_flash,255,PICO_FLASH_SIZE_BYTES);load_v13(&vm);calibration_store_init(&vm);
  assert(calibration_store_selected_shift()==SHIFT_DAY);
+ /* Epochs are process-local and fail closed rather than wrapping. */
+ OpticalEpoch exhausted={UINT32_MAX-1u,false};uint32_t e=0u, bank_epoch=0u, bank_next=0u;
+ optical_epoch_advance(&exhausted);assert(optical_epoch_get(&exhausted,&e)&&e==UINT32_MAX);
+ optical_epoch_advance(&exhausted);assert(!optical_epoch_get(&exhausted,&e));
+ optical_epoch_advance(&exhausted);assert(!optical_epoch_get(&exhausted,&e));
+ assert(calibration_store_bank_epoch(&bank_epoch));
+ assert(calibration_store_select_shift(SHIFT_DAY));
+ assert(calibration_store_bank_epoch(&bank_next)&&bank_next==bank_epoch);
+ OpticalReturnWindow window;uint32_t ts[5]={1000u,1000u,1000u,1000u,1000u};
+ assert(optical_return_init(&window,bank_epoch,1u,1u,2u,50u,100u,200u));
+ assert(optical_return_observe(&window,bank_epoch,1u,1u,1000u,ts,0x1fu,true,true,false)==OPTICAL_RETURN_WAIT);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(calibration_store_select_shift(SHIFT_DAY));
+ assert(calibration_store_bank_epoch(&bank_next)&&bank_next==bank_epoch+2u);
+ assert(optical_return_observe(&window,bank_next,1u,1u,1000u,ts,0x1fu,true,true,false)==OPTICAL_RETURN_CONTEXT_CHANGED);
+ assert(optical_return_observe(&window,bank_epoch,1u,1u,1000u,ts,0x1fu,true,true,false)==OPTICAL_RETURN_CONTEXT_CHANGED);
+ bank_epoch=bank_next;
+ assert(!calibration_store_select_shift(SHIFT_GLOBAL));
+ assert(calibration_store_selected_shift()==SHIFT_GLOBAL);
+ assert(calibration_store_bank_epoch(&bank_next)&&bank_next==bank_epoch+1u);
+ assert(calibration_store_select_shift(SHIFT_DAY));
+ assert(calibration_store_bank_epoch(&bank_next)&&bank_next==bank_epoch+2u);
  assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
  assert(calibration_store_dual_light_get(1,&mean,&difference)&&
         mean==3250u&&difference==-750);
@@ -257,7 +280,9 @@ int main(void){
  assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
  assert(calibration_store_select_shift(SHIFT_NIGHT));
  assert(calibration_store_light_get(1,&lo,&hi)&&lo==150u&&hi==170u);
+ assert(calibration_store_bank_epoch(&bank_epoch));
  calibration_store_init(&vm);
+ assert(calibration_store_bank_epoch(&bank_next)&&bank_next==bank_epoch+1u);
  assert(calibration_store_light_get(1,&lo,&hi)&&lo==81u&&hi==119u);
  assert(calibration_store_select_shift(SHIFT_NIGHT));
  assert(calibration_store_light_get(1,&lo,&hi)&&lo==150u&&hi==170u);

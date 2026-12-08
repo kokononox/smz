@@ -3,6 +3,7 @@
 #include <string.h>
 #include "light_sensor.h"
 #include "photocell_sensor.h"
+#include "optical_epoch.h"
 
 #define GUARD_VERSION_V1 1u
 #define GUARD_VERSION_V2 2u
@@ -151,6 +152,11 @@ typedef struct GuardState {
 } GuardState;
 
 static GuardState guard;
+/* Kept outside GuardState so init cannot reuse a live context token. */
+static OpticalEpoch guard_calibration_epoch;
+bool guard_runtime_calibration_epoch(uint32_t *out) {
+    return guard.available && optical_epoch_get(&guard_calibration_epoch,out);
+}
 
 static uint16_t read_u16_le(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
@@ -855,6 +861,7 @@ bool guard_runtime_set_profile_photocell_centers_mask(
         guard.profiles[i].photocell_calibrated=true;
     }
     fit_photocell_ranges(0u);
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_set_profile_photocell2_calibrations_mask(
@@ -872,6 +879,7 @@ bool guard_runtime_set_profile_photocell2_calibrations_mask(
         guard.profiles[i].photocell2_calibrated=true;
     }
     fit_photocell_ranges(1u);
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
@@ -904,6 +912,7 @@ bool guard_runtime_set_profile_photocell_pair_calibrations_mask(
     fit_photocell_ranges(0u);
     fit_photocell_ranges(1u);
     fit_photocell_ranges(2u);
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
@@ -953,6 +962,7 @@ bool guard_runtime_set_profile_photocell_triple_calibrations_mask(
     fit_photocell_ranges(0u);
     fit_photocell_ranges(1u);
     fit_photocell_ranges(2u);
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_set_profile_photocell_tolerances_mask(
@@ -969,6 +979,7 @@ bool guard_runtime_set_profile_photocell_tolerances_mask(
     fit_photocell_ranges(0u);
     fit_photocell_ranges(1u);
     fit_photocell_ranges(2u);
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_validate_profile_pair_centers_mask(uint16_t calibrated_mask,
@@ -1094,6 +1105,7 @@ bool guard_runtime_set_profile_pair_calibrations_mask(
             difference_tolerances[i];
         guard.profiles[i].dual_calibrated = true;
     }
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 bool guard_runtime_set_profile_pair_centers_batch(
@@ -1131,6 +1143,7 @@ bool guard_runtime_set_profile_pair_centers(uint8_t profile_id,
     profile->mean_center_half_tenths = mean_center;
     profile->difference_center_tenths = difference_center;
     profile->dual_calibrated = true;
+    optical_epoch_advance(&guard_calibration_epoch);
     return true;
 }
 static void emit(uint8_t type, uint8_t profile_id, uint16_t route_id,
@@ -1390,6 +1403,7 @@ static void transition(AbvmVm *vm, uint8_t profile_id, uint32_t lux,
 }
 
 bool guard_runtime_init(const AbvmVm *vm) {
+    optical_epoch_advance(&guard_calibration_epoch);
     memset(&guard, 0, sizeof(guard));
     uint16_t constant_id; const uint8_t *payload; uint32_t size;
     if (!abvm_find_constant(vm, ABVM_CONST_GUARD, &constant_id,
@@ -2452,6 +2466,7 @@ bool guard_runtime_get_profile_range(uint8_t profile_id,uint32_t *low_tenths,
 bool guard_runtime_set_profile_range(uint8_t profile_id,uint32_t low_tenths,uint32_t high_tenths) {
     GuardProfile *profile=profile_by_id(profile_id);
     if(guard.dual_sensor||!profile||low_tenths>high_tenths||high_tenths>1000000u)return false;
-    profile->low=low_tenths;profile->high=high_tenths;return true;
+    profile->low=low_tenths;profile->high=high_tenths;
+    optical_epoch_advance(&guard_calibration_epoch);return true;
 }
 
