@@ -74,6 +74,19 @@ typedef struct GuardOpticalSnapshot {
 } GuardOpticalSnapshot;
 bool guard_runtime_capture_optical_snapshot(uint32_t now, uint32_t max_age_ms,
     uint32_t max_skew_ms, GuardOpticalSnapshot *out);
+/* Diagnostic only: snapshot acquisition and live Guard calibration scene evidence.
+ * It does not validate electrical health, bank/generation, timing stability,
+ * unrelated faults, or grant resume/repair. Missing calibration is never a
+ * negative vote; unknown scenes can still mimic a known signature. */
+typedef enum GuardReturnScene {
+    GUARD_RETURN_SCENE_UNAVAILABLE = 0,
+    GUARD_RETURN_SCENE_AMBIGUOUS,
+    GUARD_RETURN_SCENE_PREVIOUS,
+    GUARD_RETURN_SCENE_OTHER
+} GuardReturnScene;
+GuardReturnScene guard_runtime_assess_return_scene(uint8_t previous_profile,
+    uint32_t now, uint32_t max_age_ms, uint32_t max_skew_ms,
+    GuardOpticalSnapshot *out);
 uint16_t guard_runtime_dual_calibration_mask(void);
 uint16_t guard_runtime_photocell_calibration_mask(void);
 bool guard_runtime_profile_pair_calibrated(uint8_t profile_id);

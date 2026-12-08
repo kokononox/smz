@@ -70,7 +70,7 @@ static int require(bool condition, const char *message) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     FILE *file = fopen(argv[1], "rb");
     if (!file) return 2;
     fseek(file, 0, SEEK_END);
@@ -91,6 +91,16 @@ int main(int argc, char **argv) {
         require(guard_runtime_photocell_disconnect_threshold() == 40u,
                 "threshold value") &&
         require(!guard_runtime_photocell_tripped(), "initially untripped");
+
+    if (argc == 3) {
+        GuardOpticalSnapshot snap;
+        ok = ok && require(guard_runtime_start(1000u), "partial Guard starts") &&
+             require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                     GUARD_RETURN_SCENE_UNAVAILABLE,
+                     "missing BH profile calibration cannot be treated as no match");
+        free(image);
+        return ok ? 0 : 1;
+    }
 
     if (ok) {
         GuardOpticalSnapshot before_start;
@@ -195,6 +205,75 @@ int main(int argc, char **argv) {
         }
         light_pair.primary_age_ms=light_pair.secondary_age_ms=0u;
         for (unsigned channel=0u;channel<3u;channel++) photocell_sample_at[channel]=1000u;
+    }
+
+    /* Real Guard calibration + fresh sensor snapshot, diagnostic only. None of
+     * these results changes the VM or approves a resume. */
+    if (ok) {
+        GuardOpticalSnapshot snap;
+        light_pair.primary_lux_tenths=950u; light_pair.secondary_lux_tenths=1050u;
+        photocell_adc[0]=1000u; photocell_adc[1]=900u; photocell_adc[2]=800u;
+        ok=require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_PREVIOUS,"paired and three LDRs match previous") &&
+           require(vm.status==ABVM_STATUS_RUNNING && !guard_runtime_paused(),
+                   "diagnostic never changes VM or Guard state");
+        /* Feed the real classifier output to the window in a host test only.
+         * Bank/generation, independent faults and timing are test fixtures, not
+         * live interlocks, and this cannot resume the VM. */
+        OpticalReturnWindow window;
+        ok=ok && require(optical_return_init(&window,1u,1u,1u,2u,50u,100u,200u),
+                         "diagnostic return test window initializes");
+        GuardReturnScene scene=guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap);
+        ok=ok && require(optical_return_observe(&window,1u,1u,1u,1000u,snap.sample_at,
+                         0x1fu,scene==GUARD_RETURN_SCENE_PREVIOUS,
+                         scene==GUARD_RETURN_SCENE_PREVIOUS,false)==OPTICAL_RETURN_WAIT,
+                         "classified first snapshot begins return window");
+        for(unsigned i=0;i<3;i++)photocell_sample_at[i]=1050u;
+        scene=guard_runtime_assess_return_scene(1u,1050u,100u,30u,&snap);
+        ok=ok && require(optical_return_observe(&window,1u,1u,1u,1050u,snap.sample_at,
+                         0x1fu,scene==GUARD_RETURN_SCENE_PREVIOUS,
+                         scene==GUARD_RETURN_SCENE_PREVIOUS,false)==OPTICAL_RETURN_STABLE,
+                         "second fresh classified snapshot completes test window") &&
+           require(vm.status==ABVM_STATUS_RUNNING,"test window cannot change VM state");
+        for(unsigned i=0;i<3;i++)photocell_sample_at[i]=1000u;
+        photocell_adc[0]=1150u; photocell_adc[1]=1025u; photocell_adc[2]=2000u;
+        ok=ok && require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_PREVIOUS,"two inclusive raw LDR boundaries support previous");
+        photocell_adc[1]=1026u;
+        ok=ok && require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_AMBIGUOUS,"one LDR is insufficient");
+        light_pair.primary_lux_tenths=1500u; light_pair.secondary_lux_tenths=1500u;
+        photocell_adc[0]=1200u; photocell_adc[1]=1100u; photocell_adc[2]=1000u;
+        ok=ok && require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_OTHER,"different uniquely supported known profile");
+        light_pair.primary_lux_tenths=950u; light_pair.secondary_lux_tenths=1050u;
+        photocell_adc[0]=1000u; photocell_adc[1]=900u; photocell_adc[2]=800u;
+        uint32_t means[9]={0}, mt[9]={0}, dt[9]={0}; int32_t diffs[9]={0};
+        for(unsigned i=0;i<9;i++)
+            ok=ok && require(guard_runtime_get_profile_pair_calibration((uint8_t)(i+1),
+                &means[i],&mt[i],&diffs[i],&dt[i]),"read pair calibration");
+        means[1]=means[0]; mt[1]=mt[0]; diffs[1]=diffs[0]; dt[1]=dt[0];
+        photocell_adc[0]=1100u; photocell_adc[1]=1000u; photocell_adc[2]=900u;
+        ok=ok && require(guard_runtime_set_profile_pair_calibrations_mask(2u,means,mt,diffs,dt),
+                   "make pair candidates overlap") &&
+           require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_AMBIGUOUS,
+                   "two raw LDR intervals overlap for competing pair candidates");
+        uint16_t c1[9]={1000u},t1[9]={150u},c2[9]={900u},t2[9]={125u},
+                 c3[9]={800u},t3[9]={175u};
+        ok=ok && require(guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                   1u,c1,t1,1u,c2,t2,0u,c3,t3,1u),"remove candidate calibration") &&
+           require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_UNAVAILABLE,"missing candidate LDR calibration is unknown");
+        photocell_valid[0]=false;
+        ok=ok && require(guard_runtime_assess_return_scene(1u,1000u,100u,30u,&snap)==
+                   GUARD_RETURN_SCENE_UNAVAILABLE && snap.lux_tenths[0]==0u,
+                   "missing sensor fails closed and clears snapshot");
+        photocell_valid[0]=true;
+        ok=ok && require(guard_runtime_init(&vm) && guard_runtime_start(1000u),
+                   "restore original calibration and Guard state after diagnostic tests");
+        light_pair.primary_lux_tenths=light_pair.secondary_lux_tenths=10000u;
+        photocell_adc[0]=photocell_adc[1]=photocell_adc[2]=500u;
     }
 
     uint32_t now = 1000u;

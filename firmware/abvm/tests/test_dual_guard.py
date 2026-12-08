@@ -227,6 +227,11 @@ class DualGuardFormatTest(unittest.TestCase):
                 "-o", str(binary),
             ], check=True)
             subprocess.run([str(binary), str(program)], check=True)
+            partial = triple_photocell_source()
+            partial["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+            partial["nativeGuard"]["profiles"][8]["dualSensorCalibrated"] = False
+            program.write_bytes(abvm.Compiler().compile_amsj(partial, ROUTES).image)
+            subprocess.run([str(binary), str(program), "partial"], check=True)
 
     def test_v8_runtime_uses_photo_only_for_ambiguous_dual_match(self):
         cc = shutil.which("cc") or shutil.which("gcc")

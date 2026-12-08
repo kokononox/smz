@@ -1670,6 +1670,43 @@ bool guard_runtime_capture_optical_snapshot(uint32_t now, uint32_t max_age_ms,
     for(unsigned i=0u;i<5u;++i)out->sample_at[i]=now-age[i];
     return true;
 }
+/* Conservative diagnostic for later integration, not an authorization gate.
+ * Use untrimmed center/tolerance intervals so fit_photocell_ranges cannot hide
+ * overlap. Pair comparison uses live Guard calibration; an overlay invalidates
+ * the assessment. All BH profiles must be calibrated, and every BH candidate
+ * must have three calibrated LDRs, otherwise another match could be hidden. */
+GuardReturnScene guard_runtime_assess_return_scene(uint8_t previous_profile,
+    uint32_t now,uint32_t max_age_ms,uint32_t max_skew_ms,
+    GuardOpticalSnapshot *out) {
+    if(!out)return GUARD_RETURN_SCENE_UNAVAILABLE;
+    memset(out,0,sizeof(*out));
+    if(previous_profile<1u||previous_profile>GUARD_PROFILE_COUNT||
+       guard.light_range_overlay_valid||
+       !guard_runtime_capture_optical_snapshot(now,max_age_ms,max_skew_ms,out))
+        return GUARD_RETURN_SCENE_UNAVAILABLE;
+    for(unsigned i=0u;i<GUARD_PROFILE_COUNT;++i)
+        if(!guard.profiles[i].dual_calibrated)
+            return GUARD_RETURN_SCENE_UNAVAILABLE;
+    uint16_t candidates=dual_pair_candidate_mask(out->lux_tenths[0],out->lux_tenths[1]);
+    unsigned count=0u; uint8_t match=0u;
+    for(unsigned i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        if(!(candidates&(uint16_t)(1u<<i)))continue;
+        const GuardProfile *p=&guard.profiles[i];
+        if(!p->photocell_calibrated||!p->photocell2_calibrated||
+           !p->photocell3_calibrated)
+            return GUARD_RETURN_SCENE_UNAVAILABLE;
+        const uint16_t center[3]={p->photocell_center,p->photocell2_center,p->photocell3_center};
+        const uint16_t tolerance[3]={p->photocell_tolerance,p->photocell2_tolerance,p->photocell3_tolerance};
+        unsigned votes=0u;
+        for(unsigned j=0u;j<3u;++j) {
+            if(!tolerance[j])return GUARD_RETURN_SCENE_UNAVAILABLE;
+            if(magnitude_i64((int64_t)out->photocell_adc[j]-center[j])<=tolerance[j])++votes;
+        }
+        if(votes>=2u){++count;match=p->id;}
+    }
+    if(count!=1u)return GUARD_RETURN_SCENE_AMBIGUOUS;
+    return match==previous_profile?GUARD_RETURN_SCENE_PREVIOUS:GUARD_RETURN_SCENE_OTHER;
+}
 bool guard_runtime_photocell_threshold_enabled(void) {
     return guard.photocell_disconnect_policy&&
            guard.photocell_disconnect_threshold>0u;
