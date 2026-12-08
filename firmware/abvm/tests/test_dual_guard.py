@@ -283,6 +283,7 @@ class DualGuardFormatTest(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 f"-I{root}", f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
                 str(ROOT / "firmware/abvm/tests/calibration_tolerance_status_smoke.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
                 str(ROOT / "firmware/abvm/src/abvm_vm.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary), str(program)], check=True)
 

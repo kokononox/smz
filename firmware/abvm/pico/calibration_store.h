@@ -21,6 +21,19 @@ bool calibration_store_light_sync(uint16_t mask,const uint32_t lows[9],const uin
 bool calibration_store_dual_light_get(uint8_t profile_id,
                                       uint32_t *mean_center_half_tenths,
                                       int32_t *difference_center_tenths);
+/* Center classification for safe candidate construction; does not prove
+ * calibration provenance. Numeric outputs change only on VALID. */
+typedef enum CalibrationCenterStatus {
+    CAL_CENTER_BAD_ARGUMENT = 0,
+    CAL_CENTER_ABSENT,
+    CAL_CENTER_INVALID,
+    CAL_CENTER_VALID
+} CalibrationCenterStatus;
+CalibrationCenterStatus calibration_store_dual_center_status(
+    uint8_t profile_id, uint32_t *mean_center_half_tenths,
+    int32_t *difference_center_tenths);
+CalibrationCenterStatus calibration_store_photocell_center_status(
+    uint8_t profile_id, uint8_t channel, uint16_t *adc_center);
 /* Classification only: ABSENT is not proof of legacy provenance or permission
  * to use a fallback. Values are written only on VALID. BAD_ARGUMENT covers
  * invalid profile/channel and null outputs, separately from corrupt data. */

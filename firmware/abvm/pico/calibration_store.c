@@ -780,6 +780,35 @@ bool calibration_store_dual_light_get(uint8_t id,uint32_t *mean_center,
     *difference_center=current.payload.dual_difference_center_tenths[id-1u];
     return true;
 }
+CalibrationCenterStatus calibration_store_dual_center_status(
+    uint8_t id,uint32_t *mean,int32_t *difference){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||!mean||!difference)
+        return CAL_CENTER_BAD_ARGUMENT;
+    if(!(current.payload.dual_light_center_mask&(uint16_t)(1u<<(id-1u))))
+        return CAL_CENTER_ABSENT;
+    uint32_t m=current.payload.dual_mean_center_half_tenths[id-1u];
+    int32_t d=current.payload.dual_difference_center_tenths[id-1u];
+    if(m>20000000u||d < -10000000||d>10000000)return CAL_CENTER_INVALID;
+    *mean=m;*difference=d;return CAL_CENTER_VALID;
+}
+CalibrationCenterStatus calibration_store_photocell_center_status(
+    uint8_t id,uint8_t channel,uint16_t *center){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||channel<1u||channel>3u||!center)
+        return CAL_CENTER_BAD_ARGUMENT;
+    uint16_t mask;const uint16_t *values;
+    switch(channel){
+    case 1u: mask=current.payload.photocell_center_mask;
+        values=current.payload.photocell_adc_center;break;
+    case 2u: mask=current.payload.photocell2_center_mask;
+        values=current.payload.photocell2_adc_center;break;
+    default: mask=current.payload.photocell3_center_mask;
+        values=current.payload.photocell3_adc_center;break;
+    }
+    if(!(mask&(uint16_t)(1u<<(id-1u))))return CAL_CENTER_ABSENT;
+    uint16_t value=values[id-1u];
+    if(value>4095u)return CAL_CENTER_INVALID;
+    *center=value;return CAL_CENTER_VALID;
+}
 CalibrationToleranceStatus calibration_store_dual_tolerance_status(
     uint8_t id,uint32_t *mean_tolerance,uint32_t *difference_tolerance){
     if(id<1u||id>LIGHT_PROFILE_COUNT||!mean_tolerance||!difference_tolerance)
