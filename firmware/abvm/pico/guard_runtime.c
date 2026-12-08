@@ -152,8 +152,10 @@ typedef struct GuardState {
 } GuardState;
 
 static GuardState guard;
-/* This snapshot is separate from mutable bank calibration. It is invalidated
- * before every init, including failed loads. Never use it to infer centers. */
+/* Program snapshots are separate from mutable bank calibration. They are
+ * invalidated before every init, including failed loads. They do not prove
+ * that stored centers are eligible for a tolerance fallback. */
+static GuardBankCalibration program_calibration;
 static GuardProgramTolerances program_tolerances[GUARD_PROFILE_COUNT];
 static bool program_tolerances_valid;
 bool guard_runtime_program_tolerances(uint8_t profile_id,
@@ -161,6 +163,11 @@ bool guard_runtime_program_tolerances(uint8_t profile_id,
     if (!out || !program_tolerances_valid || profile_id < 1u ||
         profile_id > GUARD_PROFILE_COUNT) return false;
     *out = program_tolerances[profile_id - 1u];
+    return true;
+}
+bool guard_runtime_program_calibration(GuardBankCalibration *out) {
+    if (!out || !program_tolerances_valid) return false;
+    *out = program_calibration;
     return true;
 }
 /* Kept outside GuardState so init cannot reuse a live context token. */
@@ -1417,6 +1424,7 @@ bool guard_runtime_init(const AbvmVm *vm) {
     optical_epoch_advance(&guard_calibration_epoch);
     program_tolerances_valid = false;
     memset(program_tolerances, 0, sizeof(program_tolerances));
+    memset(&program_calibration, 0, sizeof(program_calibration));
     memset(&guard, 0, sizeof(guard));
     uint16_t constant_id; const uint8_t *payload; uint32_t size;
     if (!abvm_find_constant(vm, ABVM_CONST_GUARD, &constant_id,
@@ -1654,6 +1662,21 @@ bool guard_runtime_init(const AbvmVm *vm) {
         guard.triple_photocell_descriptor) {
         for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i) {
             const GuardProfile *p = &guard.profiles[i];
+            GuardBankCalibrationRow *r = &program_calibration.rows[p->id - 1u];
+            r->dual_calibrated = p->dual_calibrated;
+            r->mean_center_half_tenths = p->mean_center_half_tenths;
+            r->mean_tolerance_half_tenths = p->mean_tolerance_half_tenths;
+            r->difference_center_tenths = p->difference_center_tenths;
+            r->difference_tolerance_tenths = p->difference_tolerance_tenths;
+            r->photocell_calibrated[0] = p->photocell_calibrated;
+            r->photocell_calibrated[1] = p->photocell2_calibrated;
+            r->photocell_calibrated[2] = p->photocell3_calibrated;
+            r->photocell_center[0] = p->photocell_center;
+            r->photocell_center[1] = p->photocell2_center;
+            r->photocell_center[2] = p->photocell3_center;
+            r->photocell_tolerance[0] = p->photocell_tolerance;
+            r->photocell_tolerance[1] = p->photocell2_tolerance;
+            r->photocell_tolerance[2] = p->photocell3_tolerance;
             GuardProgramTolerances *t = &program_tolerances[p->id - 1u];
             t->mean_half_tenths = p->mean_tolerance_half_tenths;
             t->difference_tenths = p->difference_tolerance_tenths;

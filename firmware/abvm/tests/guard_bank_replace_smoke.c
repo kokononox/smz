@@ -33,7 +33,8 @@ int main(int argc,char **argv){
  GuardProgramTolerances original[9],snapshot;
  assert(!guard_runtime_program_tolerances(1u,&snapshot));
  AbvmVm vm;assert(abvm_init(&vm,image,(size_t)n));assert(guard_runtime_init(&vm));
- if(argc==3){GuardBankCalibration empty={0};uint32_t before,after;
+ if(argc==3){GuardBankCalibration empty={0}, snapshot_bank;uint32_t before,after;
+  assert(!guard_runtime_program_calibration(&snapshot_bank));
   assert(!guard_runtime_program_tolerances(1u,&snapshot));
   assert(guard_runtime_calibration_epoch(&before));
   assert(!guard_runtime_replace_bank_calibration(&empty));

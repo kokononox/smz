@@ -46,6 +46,10 @@ typedef struct GuardBankCalibrationRow {
 typedef struct GuardBankCalibration {
     GuardBankCalibrationRow rows[9];
 } GuardBankCalibration;
+/* Immutable descriptor calibration, before store overlays. Snapshot is
+ * indexed by profile id; uncalibrated flags remain uncalibrated. Diagnostic
+ * only, never proof that a program is compatible with a store or bank. */
+bool guard_runtime_program_calibration(GuardBankCalibration *out);
 /* Immutable tolerances from the currently initialized triple-sensor program,
  * captured before any persisted calibration overlay. Indexed by profile ID,
  * not descriptor order. This is provenance for a future legacy migration,

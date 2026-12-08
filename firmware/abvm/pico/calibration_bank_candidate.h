@@ -21,4 +21,10 @@ typedef struct CalibrationBankCandidate {
  * uncalibrated; an orphaned or invalid value fails the whole candidate.
  * Does not use program or live Guard values as fallback. */
 CalibrationCandidateStatus calibration_bank_candidate_read(CalibrationBankCandidate *out);
+/* Experimental composition: day overlays complete stored pairs on the
+ * immutable program snapshot; night contains only night store data. No output
+ * is changed on failure. It never permits Start, Resume or bank application.
+ * Caller must exclude init/mutation/selection and independently establish
+ * that the store and program match; this function cannot prove provenance. */
+CalibrationCandidateStatus calibration_bank_candidate_preview(CalibrationBankCandidate *out);
 #endif

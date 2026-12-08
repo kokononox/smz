@@ -262,6 +262,41 @@ class DualGuardFormatTest(unittest.TestCase):
             program.write_bytes(abvm.Compiler().compile_amsj(dual_photocell_source(), ROUTES).image)
             subprocess.run([str(binary), str(program), "legacy"], check=True)
 
+    def test_bank_preview_program_day_and_isolated_night(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            (root / "hardware").mkdir(); (root / "pico").mkdir()
+            (root / "hardware/flash.h").write_text(
+                "#include <stdint.h>\n#include <stddef.h>\n"
+                "#define FLASH_SECTOR_SIZE 4096u\n#define FLASH_PAGE_SIZE 256u\n"
+                "#define PICO_FLASH_SIZE_BYTES 2097152u\nextern uint8_t *test_flash;\n"
+                "#define XIP_BASE ((uintptr_t)test_flash)\n"
+                "void flash_range_erase(uint32_t,size_t);\n"
+                "void flash_range_program(uint32_t,const uint8_t *,size_t);\n")
+            (root / "hardware/sync.h").write_text(
+                "#include <stdint.h>\nuint32_t save_and_disable_interrupts(void);\n"
+                "void restore_interrupts(uint32_t);\n")
+            (root / "pico/stdlib.h").write_text("")
+            binary = root / "preview"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{root}", f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/tests/calibration_bank_preview_smoke.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_preview.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"), "-o", str(binary)], check=True)
+            for version in (9, 10):
+                source = triple_photocell_source()
+                if version == 10:
+                    source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+                # Exercise missing descriptor flags and non-ID ordering.
+                source["nativeGuard"]["profiles"][1]["dualSensorCalibrated"] = False
+                source["nativeGuard"]["profiles"][2]["photocell3AdcCalibrated"] = False
+                source["nativeGuard"]["profiles"].reverse()
+                program = root / "program.abp"
+                program.write_bytes(abvm.Compiler().compile_amsj(source, ROUTES).image)
+                subprocess.run([str(binary), str(program)], check=True)
+
     def test_store_tolerance_status(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
