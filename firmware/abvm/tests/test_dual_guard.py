@@ -233,6 +233,25 @@ class DualGuardFormatTest(unittest.TestCase):
             program.write_bytes(abvm.Compiler().compile_amsj(partial, ROUTES).image)
             subprocess.run([str(binary), str(program), "partial"], check=True)
 
+    def test_complete_guard_bank_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            program = root / "program.abp"
+            program.write_bytes(abvm.Compiler().compile_amsj(triple_photocell_source(), ROUTES).image)
+            binary = root / "test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/tests/guard_bank_replace_smoke.c"),
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
+            v10 = triple_photocell_source()
+            v10["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+            program.write_bytes(abvm.Compiler().compile_amsj(v10, ROUTES).image)
+            subprocess.run([str(binary), str(program)], check=True)
+            program.write_bytes(abvm.Compiler().compile_amsj(dual_photocell_source(), ROUTES).image)
+            subprocess.run([str(binary), str(program), "legacy"], check=True)
+
     def test_characterize_shift_bank_guard_mismatch(self):
         # Current defect, not a safety acceptance test. Replace these assertions
         # when transactional application and empty-bank semantics are fixed.

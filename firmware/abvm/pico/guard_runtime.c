@@ -1639,6 +1639,57 @@ bool guard_runtime_init(const AbvmVm *vm) {
     guard.available = seen == 0x01ffu;
     return guard.available;
 }
+/* Complete replacement rather than a partial overlay: no prior bank value or
+ * calibration flag survives in an absent row. Runs on the caller's execution
+ * context; the caller is responsible for excluding concurrent users. */
+bool guard_runtime_replace_bank_calibration(const GuardBankCalibration *bank) {
+    if (!bank || !guard.available || !guard.dual_sensor ||
+        !guard.triple_photocell_descriptor || guard.running || guard.paused ||
+        guard_calibration_epoch.exhausted ||
+        guard_calibration_epoch.value == UINT32_MAX) return false;
+    for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i) {
+        const GuardBankCalibrationRow *row = &bank->rows[i];
+        if (!profile_by_id((uint8_t)(i + 1u))) return false;
+        if (row->dual_calibrated &&
+            (row->mean_center_half_tenths > 20000000u ||
+             row->difference_center_tenths < -10000000 ||
+             row->difference_center_tenths > 10000000 ||
+             !row->mean_tolerance_half_tenths ||
+             row->mean_tolerance_half_tenths > 20000000u ||
+             !row->difference_tolerance_tenths ||
+             row->difference_tolerance_tenths > 10000000u)) return false;
+        for (uint8_t j = 0u; j < 3u; ++j)
+            if (row->photocell_calibrated[j] &&
+                (row->photocell_center[j] > GUARD_PHOTOCELL_ADC_MAX ||
+                 !row->photocell_tolerance[j] ||
+                 row->photocell_tolerance[j] > GUARD_PHOTOCELL_ADC_MAX))
+                return false;
+    }
+    for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i) {
+        const GuardBankCalibrationRow *row = &bank->rows[i];
+        GuardProfile *profile = profile_by_id((uint8_t)(i + 1u));
+        profile->dual_calibrated = row->dual_calibrated;
+        profile->mean_center_half_tenths = row->dual_calibrated ? row->mean_center_half_tenths : 0u;
+        profile->mean_tolerance_half_tenths = row->dual_calibrated ? row->mean_tolerance_half_tenths : 1u;
+        profile->difference_center_tenths = row->dual_calibrated ? row->difference_center_tenths : 0;
+        profile->difference_tolerance_tenths = row->dual_calibrated ? row->difference_tolerance_tenths : 1u;
+        profile->photocell_calibrated = row->photocell_calibrated[0];
+        profile->photocell2_calibrated = row->photocell_calibrated[1];
+        profile->photocell3_calibrated = row->photocell_calibrated[2];
+        profile->photocell_center = row->photocell_calibrated[0] ? row->photocell_center[0] : 0u;
+        profile->photocell2_center = row->photocell_calibrated[1] ? row->photocell_center[1] : 0u;
+        profile->photocell3_center = row->photocell_calibrated[2] ? row->photocell_center[2] : 0u;
+        profile->photocell_tolerance = row->photocell_calibrated[0] ? row->photocell_tolerance[0] : 150u;
+        profile->photocell2_tolerance = row->photocell_calibrated[1] ? row->photocell_tolerance[1] : 150u;
+        profile->photocell3_tolerance = row->photocell_calibrated[2] ? row->photocell_tolerance[2] : 150u;
+        profile->photocell_low = profile->photocell_high = 0u;
+        profile->photocell2_low = profile->photocell2_high = 0u;
+        profile->photocell3_low = profile->photocell3_high = 0u;
+    }
+    fit_photocell_ranges(0u); fit_photocell_ranges(1u); fit_photocell_ranges(2u);
+    optical_epoch_advance(&guard_calibration_epoch);
+    return true;
+}
 bool guard_runtime_available(void) { return guard.available; }
 static bool paired_snapshot_ready(uint32_t now,LightSensorSnapshot *snapshot) {
     if(!snapshot||!light_sensor_latest_pair(snapshot,now)||

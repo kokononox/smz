@@ -31,6 +31,26 @@ typedef struct GuardRuntimeEvent {
 } GuardRuntimeEvent;
 
 bool guard_runtime_init(const AbvmVm *vm);
+/* Complete calibration replacement for the triple-photocell Guard. Rows are
+ * indexed by profile ID minus one, regardless of descriptor ordering. Missing
+ * entries are explicitly uncalibrated; their numeric inputs are ignored.
+ * This is not a bank selector and does not authorize Start or Resume. */
+typedef struct GuardBankCalibrationRow {
+    bool dual_calibrated;
+    uint32_t mean_center_half_tenths, mean_tolerance_half_tenths;
+    int32_t difference_center_tenths;
+    uint32_t difference_tolerance_tenths;
+    bool photocell_calibrated[3];
+    uint16_t photocell_center[3], photocell_tolerance[3];
+} GuardBankCalibrationRow;
+typedef struct GuardBankCalibration {
+    GuardBankCalibrationRow rows[9];
+} GuardBankCalibration;
+/* All rows validate before any replacement. Only when Guard is stopped;
+ * failed calls leave calibration and its epoch unchanged. Caller must ensure
+ * no concurrent access and independently gate VM, bank selection and errors. */
+bool guard_runtime_replace_bank_calibration(const GuardBankCalibration *bank);
+
 bool guard_runtime_available(void);
 bool guard_runtime_start(uint32_t now);
 bool guard_runtime_start_after_restart(uint32_t now);
