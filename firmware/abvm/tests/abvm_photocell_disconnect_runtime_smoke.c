@@ -1,6 +1,7 @@
 #include "abvm_vm.h"
 #include "guard_runtime.h"
 #include "light_sensor.h"
+#include "optical_return_window.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,6 +92,12 @@ int main(int argc, char **argv) {
                 "threshold value") &&
         require(!guard_runtime_photocell_tripped(), "initially untripped");
 
+    if (ok) {
+        GuardOpticalSnapshot before_start;
+        ok = require(!guard_runtime_capture_optical_snapshot(1000u,100u,30u,&before_start),
+                     "capture cannot be used while Guard is stopped");
+    }
+
     photocell_adc[1] = 39u;
     if (ok) {
         ok = require(!guard_runtime_photocells_ready(
@@ -110,6 +117,84 @@ int main(int argc, char **argv) {
              require(guard_runtime_start(1000u), "Guard starts") &&
              require(abvm_start_route(&vm, 8u, 1000u),
                      "macro route starts");
+    }
+
+    /* Capture actual per-sensor ages without changing Guard/VM state. This
+     * exercises the real Guard reader and the existing return-window helper,
+     * but uses synthetic classification; production resume stays disabled. */
+    if (ok) {
+        GuardOpticalSnapshot snap;
+        OpticalReturnWindow w;
+        light_pair.primary_age_ms=20u;
+        light_pair.secondary_age_ms=30u;
+        photocell_sample_at[0]=990u; photocell_sample_at[1]=980u;
+        photocell_sample_at[2]=970u;
+        ok = require(guard_runtime_capture_optical_snapshot(1000u,100u,30u,&snap),
+                     "fresh five-channel snapshot") &&
+             require(snap.lux_tenths[0]==10000u && snap.photocell_adc[2]==500u &&
+                     snap.sample_at[0]==980u && snap.sample_at[1]==970u &&
+                     snap.sample_at[2]==990u && snap.sample_at[4]==970u,
+                     "capture preserves channel values and individual timestamps") &&
+             require(optical_return_init(&w,1u,1u,1u,2u,50u,100u,200u),
+                     "return window initializes") &&
+             require(optical_return_observe(&w,1u,1u,1u,1000u,snap.sample_at,
+                     0x1fu,true,true,false)==OPTICAL_RETURN_WAIT,
+                     "first captured sample starts window") &&
+             require(optical_return_observe(&w,1u,1u,1u,1001u,snap.sample_at,
+                     0x1fu,true,true,false)==OPTICAL_RETURN_WAIT && w.count==1u,
+                     "repeated real snapshot is not counted");
+        if(ok) {
+            photocell_sample_at[0]=1040u; photocell_sample_at[1]=1030u;
+            photocell_sample_at[2]=1020u;
+            ok = require(guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                         "new five-channel snapshot") &&
+                 require(optical_return_observe(&w,1u,1u,1u,1050u,snap.sample_at,
+                         0x1fu,true,true,false)==OPTICAL_RETURN_STABLE,
+                         "distinct snapshots complete test window");
+        }
+        if(ok) {
+            photocell_sample_at[2]=1010u;
+            ok = require(guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                         "cross-sensor skew boundary is inclusive");
+            photocell_sample_at[2]=1009u;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap) &&
+                         snap.sample_at[0]==0u && snap.lux_tenths[0]==0u,
+                         "cross-sensor skew rejects and clears output");
+            photocell_sample_at[2]=1020u;
+            photocell_valid[2]=false;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                               "missing photocell rejected");
+            photocell_valid[2]=true;
+            light_pair.secondary_valid=false;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                               "missing BH rejected");
+            light_pair.secondary_valid=true;
+            light_pair.secondary_present=false;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                               "absent BH rejected even if valid flag is inconsistent");
+            light_pair.secondary_present=true;
+            photocell_adc[0]=4096u;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                               "out-of-range ADC rejected");
+            photocell_adc[0]=500u;
+            light_pair.primary_age_ms=101u;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,100u,30u,&snap),
+                               "old BH rejected");
+            light_pair.primary_age_ms=20u;
+            ok = ok && require(!guard_runtime_capture_optical_snapshot(1050u,1001u,30u,&snap) &&
+                               !guard_runtime_capture_optical_snapshot(1050u,100u,251u,&snap),
+                               "invalid bounds rejected");
+            light_pair.primary_age_ms=8u; light_pair.secondary_age_ms=7u;
+            photocell_sample_at[0]=UINT32_MAX-9u;
+            photocell_sample_at[1]=0u; photocell_sample_at[2]=1u;
+            ok = ok && require(guard_runtime_capture_optical_snapshot(5u,100u,30u,&snap) &&
+                               snap.sample_at[0]==UINT32_MAX-2u &&
+                               snap.sample_at[2]==UINT32_MAX-9u &&
+                               snap.sample_at[3]==0u,
+                               "timestamps survive uint32 wrap");
+        }
+        light_pair.primary_age_ms=light_pair.secondary_age_ms=0u;
+        for (unsigned channel=0u;channel<3u;channel++) photocell_sample_at[channel]=1000u;
     }
 
     uint32_t now = 1000u;

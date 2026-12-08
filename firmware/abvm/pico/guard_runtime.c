@@ -1638,6 +1638,38 @@ bool guard_runtime_dual_sensor_ready(uint32_t now) {
     LightSensorSnapshot snapshot;
     return guard.dual_sensor&&paired_snapshot_ready(now,&snapshot);
 }
+/* Bounded by the current underlying sensor drivers' freshness contract. The
+ * pair-only skew check is insufficient for a five-channel recovery window. */
+bool guard_runtime_capture_optical_snapshot(uint32_t now, uint32_t max_age_ms,
+    uint32_t max_skew_ms, GuardOpticalSnapshot *out) {
+    if(!out)return false;
+    memset(out,0,sizeof(*out));
+    if(!guard.running||!guard.dual_sensor||!guard.triple_photocell_descriptor||
+       !max_age_ms||max_age_ms>1000u||max_skew_ms>GUARD_PAIR_MAX_AGE_SKEW_MS||
+       max_skew_ms>max_age_ms)return false;
+    LightSensorSnapshot pair;
+    if(!paired_snapshot_ready(now,&pair)||!pair.secondary_present)return false;
+    uint16_t adc[3]={0u,0u,0u};
+    uint32_t mv[3]={0u,0u,0u};
+    uint32_t age[5]={pair.primary_age_ms,pair.secondary_age_ms,0u,0u,0u};
+    if(!photocell_sensor_latest(&adc[0],&mv[0],&age[2],now)||
+       !photocell_sensor_latest_second(&adc[1],&mv[1],&age[3],now)||
+       !photocell_sensor_latest_third(&adc[2],&mv[2],&age[4],now))return false;
+    for(unsigned i=0u;i<3u;++i)
+        if(adc[i]>GUARD_PHOTOCELL_ADC_MAX)return false;
+    uint32_t oldest=0u,newest=UINT32_MAX;
+    for(unsigned i=0u;i<5u;++i) {
+        if(age[i]>max_age_ms)return false;
+        if(age[i]>oldest)oldest=age[i];
+        if(age[i]<newest)newest=age[i];
+    }
+    if(oldest-newest>max_skew_ms)return false;
+    out->lux_tenths[0]=pair.primary_lux_tenths;
+    out->lux_tenths[1]=pair.secondary_lux_tenths;
+    for(unsigned i=0u;i<3u;++i)out->photocell_adc[i]=adc[i];
+    for(unsigned i=0u;i<5u;++i)out->sample_at[i]=now-age[i];
+    return true;
+}
 bool guard_runtime_photocell_threshold_enabled(void) {
     return guard.photocell_disconnect_policy&&
            guard.photocell_disconnect_threshold>0u;

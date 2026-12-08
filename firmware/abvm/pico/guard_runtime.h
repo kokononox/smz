@@ -61,6 +61,19 @@ bool guard_runtime_dual_sensor_enabled(void);
 bool guard_runtime_photocell_enabled(void);
 bool guard_runtime_triple_photocell_enabled(void);
 bool guard_runtime_dual_sensor_ready(uint32_t now);
+/* Read-only five-channel snapshot for future recovery integration. The five
+ * timestamps are actual per-channel sample times (BH1, BH2, LDR1..3), not
+ * poll times. LDR values are driver rolling averages; timestamps mark their
+ * latest updates, not the acquisition of every constituent sample. False
+ * clears *out. Does not classify, check alarm/interlocks, change calibration,
+ * or authorize resume. */
+typedef struct GuardOpticalSnapshot {
+    uint32_t lux_tenths[2];
+    uint16_t photocell_adc[3];
+    uint32_t sample_at[5];
+} GuardOpticalSnapshot;
+bool guard_runtime_capture_optical_snapshot(uint32_t now, uint32_t max_age_ms,
+    uint32_t max_skew_ms, GuardOpticalSnapshot *out);
 uint16_t guard_runtime_dual_calibration_mask(void);
 uint16_t guard_runtime_photocell_calibration_mask(void);
 bool guard_runtime_profile_pair_calibrated(uint8_t profile_id);
