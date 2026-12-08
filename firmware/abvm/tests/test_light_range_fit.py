@@ -25,6 +25,14 @@ class FitTest(unittest.TestCase):
                 str(ROOT/'firmware/abvm/tests/optical_ambiguity_policy_smoke.c'),
                 '-o',str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
+    def test_optical_return_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = pathlib.Path(d) / 'return_window'
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',
+                '-I'+str(ROOT/'firmware/abvm/pico'),
+                str(ROOT/'firmware/abvm/tests/optical_return_window_smoke.c'),
+                '-o',str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
     def test_asymmetric_bounds_in_compiled_guard(self):
         source=json.loads((ROOT/'firmware/abvm/tests/abvm_guard_smoke.amsj').read_text())
         profile=source['nativeGuard']['profiles'][0]
