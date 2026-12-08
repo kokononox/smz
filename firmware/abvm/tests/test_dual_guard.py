@@ -233,6 +233,44 @@ class DualGuardFormatTest(unittest.TestCase):
             program.write_bytes(abvm.Compiler().compile_amsj(partial, ROUTES).image)
             subprocess.run([str(binary), str(program), "partial"], check=True)
 
+    def test_characterize_shift_bank_guard_mismatch(self):
+        # Current defect, not a safety acceptance test. Replace these assertions
+        # when transactional application and empty-bank semantics are fixed.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            (root / "hardware").mkdir(); (root / "pico").mkdir()
+            (root / "hardware/flash.h").write_text(
+                "#include <stdint.h>\n#include <stddef.h>\n"
+                "#define FLASH_SECTOR_SIZE 4096u\n#define FLASH_PAGE_SIZE 256u\n"
+                "#define PICO_FLASH_SIZE_BYTES 2097152u\nextern uint8_t *test_flash;\n"
+                "#define XIP_BASE ((uintptr_t)test_flash)\n"
+                "void flash_range_erase(uint32_t,size_t);\n"
+                "void flash_range_program(uint32_t,const uint8_t *,size_t);\n")
+            (root / "hardware/sync.h").write_text(
+                "#include <stdint.h>\nuint32_t save_and_disable_interrupts(void);\n"
+                "void restore_interrupts(uint32_t);\n")
+            (root / "pico/stdlib.h").write_text("")
+            main = (ROOT / "firmware/abvm/pico/main.c").read_text()
+            start = main.index("static void service_physical_shift_mode(uint32_t now) {")
+            selector = main[start:main.index("static bool begin_physical_shift_recheck(", start)]
+            calibration = (ROOT / "firmware/abvm/pico/calibration_runtime.c").read_text()
+            apply = calibration[calibration.index("static void apply_saved_light(void){"):
+                                calibration.index("void calibration_runtime_init(")]
+            harness = (ROOT / "firmware/abvm/tests/shift_bank_guard_characterization.c").read_text()
+            harness = harness.replace("/* PRODUCTION_APPLY */", apply).replace("/* PRODUCTION_SELECTOR */", selector)
+            cfile = root / "characterization.c"; cfile.write_text(harness)
+            program = root / "program.abp"
+            program.write_bytes(abvm.Compiler().compile_amsj(triple_photocell_source(), ROUTES).image)
+            binary = root / "test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{root}", f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(cfile), str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_store.c"),
+                str(ROOT / "firmware/abvm/pico/shift_mode_runtime.c"),
+                str(ROOT / "firmware/abvm/pico/shift_identity_runtime.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
+
     def test_v8_runtime_uses_photo_only_for_ambiguous_dual_match(self):
         cc = shutil.which("cc") or shutil.which("gcc")
         if not cc:

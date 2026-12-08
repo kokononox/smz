@@ -1100,10 +1100,12 @@ static void apply_saved_light(void){
            guard_runtime_triple_photocell_enabled())
             (void)guard_runtime_set_profile_photocell_triple_calibrations_mask(
                 saved_photocell_triple_mask,photocell_centers,
-                photocell_tolerances,photocell1_calibrated_mask,
+                photocell_tolerances,
+                (uint16_t)(photocell1_calibrated_mask & saved_photocell_triple_mask),
                 photocell2_centers,photocell2_tolerances,
-                photocell2_calibrated_mask,photocell3_centers,
-                photocell3_tolerances,photocell3_calibrated_mask);
+                (uint16_t)(photocell2_calibrated_mask & saved_photocell_triple_mask),
+                photocell3_centers,photocell3_tolerances,
+                (uint16_t)(photocell3_calibrated_mask & saved_photocell_triple_mask));
         else if(saved_photocell_tolerance_mask)
             (void)guard_runtime_set_profile_photocell_tolerances_mask(
                 saved_photocell_tolerance_mask,photocell_tolerances);
