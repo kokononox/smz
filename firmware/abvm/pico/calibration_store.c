@@ -780,6 +780,36 @@ bool calibration_store_dual_light_get(uint8_t id,uint32_t *mean_center,
     *difference_center=current.payload.dual_difference_center_tenths[id-1u];
     return true;
 }
+CalibrationToleranceStatus calibration_store_dual_tolerance_status(
+    uint8_t id,uint32_t *mean_tolerance,uint32_t *difference_tolerance){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||!mean_tolerance||!difference_tolerance)
+        return CAL_TOLERANCE_BAD_ARGUMENT;
+    uint16_t bit=(uint16_t)(1u<<(id-1u));
+    if(!(current.payload.dual_light_tolerance_mask&bit))return CAL_TOLERANCE_ABSENT;
+    uint32_t m=current.payload.dual_mean_tolerance_half_tenths[id-1u];
+    uint32_t d=current.payload.dual_difference_tolerance_tenths[id-1u];
+    if(!m||m>20000000u||!d||d>10000000u)return CAL_TOLERANCE_INVALID;
+    *mean_tolerance=m;*difference_tolerance=d;
+    return CAL_TOLERANCE_VALID;
+}
+CalibrationToleranceStatus calibration_store_photocell_tolerance_status(
+    uint8_t id,uint8_t channel,uint16_t *tolerance){
+    if(id<1u||id>LIGHT_PROFILE_COUNT||channel<1u||channel>3u||!tolerance)
+        return CAL_TOLERANCE_BAD_ARGUMENT;
+    uint16_t mask;const uint16_t *values;
+    switch(channel){
+    case 1u: mask=current.payload.photocell_tolerance_mask;
+        values=current.payload.photocell_adc_tolerance;break;
+    case 2u: mask=current.payload.photocell2_tolerance_mask;
+        values=current.payload.photocell2_adc_tolerance;break;
+    default: mask=current.payload.photocell3_tolerance_mask;
+        values=current.payload.photocell3_adc_tolerance;break;
+    }
+    if(!(mask&(uint16_t)(1u<<(id-1u))))return CAL_TOLERANCE_ABSENT;
+    uint16_t value=values[id-1u];
+    if(!value||value>4095u)return CAL_TOLERANCE_INVALID;
+    *tolerance=value;return CAL_TOLERANCE_VALID;
+}
 bool calibration_store_dual_light_tolerance_get(
     uint8_t id,uint32_t *mean_tolerance,uint32_t *difference_tolerance){
     if(id<1u||id>LIGHT_PROFILE_COUNT||!mean_tolerance||!difference_tolerance||

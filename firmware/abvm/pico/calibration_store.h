@@ -21,6 +21,21 @@ bool calibration_store_light_sync(uint16_t mask,const uint32_t lows[9],const uin
 bool calibration_store_dual_light_get(uint8_t profile_id,
                                       uint32_t *mean_center_half_tenths,
                                       int32_t *difference_center_tenths);
+/* Classification only: ABSENT is not proof of legacy provenance or permission
+ * to use a fallback. Values are written only on VALID. BAD_ARGUMENT covers
+ * invalid profile/channel and null outputs, separately from corrupt data. */
+typedef enum CalibrationToleranceStatus {
+    CAL_TOLERANCE_BAD_ARGUMENT = 0,
+    CAL_TOLERANCE_ABSENT,
+    CAL_TOLERANCE_INVALID,
+    CAL_TOLERANCE_VALID
+} CalibrationToleranceStatus;
+CalibrationToleranceStatus calibration_store_dual_tolerance_status(
+    uint8_t profile_id, uint32_t *mean_tolerance_half_tenths,
+    uint32_t *difference_tolerance_tenths);
+/* channel is 1, 2 or 3. */
+CalibrationToleranceStatus calibration_store_photocell_tolerance_status(
+    uint8_t profile_id, uint8_t channel, uint16_t *adc_tolerance);
 bool calibration_store_dual_light_tolerance_get(
     uint8_t profile_id, uint32_t *mean_tolerance_half_tenths,
     uint32_t *difference_tolerance_tenths);
