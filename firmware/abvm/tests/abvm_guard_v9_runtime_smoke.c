@@ -372,142 +372,43 @@ int main(int argc,char **argv) {
                     "persistent P1 calibration is readable before recovery");
         }
         if(ok) {
-            photocell_sample_valid[0]=photocell_sample_valid[1]=
-                photocell_sample_valid[2]=true;
-            photocell_sample[0]=1000u;photocell_sample[1]=900u;
-            photocell_sample[2]=800u;
-            photocell_age[0]=photocell_age[1]=photocell_age[2]=0u;
-            pair_snapshot.primary_lux_tenths=957u;
-            pair_snapshot.secondary_lux_tenths=1100u;
-            pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
-            guard_runtime_service(&vm,360u);
-            for(uint32_t duplicate=1u;duplicate<=10u;++duplicate) {
-                pair_snapshot.primary_age_ms=duplicate;
-                pair_snapshot.secondary_age_ms=duplicate;
-                guard_runtime_service(&vm,360u+duplicate);
-            }
-            for(uint32_t sample=1u;sample<=10u;++sample) {
-                pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
-                guard_runtime_service(&vm,400u+sample*10u);
-            }
-            ok=require(guard_runtime_light_range_recovery_pending()&&
-                       !guard_runtime_take_event(&event)&&
-                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
-                       "repeated sensor samples do not satisfy stable calibration");
-        }
-        if(ok) {
-            pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
-            guard_runtime_service(&vm,510u);
-            ok=require(guard_runtime_light_range_recovery_pending()&&
-                       guard_runtime_profile_matches_pair(1u,957u,1100u)&&
-                       !guard_runtime_profile_matches_pair(1u,970u,1100u),
-                       "temporary center preserves the saved healthy primary axis");
-        }
-        if(ok) {
-            /* Both BH axes outside the original range must invalidate the
-             * overlay, even when the LDR majority agrees. */
-            guard_runtime_observe_pair_with_triple_photocells(
-                &vm,5000000u,6000000u,true,1000u,true,900u,true,800u,520u);
-            ok=require(guard_runtime_light_range_recovery_pending()&&
-                       !guard_runtime_take_event(&event)&&
-                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
-                       "verification cannot use photocells without a BH axis");
-        }
-        if(ok) {
-            for(uint32_t sample=0u;sample<12u;++sample)
-                guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
-                    530u+sample);
-            guard_runtime_observe_pair_with_triple_photocells(
-                &vm,957u,1100u,false,0u,false,0u,false,0u,542u);
-            ok=require(guard_runtime_light_range_recovery_pending()&&
-                       !guard_runtime_take_event(&event)&&
-                       !guard_runtime_profile_matches_pair(1u,957u,1100u),
-                       "verification also requires the photocell majority");
-        }
-        if(ok) {
-            for(uint32_t sample=0u;sample<12u;++sample)
-                guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
-                    550u+sample);
-            for(uint32_t sample=0u;sample<7u;++sample)
-                guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
-                    562u+sample);
-            ok=require(guard_runtime_light_range_recovery_pending()&&
-                       !guard_runtime_take_event(&event)&&
-                       !guard_runtime_resume(),
-                       "seven verification samples cannot resume");
-        }
-        if(ok) {
-            guard_runtime_observe_pair_with_triple_photocells(
-                &vm,957u,1100u,true,1000u,true,900u,true,800u,569u);
-            bool ready_event=guard_runtime_take_event(&event);
-            ok=require(ready_event&&
-                       event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY&&
-                       !strcmp(event.reason,
-                               "bh1750-range-recovered-auto-resume")&&
-                       guard_runtime_light_range_recovery_pending()&&
-                       guard_runtime_active_profile()==1u,
-                       "corroborated stable recovery becomes ready without changing scene");
-        }
-        if(ok) {
             uint32_t saved_pc=vm.lanes[0].pc;
-            uint32_t check_mean=0u,check_mean_tolerance=0u;
-            int32_t check_difference=0;
-            uint32_t check_difference_tolerance=0u;
-            ok=require(guard_runtime_get_profile_pair_calibration(
-                    1u,&check_mean,&check_mean_tolerance,&check_difference,
-                    &check_difference_tolerance)&&
-                       check_mean==saved_mean&&
-                       check_mean_tolerance==saved_mean_tolerance&&
-                       check_difference==saved_difference&&
-                       check_difference_tolerance==saved_difference_tolerance,
-                       "temporary recovery leaves persistent calibration unchanged")&&
-                require(guard_runtime_resume()&&abvm_resume(&vm,570u)&&
-                        vm.status==ABVM_STATUS_RUNNING&&
-                        vm.lanes[0].pc==saved_pc&&
-                        !guard_runtime_light_range_recovery_pending(),
-                        "automatic recovery resumes the exact paused VM step")&&
-                require(guard_runtime_active_profile()==1u,
-                        "temporary overlay retains the active profile");
-        }
-        if(ok) {
-            ok=require(guard_runtime_unique_primary_profile(957u)==1u&&
-                       guard_runtime_unique_secondary_profile(1043u)==1u,
-                       "both calibrated BH axes can support the active profile");
-        }
-        if(ok) {
-            for(uint32_t sample=0u;sample<3u;++sample)
+            /* Much more than 12+8 supported fresh samples must not install
+             * an overlay or allow unapproved resume, in either direction. */
+            for(uint32_t sample=0u;sample<50u;++sample)
                 guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,5000000u,6000000u,true,1000u,true,900u,true,800u,
-                    600u+sample);
-            ok=require(guard_runtime_take_event(&event)&&
-                       !strcmp(event.reason,"bh1750-out-of-range-paused"),
-                       "second out-of-range episode pauses");
+                    &vm,957u,1100u,true,1000u,true,900u,true,800u,
+                    400u+sample);
+            uint32_t mean=0u,mt=0u,dt=0u;
+            int32_t diff=0;
+            ok=require(!guard_runtime_profile_matches_pair(1u,957u,1100u),
+                       "secondary drift never installs unapproved overlay")&&
+               require(!guard_runtime_take_event(&event)&&
+                       !guard_runtime_resume()&&guard_runtime_paused()&&
+                       vm.status==ABVM_STATUS_PAUSED&&vm.lanes[0].pc==saved_pc,
+                       "secondary drift holds the same VM step without auto-resume")&&
+               require(guard_runtime_get_profile_pair_calibration(1u,&mean,&mt,&diff,&dt)&&
+                       mean==saved_mean&&mt==saved_mean_tolerance&&
+                       diff==saved_difference&&dt==saved_difference_tolerance,
+                       "secondary drift leaves profile calibration unchanged");
         }
         if(ok) {
-            for(uint32_t sample=0u;sample<12u;++sample)
+            /* Even a return to the saved pair remains paused until the new
+             * stable-return policy is actually integrated. */
+            for(uint32_t sample=0u;sample<50u;++sample)
                 guard_runtime_observe_pair_with_triple_photocells(
                     &vm,957u,1043u,true,1000u,true,900u,true,800u,
-                    610u+sample);
+                    500u+sample);
             ok=require(!guard_runtime_take_event(&event)&&
-                       !guard_runtime_resume()&&
-                       !guard_runtime_profile_matches_pair(1u,970u,1043u),
-                       "both supporting axes keep their original centers");
-            for(uint32_t sample=0u;sample<8u;++sample)
-                guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,957u,1043u,true,1000u,true,900u,true,800u,
-                    622u+sample);
-            ok=ok&&require(guard_runtime_take_event(&event)&&
-                       !strcmp(event.reason,"bh1750-range-recovered-auto-resume"),
-                       "both supporting axes can complete full 12 plus 8 recovery");
+                       !guard_runtime_resume()&&guard_runtime_paused()&&
+                       guard_runtime_profile_matches_pair(1u,957u,1043u),
+                       "return holds until safe automatic return is integrated");
         }
     }
     if(ok) {
         GuardRuntimeEvent event;
         guard_runtime_stop();
-        ok=require(start_ambiguous_runtime(&vm,700u),"restart for inverse recovery");
+        ok=require(start_ambiguous_runtime(&vm,700u),"restart for inverse drift");
         if(ok) {
             guard_runtime_observe_pair_with_triple_photocells(
                 &vm,957u,1043u,true,1000u,true,900u,true,800u,710u);
@@ -522,27 +423,16 @@ int main(int argc,char **argv) {
                 guard_runtime_observe_pair_with_triple_photocells(
                     &vm,5000000u,1043u,true,1000u,true,900u,true,800u,820u+i);
             ok=require(guard_runtime_take_event(&event)&&
-                event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY,"inverse recovery pauses");
+                event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY,"inverse drift pauses");
         }
         if(ok) {
-            for(uint32_t i=0u;i<11u;++i)
+            for(uint32_t i=0u;i<50u;++i)
                 guard_runtime_observe_pair_with_triple_photocells(
                     &vm,900u,1043u,true,1000u,true,900u,true,800u,830u+i);
-            /* The supporting axis changes; old samples cannot carry over. */
-            guard_runtime_observe_pair_with_triple_photocells(
-                &vm,957u,1100u,true,1000u,true,900u,true,800u,841u);
-            guard_runtime_observe_pair_with_triple_photocells(
-                &vm,900u,1043u,true,1000u,true,900u,true,800u,842u);
-            ok=require(!guard_runtime_profile_matches_pair(1u,900u,1043u),
-                       "changing BH anchor resets recovery samples");
-        }
-        if(ok) {
-            for(uint32_t i=1u;i<12u;++i)
-                guard_runtime_observe_pair_with_triple_photocells(
-                    &vm,900u,1043u,true,1000u,true,900u,true,800u,842u+i);
-            ok=require(guard_runtime_profile_matches_pair(1u,900u,1043u)&&
-                       !guard_runtime_profile_matches_pair(1u,900u,1070u),
-                       "inverse recovery preserves the healthy secondary center");
+            ok=require(!guard_runtime_profile_matches_pair(1u,900u,1043u)&&
+                       !guard_runtime_take_event(&event)&&!guard_runtime_resume()&&
+                       guard_runtime_paused()&&vm.status==ABVM_STATUS_PAUSED,
+                       "primary drift never installs overlay or auto-resumes");
         }
     }
     free(image);

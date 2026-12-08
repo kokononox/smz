@@ -1907,7 +1907,7 @@ static void service_light(uint32_t now) {
                 release_all_actors(now);
                 cycle_runtime_hold(now);
                 buzzer_watchdog_alarm_start(now);
-                printf("ERR|GUARD|LIGHT-RANGE|action=paused|profile=%s|lux1=%lu.%lu|lux2=%lu.%lu|reason=%s|resume=auto-after-verified-recovery|cycle=%u\n",
+                printf("ERR|GUARD|LIGHT-RANGE|action=paused|profile=%s|lux1=%lu.%lu|lux2=%lu.%lu|reason=%s|resume=unavailable-stop-required|cycle=%u\n",
                        profile,
                        (unsigned long)(guard_event.lux1_tenths/10u),
                        (unsigned long)(guard_event.lux1_tenths%10u),

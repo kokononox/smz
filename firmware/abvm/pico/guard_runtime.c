@@ -537,6 +537,10 @@ static void service_light_range_recovery_sample(
     bool photocell3_valid,uint16_t photocell3_adc,
     uint32_t sample_at,uint32_t now) {
     (void)now;
+    /* Fail closed until explicit operator approval and verified recovery are
+     * integrated. This path is currently entered for triple-photocell Guard.
+     * Do not install an unapproved RAM overlay or emit an auto-resume event. */
+    if(guard.triple_photocell_descriptor)return;
     if(!guard.light_range_recovery||guard.light_range_recovery_ready||
        !vm||guard.light_range_profile<1u||
        guard.light_range_profile>GUARD_PROFILE_COUNT)return;
