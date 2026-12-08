@@ -152,6 +152,17 @@ typedef struct GuardState {
 } GuardState;
 
 static GuardState guard;
+/* This snapshot is separate from mutable bank calibration. It is invalidated
+ * before every init, including failed loads. Never use it to infer centers. */
+static GuardProgramTolerances program_tolerances[GUARD_PROFILE_COUNT];
+static bool program_tolerances_valid;
+bool guard_runtime_program_tolerances(uint8_t profile_id,
+                                      GuardProgramTolerances *out) {
+    if (!out || !program_tolerances_valid || profile_id < 1u ||
+        profile_id > GUARD_PROFILE_COUNT) return false;
+    *out = program_tolerances[profile_id - 1u];
+    return true;
+}
 /* Kept outside GuardState so init cannot reuse a live context token. */
 static OpticalEpoch guard_calibration_epoch;
 bool guard_runtime_calibration_epoch(uint32_t *out) {
@@ -1404,6 +1415,8 @@ static void transition(AbvmVm *vm, uint8_t profile_id, uint32_t lux,
 
 bool guard_runtime_init(const AbvmVm *vm) {
     optical_epoch_advance(&guard_calibration_epoch);
+    program_tolerances_valid = false;
+    memset(program_tolerances, 0, sizeof(program_tolerances));
     memset(&guard, 0, sizeof(guard));
     uint16_t constant_id; const uint8_t *payload; uint32_t size;
     if (!abvm_find_constant(vm, ABVM_CONST_GUARD, &constant_id,
@@ -1637,6 +1650,19 @@ bool guard_runtime_init(const AbvmVm *vm) {
         if(cue_seen!=0x007fffffu)return false;
     }
     guard.available = seen == 0x01ffu;
+    if (guard.available && guard.dual_sensor && guard.photocell_experiment &&
+        guard.triple_photocell_descriptor) {
+        for (uint8_t i = 0u; i < GUARD_PROFILE_COUNT; ++i) {
+            const GuardProfile *p = &guard.profiles[i];
+            GuardProgramTolerances *t = &program_tolerances[p->id - 1u];
+            t->mean_half_tenths = p->mean_tolerance_half_tenths;
+            t->difference_tenths = p->difference_tolerance_tenths;
+            t->photocell_adc[0] = p->photocell_tolerance;
+            t->photocell_adc[1] = p->photocell2_tolerance;
+            t->photocell_adc[2] = p->photocell3_tolerance;
+        }
+        program_tolerances_valid = true;
+    }
     return guard.available;
 }
 /* Complete replacement rather than a partial overlay: no prior bank value or

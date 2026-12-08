@@ -46,6 +46,16 @@ typedef struct GuardBankCalibrationRow {
 typedef struct GuardBankCalibration {
     GuardBankCalibrationRow rows[9];
 } GuardBankCalibration;
+/* Immutable tolerances from the currently initialized triple-sensor program,
+ * captured before any persisted calibration overlay. Indexed by profile ID,
+ * not descriptor order. This is provenance for a future legacy migration,
+ * not evidence of calibration or permission to use another bank's centers. */
+typedef struct GuardProgramTolerances {
+    uint32_t mean_half_tenths, difference_tenths;
+    uint16_t photocell_adc[3];
+} GuardProgramTolerances;
+bool guard_runtime_program_tolerances(uint8_t profile_id,
+                                      GuardProgramTolerances *out);
 /* All rows validate before any replacement. Only when Guard is stopped;
  * failed calls leave calibration and its epoch unchanged. Caller must ensure
  * no concurrent access and independently gate VM, bank selection and errors. */

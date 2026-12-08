@@ -249,6 +249,16 @@ class DualGuardFormatTest(unittest.TestCase):
             v10["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
             program.write_bytes(abvm.Compiler().compile_amsj(v10, ROUTES).image)
             subprocess.run([str(binary), str(program)], check=True)
+            varied = triple_photocell_source()
+            for index, profile in enumerate(varied["nativeGuard"]["profiles"]):
+                profile["meanLuxTolerance"] = 2 + index
+                profile["differenceLuxTolerance"] = 3 + index
+                profile["photocellAdcTolerance"] = 101 + index
+                profile["photocell2AdcTolerance"] = 121 + index
+                profile["photocell3AdcTolerance"] = 141 + index
+            varied["nativeGuard"]["profiles"].reverse()
+            program.write_bytes(abvm.Compiler().compile_amsj(varied, ROUTES).image)
+            subprocess.run([str(binary), str(program)], check=True)
             program.write_bytes(abvm.Compiler().compile_amsj(dual_photocell_source(), ROUTES).image)
             subprocess.run([str(binary), str(program), "legacy"], check=True)
 
