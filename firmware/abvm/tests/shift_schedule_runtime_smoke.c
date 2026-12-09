@@ -23,6 +23,19 @@ int main(void){
   assert(shift_identity_expected(&s)==expected);
   assert(s.selected==SHIFT_DAY); /* time NEVER changes the actual username's role */
  }
+ /* Day 13:30-23:30, night 03:30-13:30: the four-hour gap must
+  * not be classified as either shift by this schedule primitive. */
+ assert(shift_schedule_valid(810,1410,210,810));
+ for(uint16_t m=0;m<1440;++m){
+  ShiftKind expected=m>=810&&m<1410?SHIFT_DAY:m>=210&&m<810?SHIFT_NIGHT:SHIFT_GLOBAL;
+  assert(shift_kind_at_minute(m,810,1410,210,810)==expected);
+ }
+ assert(shift_kind_at_minute(809,810,1410,210,810)==SHIFT_NIGHT);
+ assert(shift_kind_at_minute(810,810,1410,210,810)==SHIFT_DAY);
+ assert(shift_kind_at_minute(1409,810,1410,210,810)==SHIFT_DAY);
+ assert(shift_kind_at_minute(1410,810,1410,210,810)==SHIFT_GLOBAL);
+ assert(shift_kind_at_minute(209,810,1410,210,810)==SHIFT_GLOBAL);
+ assert(shift_kind_at_minute(210,810,1410,210,810)==SHIFT_NIGHT);
  shift_identity_begin(&s,0);assert(!shift_identity_reply_clock(&s,s.nonce,p+24,1440,true));
  p[89]=0;assert(!shift_identity_load(&s,p,sizeof(p),42));p[89]=2;
  put16(p+100,16);assert(!shift_identity_load(&s,p,sizeof(p),42));
