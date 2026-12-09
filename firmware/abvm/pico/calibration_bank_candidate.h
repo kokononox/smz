@@ -49,4 +49,14 @@ typedef struct CalibrationProfileDiagnostic {
 } CalibrationProfileDiagnostic;
 CalibrationCandidateStatus calibration_bank_profile_diagnostic(
     uint8_t profile_id, CalibrationProfileDiagnostic *out);
+/* A read-only partial candidate, not an execution permit. Each unavailable,
+ * incomplete or invalid part is uncalibrated and never borrows another bank.
+ * A complete day descriptor is used only when both stored fields are absent.
+ * Caller must serialize store/init/selection; epoch alone cannot detect writes. */
+typedef struct CalibrationPartialBankCandidate {
+    CalibrationBankCandidate bank;
+    CalibrationProfileDiagnostic profiles[9];
+} CalibrationPartialBankCandidate;
+CalibrationCandidateStatus calibration_bank_candidate_partial_preview(
+    CalibrationPartialBankCandidate *out);
 #endif

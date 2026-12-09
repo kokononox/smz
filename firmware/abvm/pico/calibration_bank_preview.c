@@ -99,3 +99,68 @@ CalibrationCandidateStatus calibration_bank_profile_diagnostic(
     *out = result;
     return CAL_CANDIDATE_OK;
 }
+
+/* Build an isolated, inspectable image without letting a defective field in one
+ * row invalidate unrelated rows. Never connect this to execution until its
+ * owner can serialize writes and enforce the per-profile runtime interlocks. */
+CalibrationCandidateStatus calibration_bank_candidate_partial_preview(
+    CalibrationPartialBankCandidate *out) {
+    if (!out) return CAL_CANDIDATE_BAD_ARGUMENT;
+    CalibrationPartialBankCandidate next;
+    memset(&next, 0, sizeof(next));
+    next.bank.shift = calibration_store_selected_shift();
+    if ((next.bank.shift != SHIFT_DAY && next.bank.shift != SHIFT_NIGHT) ||
+        !calibration_store_bank_epoch(&next.bank.bank_epoch))
+        return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+    GuardBankCalibration base;
+    memset(&base, 0, sizeof(base));
+    if (next.bank.shift == SHIFT_DAY && !guard_runtime_program_calibration(&base))
+        return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+    for (uint8_t id = 1u; id <= 9u; ++id) {
+        unsigned i = id - 1u;
+        CalibrationProfileDiagnostic *p = &next.profiles[i];
+        CalibrationCandidateStatus status = calibration_bank_profile_diagnostic(id, p);
+        if (status != CAL_CANDIDATE_OK) return status;
+        if (p->shift != next.bank.shift || p->bank_epoch != next.bank.bank_epoch)
+            return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+        GuardBankCalibrationRow *r = &next.bank.calibration.rows[i];
+        uint32_t m=0u, mt=0u, dt=0u; int32_t d=0;
+        CalibrationCenterStatus cs = calibration_store_dual_center_status(id, &m, &d);
+        CalibrationToleranceStatus ts = calibration_store_dual_tolerance_status(id, &mt, &dt);
+        if (p->dual == CAL_PROFILE_COMPLETE) {
+            if (cs == CAL_CENTER_VALID && ts == CAL_TOLERANCE_VALID) {
+                r->dual_calibrated = true;
+                r->mean_center_half_tenths=m; r->mean_tolerance_half_tenths=mt;
+                r->difference_center_tenths=d; r->difference_tolerance_tenths=dt;
+            } else if (cs == CAL_CENTER_ABSENT && ts == CAL_TOLERANCE_ABSENT &&
+                       next.bank.shift == SHIFT_DAY && base.rows[i].dual_calibrated) {
+                r->dual_calibrated=true;
+                r->mean_center_half_tenths=base.rows[i].mean_center_half_tenths;
+                r->mean_tolerance_half_tenths=base.rows[i].mean_tolerance_half_tenths;
+                r->difference_center_tenths=base.rows[i].difference_center_tenths;
+                r->difference_tolerance_tenths=base.rows[i].difference_tolerance_tenths;
+            } else return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+        }
+        for (uint8_t j = 0u; j < 3u; ++j) {
+            uint16_t center=0u, tolerance=0u;
+            cs=calibration_store_photocell_center_status(id,j+1u,&center);
+            ts=calibration_store_photocell_tolerance_status(id,j+1u,&tolerance);
+            if (p->photocell[j] != CAL_PROFILE_COMPLETE) continue;
+            if (cs == CAL_CENTER_VALID && ts == CAL_TOLERANCE_VALID) {
+                r->photocell_calibrated[j]=true;
+                r->photocell_center[j]=center; r->photocell_tolerance[j]=tolerance;
+            } else if (cs == CAL_CENTER_ABSENT && ts == CAL_TOLERANCE_ABSENT &&
+                       next.bank.shift == SHIFT_DAY && base.rows[i].photocell_calibrated[j]) {
+                r->photocell_calibrated[j]=true;
+                r->photocell_center[j]=base.rows[i].photocell_center[j];
+                r->photocell_tolerance[j]=base.rows[i].photocell_tolerance[j];
+            } else return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+        }
+    }
+    uint32_t after;
+    if (calibration_store_selected_shift()!=next.bank.shift ||
+        !calibration_store_bank_epoch(&after) || after!=next.bank.bank_epoch)
+        return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+    *out=next;
+    return CAL_CANDIDATE_OK;
+}
