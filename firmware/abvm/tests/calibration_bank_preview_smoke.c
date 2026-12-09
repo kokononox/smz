@@ -36,6 +36,17 @@ int main(int argc,char **argv){
  assert(!guard_runtime_program_calibration(&base));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE&&memcmp(&out,&untouched,sizeof(out))==0);
  assert(guard_runtime_init(&vm));assert(guard_runtime_program_calibration(&base));
+ CalibrationProfileDiagnostic diag, diag_untouched;
+ memset(&diag,0xa5,sizeof(diag));diag_untouched=diag;
+ assert(calibration_bank_profile_diagnostic(0,&diag)==CAL_CANDIDATE_BAD_ARGUMENT);
+ assert(calibration_bank_profile_diagnostic(10,&diag)==CAL_CANDIDATE_BAD_ARGUMENT);
+ assert(calibration_bank_profile_diagnostic(1,NULL)==CAL_CANDIDATE_BAD_ARGUMENT);
+ assert(memcmp(&diag,&diag_untouched,sizeof(diag))==0);
+ assert(calibration_bank_profile_diagnostic(2,&diag)==CAL_CANDIDATE_OK);
+ assert(diag.shift==SHIFT_DAY&&diag.profile_id==2&&diag.dual==CAL_PROFILE_MISSING);
+ assert(calibration_bank_profile_diagnostic(3,&diag)==CAL_CANDIDATE_OK);
+ assert(diag.photocell[2]==CAL_PROFILE_MISSING);
+
  assert(!base.rows[1].dual_calibrated&&!base.rows[2].photocell_calibrated[2]);
  assert(!guard_runtime_program_calibration(NULL));
  /* Compare every descriptor profile's values and flags with live Guard before mutation. */
@@ -70,23 +81,41 @@ int main(int argc,char **argv){
  /* An orphan or invalid persisted component must not borrow program tolerance. */
  memset(&out,0xa5,sizeof(out));untouched=out;current.payload.dual_light_tolerance_mask=0u;
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_INCOMPLETE&&memcmp(&out,&untouched,sizeof(out))==0);
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.dual==CAL_PROFILE_INCOMPLETE);
  current.payload.dual_light_tolerance_mask=1u;current.payload.dual_mean_tolerance_half_tenths[0]=0u;
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.dual==CAL_PROFILE_INVALID);
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_INVALID&&memcmp(&out,&untouched,sizeof(out))==0);
  current.payload.dual_mean_tolerance_half_tenths[0]=10u;
  /* A corrupt or orphaned channel in the last row fails atomically too. */
  current.payload.photocell3_center_mask|=(uint16_t)(1u<<8u);
  current.payload.photocell3_adc_center[8]=4096u;
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_INVALID&&memcmp(&out,&untouched,sizeof(out))==0);
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.dual==CAL_PROFILE_COMPLETE&&diag.photocell[0]==CAL_PROFILE_COMPLETE);
+ assert(calibration_bank_profile_diagnostic(9,&diag)==CAL_CANDIDATE_OK&&diag.photocell[2]==CAL_PROFILE_INVALID);
  current.payload.photocell3_adc_center[8]=1234u;
+ assert(calibration_bank_profile_diagnostic(9,&diag)==CAL_CANDIDATE_OK&&diag.photocell[2]==CAL_PROFILE_INCOMPLETE);
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_INCOMPLETE&&memcmp(&out,&untouched,sizeof(out))==0);
  current.payload.photocell3_center_mask&=(uint16_t)~(1u<<8u);
+ /* Partial saved data does not borrow the day descriptor, channel by channel. */
+ current.payload.photocell_center_mask |= (uint16_t)(1u<<8u);
+ current.payload.photocell_adc_center[8]=1234u;
+ assert(calibration_bank_profile_diagnostic(9,&diag)==CAL_CANDIDATE_OK&&diag.photocell[0]==CAL_PROFILE_INCOMPLETE);
+ current.payload.photocell_center_mask &= (uint16_t)~(1u<<8u);
+ current.payload.photocell2_center_mask |= (uint16_t)(1u<<8u);
+ current.payload.photocell2_adc_center[8]=1234u;
+ assert(calibration_bank_profile_diagnostic(9,&diag)==CAL_CANDIDATE_OK&&diag.photocell[1]==CAL_PROFILE_INCOMPLETE);
+ current.payload.photocell2_center_mask &= (uint16_t)~(1u<<8u);
  assert(!calibration_store_select_shift(SHIFT_GLOBAL));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE&&memcmp(&out,&untouched,sizeof(out))==0);
  assert(calibration_store_select_shift(SHIFT_NIGHT));assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK);
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.shift==SHIFT_NIGHT&&diag.dual==CAL_PROFILE_MISSING);
+ for(unsigned j=0;j<3;j++)assert(diag.photocell[j]==CAL_PROFILE_MISSING);
  for(unsigned i=0;i<9;i++){assert(!out.calibration.rows[i].dual_calibrated);for(unsigned j=0;j<3;j++)assert(!out.calibration.rows[i].photocell_calibrated[j]);}
  m[0]=9000u;assert(calibration_store_dual_light_sync(1u,m,mt,d,dt));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK&&out.calibration.rows[0].mean_center_half_tenths==9000u);
  for(unsigned j=0;j<3;j++)assert(!out.calibration.rows[0].photocell_calibrated[j]);
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.dual==CAL_PROFILE_COMPLETE);
+ for(unsigned j=0;j<3;j++)assert(diag.photocell[j]==CAL_PROFILE_MISSING);
  assert(calibration_store_select_shift(SHIFT_DAY));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK&&memcmp(&out.calibration,&expected,sizeof(expected))==0);
  assert(!guard_runtime_init(NULL));memset(&out,0xa5,sizeof(out));untouched=out;
@@ -95,6 +124,8 @@ int main(int argc,char **argv){
  /* Real, separately compiled program B must not combine with store A. */
  assert(guard_runtime_init(&vm2));memset(&out,0xa5,sizeof(out));untouched=out;
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&out,&untouched,sizeof(out))==0);
+ memset(&diag,0xa5,sizeof(diag));diag_untouched=diag;
+ assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&diag,&diag_untouched,sizeof(diag))==0);
  assert(calibration_store_select_shift(SHIFT_NIGHT));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&out,&untouched,sizeof(out))==0);
  calibration_store_init(&vm2);assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK);
