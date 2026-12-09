@@ -493,7 +493,22 @@ static bool legacy_v3_record_valid(const LegacyCalibrationRecordV3 *record,
 static const CalibrationRecord *flash_record(uint32_t offset) {
     return (const CalibrationRecord *)(uintptr_t)(XIP_BASE + offset);
 }
+static uint8_t initialized_program_binding[32];
+static bool initialized_program_binding_valid;
+bool calibration_store_program_binding(uint8_t out[32]) {
+    if (!out || !initialized_program_binding_valid) return false;
+    memcpy(out, initialized_program_binding, sizeof(initialized_program_binding));
+    return true;
+}
 void calibration_store_init(const AbvmVm *vm) {
+    initialized_program_binding_valid = false;
+    memset(initialized_program_binding, 0, sizeof(initialized_program_binding));
+    if (vm) {
+        memcpy(initialized_program_binding, vm->header.program_sha256,
+               sizeof(initialized_program_binding));
+        for (size_t i = 0; i < sizeof(initialized_program_binding); ++i)
+            if (initialized_program_binding[i]) initialized_program_binding_valid = true;
+    }
     optical_epoch_advance(&calibration_bank_epoch);
     uint8_t binding[32]={0};
     if(vm)memcpy(binding,vm->header.program_sha256,sizeof(binding));

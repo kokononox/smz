@@ -10,7 +10,8 @@ typedef enum CalibrationCandidateStatus {
     CAL_CANDIDATE_BAD_ARGUMENT,
     CAL_CANDIDATE_CONTEXT_UNAVAILABLE,
     CAL_CANDIDATE_INCOMPLETE,
-    CAL_CANDIDATE_INVALID
+    CAL_CANDIDATE_INVALID,
+    CAL_CANDIDATE_PROGRAM_MISMATCH
 } CalibrationCandidateStatus;
 typedef struct CalibrationBankCandidate {
     ShiftKind shift;
@@ -24,7 +25,7 @@ CalibrationCandidateStatus calibration_bank_candidate_read(CalibrationBankCandid
 /* Experimental composition: day overlays complete stored pairs on the
  * immutable program snapshot; night contains only night store data. No output
  * is changed on failure. It never permits Start, Resume or bank application.
- * Caller must exclude init/mutation/selection and independently establish
- * that the store and program match; this function cannot prove provenance. */
+ * Caller must exclude init/mutation/selection. Equal initialized header
+ * bindings are required but are not proof of a verified image or provenance. */
 CalibrationCandidateStatus calibration_bank_candidate_preview(CalibrationBankCandidate *out);
 #endif

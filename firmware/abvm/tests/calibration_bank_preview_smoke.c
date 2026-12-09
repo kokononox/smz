@@ -17,10 +17,19 @@ bool photocell_sensor_latest(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now)
 bool photocell_sensor_latest_second(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now){return photocell_sensor_latest(a,v,age,now);}
 bool photocell_sensor_latest_third(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now){return photocell_sensor_latest(a,v,age,now);}
 int main(int argc,char **argv){
- assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
+ assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
  uint8_t *image=malloc((size_t)n);assert(image&&fread(image,1,(size_t)n,f)==(size_t)n);fclose(f);
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);memset(test_flash,255,PICO_FLASH_SIZE_BYTES);
- AbvmVm vm;assert(abvm_init(&vm,image,(size_t)n));calibration_store_init(&vm);
+ AbvmVm vm;assert(abvm_init(&vm,image,(size_t)n));
+ f=fopen(argv[2],"rb");assert(f);fseek(f,0,SEEK_END);long n2=ftell(f);rewind(f);
+ uint8_t *image2=malloc((size_t)n2);assert(image2&&fread(image2,1,(size_t)n2,f)==(size_t)n2);fclose(f);
+ AbvmVm vm2;assert(abvm_init(&vm2,image2,(size_t)n2));
+ assert(memcmp(vm.header.program_sha256,vm2.header.program_sha256,32)!=0);
+ uint8_t binding[32], blank[32];memset(binding,0xa5,sizeof(binding));memcpy(blank,binding,sizeof(blank));
+ assert(!calibration_store_program_binding(binding)&&memcmp(binding,blank,32)==0);
+ assert(!guard_runtime_program_binding(binding)&&memcmp(binding,blank,32)==0);
+ assert(!calibration_store_program_binding(NULL)&&!guard_runtime_program_binding(NULL));
+ calibration_store_init(&vm);
  GuardBankCalibration base,base2;CalibrationBankCandidate out,untouched;
  memset(&out,0xa5,sizeof(out));untouched=out;
  assert(calibration_bank_candidate_preview(NULL)==CAL_CANDIDATE_BAD_ARGUMENT);
@@ -83,5 +92,25 @@ int main(int argc,char **argv){
  assert(!guard_runtime_init(NULL));memset(&out,0xa5,sizeof(out));untouched=out;
  assert(!guard_runtime_program_calibration(&base2));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE&&memcmp(&out,&untouched,sizeof(out))==0);
- free(test_flash);free(image);puts("day descriptor and isolated night preview passed");return 0;
+ /* Real, separately compiled program B must not combine with store A. */
+ assert(guard_runtime_init(&vm2));memset(&out,0xa5,sizeof(out));untouched=out;
+ assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&out,&untouched,sizeof(out))==0);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&out,&untouched,sizeof(out))==0);
+ calibration_store_init(&vm2);assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK);
+ assert(guard_runtime_init(&vm));memset(&out,0xa5,sizeof(out));untouched=out;
+ assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_PROGRAM_MISMATCH&&memcmp(&out,&untouched,sizeof(out))==0);
+ calibration_store_init(&vm);assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK);
+ /* Missing digest must not count as a match, including two zero digests. */
+ AbvmVm no_digest=vm;memset(no_digest.header.program_sha256,0,32);
+ calibration_store_init(&no_digest);assert(guard_runtime_init(&no_digest));
+ memset(&out,0xa5,sizeof(out));untouched=out;
+ assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE&&memcmp(&out,&untouched,sizeof(out))==0);
+ assert(!calibration_store_program_binding(binding)&&!guard_runtime_program_binding(binding));
+ calibration_store_init(NULL);assert(!calibration_store_program_binding(binding));
+ assert(guard_runtime_init(&vm));assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE);
+ calibration_store_init(&vm);assert(!guard_runtime_init(NULL));
+ assert(!guard_runtime_program_binding(binding));
+ assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_CONTEXT_UNAVAILABLE&&memcmp(&out,&untouched,sizeof(out))==0);
+ free(test_flash);free(image);free(image2);puts("day descriptor, isolated night and program binding preview passed");return 0;
 }

@@ -5,6 +5,9 @@
 #include "abvm_vm.h"
 #include "shift_identity_runtime.h"
 void calibration_store_init(const AbvmVm *vm);
+/* Diagnostic binding captured at initialization, not proof of verified image,
+ * flash health, or calibrated bank. False before init or without a digest. */
+bool calibration_store_program_binding(uint8_t out[32]);
 bool calibration_store_select_shift(ShiftKind shift);
 ShiftKind calibration_store_selected_shift(void);
 /* Volatile token changes on initialization and each bank transition, even

@@ -158,6 +158,13 @@ static GuardState guard;
 static GuardBankCalibration program_calibration;
 static GuardProgramTolerances program_tolerances[GUARD_PROFILE_COUNT];
 static bool program_tolerances_valid;
+static uint8_t program_binding[32];
+static bool program_binding_valid;
+bool guard_runtime_program_binding(uint8_t out[32]) {
+    if (!out || !program_tolerances_valid || !program_binding_valid) return false;
+    memcpy(out, program_binding, sizeof(program_binding));
+    return true;
+}
 bool guard_runtime_program_tolerances(uint8_t profile_id,
                                       GuardProgramTolerances *out) {
     if (!out || !program_tolerances_valid || profile_id < 1u ||
@@ -1423,6 +1430,8 @@ static void transition(AbvmVm *vm, uint8_t profile_id, uint32_t lux,
 bool guard_runtime_init(const AbvmVm *vm) {
     optical_epoch_advance(&guard_calibration_epoch);
     program_tolerances_valid = false;
+    program_binding_valid = false;
+    memset(program_binding, 0, sizeof(program_binding));
     memset(program_tolerances, 0, sizeof(program_tolerances));
     memset(&program_calibration, 0, sizeof(program_calibration));
     memset(&guard, 0, sizeof(guard));
@@ -1685,6 +1694,9 @@ bool guard_runtime_init(const AbvmVm *vm) {
             t->photocell_adc[2] = p->photocell3_tolerance;
         }
         program_tolerances_valid = true;
+        memcpy(program_binding, vm->header.program_sha256, sizeof(program_binding));
+        for (size_t i = 0; i < sizeof(program_binding); ++i)
+            if (program_binding[i]) program_binding_valid = true;
     }
     return guard.available;
 }

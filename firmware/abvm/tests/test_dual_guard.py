@@ -295,7 +295,11 @@ class DualGuardFormatTest(unittest.TestCase):
                 source["nativeGuard"]["profiles"].reverse()
                 program = root / "program.abp"
                 program.write_bytes(abvm.Compiler().compile_amsj(source, ROUTES).image)
-                subprocess.run([str(binary), str(program)], check=True)
+                other = triple_photocell_source()
+                other["nativeGuard"]["profiles"][0]["meanLuxTolerance"] = 3
+                other_program = root / "other.abp"
+                other_program.write_bytes(abvm.Compiler().compile_amsj(other, ROUTES).image)
+                subprocess.run([str(binary), str(program), str(other_program)], check=True)
 
     def test_store_tolerance_status(self):
         with tempfile.TemporaryDirectory() as temporary:

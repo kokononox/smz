@@ -50,6 +50,9 @@ typedef struct GuardBankCalibration {
  * indexed by profile id; uncalibrated flags remain uncalibrated. Diagnostic
  * only, never proof that a program is compatible with a store or bank. */
 bool guard_runtime_program_calibration(GuardBankCalibration *out);
+/* Header digest captured only after a valid triple Guard initialization.
+ * This does not verify the image or establish eligibility to run. */
+bool guard_runtime_program_binding(uint8_t out[32]);
 /* Immutable tolerances from the currently initialized triple-sensor program,
  * captured before any persisted calibration overlay. Indexed by profile ID,
  * not descriptor order. This is provenance for a future legacy migration,

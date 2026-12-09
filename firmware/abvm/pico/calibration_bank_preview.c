@@ -1,9 +1,16 @@
 #include "calibration_bank_candidate.h"
+#include <string.h>
 
 /* Purely diagnostic. The strict read refuses orphaned/invalid stored values
  * before any descriptor overlay, so a missing tolerance is never guessed. */
 CalibrationCandidateStatus calibration_bank_candidate_preview(CalibrationBankCandidate *out) {
     if (!out) return CAL_CANDIDATE_BAD_ARGUMENT;
+    uint8_t guard_binding[32], store_binding[32];
+    if (!guard_runtime_program_binding(guard_binding) ||
+        !calibration_store_program_binding(store_binding))
+        return CAL_CANDIDATE_CONTEXT_UNAVAILABLE;
+    if (memcmp(guard_binding, store_binding, sizeof(guard_binding)) != 0)
+        return CAL_CANDIDATE_PROGRAM_MISMATCH;
     CalibrationBankCandidate stored;
     CalibrationCandidateStatus status = calibration_bank_candidate_read(&stored);
     if (status != CAL_CANDIDATE_OK) return status;
