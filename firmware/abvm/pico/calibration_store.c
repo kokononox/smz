@@ -7,7 +7,7 @@
 #include "pico/stdlib.h"
 
 #define CAL_MAGIC 0x314c4143u
-#define CAL_VERSION 14u
+#define CAL_VERSION 15u
 #define LIGHT_PROFILE_COUNT 9u
 #define SOUND_PROFILE_COUNT 3u
 #define CAL_SLOT_SIZE FLASH_SECTOR_SIZE
@@ -95,11 +95,23 @@ typedef struct LegacyCalibrationRecordV13 {
     uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
     LegacyCalibrationPayloadV13 payload;
 } LegacyCalibrationRecordV13;
+typedef struct LegacyCalibrationPayloadV14 {
+    CAL_V13_FIELDS
+    ShiftCalibrationBank day_bank,night_bank;
+} LegacyCalibrationPayloadV14;
+typedef struct LegacyCalibrationRecordV14 {
+    uint32_t magic;uint16_t version,size;uint32_t sequence,crc32;
+    LegacyCalibrationPayloadV14 payload;
+} LegacyCalibrationRecordV14;
 typedef struct CalibrationPayload {
     CAL_V13_FIELDS
     ShiftCalibrationBank day_bank,night_bank;
+    uint8_t handoff_wait,handoff_origin;
 } CalibrationPayload;
 #undef CAL_V13_FIELDS
+_Static_assert(offsetof(CalibrationPayload,handoff_wait)==
+               sizeof(LegacyCalibrationPayloadV14),
+               "v14 calibration payload must remain the exact v15 prefix");
 typedef struct LegacyCalibrationPayloadV12 {
     uint8_t binding[32];
     uint16_t light_mask;
@@ -464,6 +476,15 @@ static bool legacy_v13_record_valid(const LegacyCalibrationRecordV13 *r,
     memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
     return r->crc32==crc32_bytes(bytes,sizeof(bytes));
 }
+static bool legacy_v14_record_valid(const LegacyCalibrationRecordV14 *r,
+                                    const uint8_t binding[32]) {
+    if(r->magic!=CAL_MAGIC||r->version!=14u||r->size!=sizeof(r->payload)||
+       memcmp(r->payload.binding,binding,32u))return false;
+    uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
+    memcpy(bytes,&r->sequence,sizeof(r->sequence));
+    memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
+    return r->crc32==crc32_bytes(bytes,sizeof(bytes));
+}
 static bool legacy_v10_record_valid(const LegacyCalibrationRecordV10 *r,const uint8_t binding[32]) {
     if(r->magic!=CAL_MAGIC||r->version!=10u||r->size!=sizeof(r->payload)||memcmp(r->payload.binding,binding,32u))return false;
     uint8_t bytes[sizeof(r->sequence)+sizeof(r->payload)];
@@ -519,6 +540,21 @@ void calibration_store_init(const AbvmVm *vm) {
     if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;calibration_bank_restore(&current.payload.day_bank);}
     else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;calibration_bank_restore(&current.payload.day_bank);}
     else {
+        const LegacyCalibrationRecordV14 *v14a=(const LegacyCalibrationRecordV14 *)a;
+        const LegacyCalibrationRecordV14 *v14b=(const LegacyCalibrationRecordV14 *)b;
+        bool v14av=legacy_v14_record_valid(v14a,binding);
+        bool v14bv=legacy_v14_record_valid(v14b,binding);
+        const LegacyCalibrationRecordV14 *v14=NULL;
+        if(v14av&&(!v14bv||(int32_t)(v14a->sequence-v14b->sequence)>0)){
+            v14=v14a;active_offset=CAL_OFFSET_A;
+        } else if(v14bv){v14=v14b;active_offset=CAL_OFFSET_B;}
+        if(v14){
+            current.magic=CAL_MAGIC;current.version=CAL_VERSION;
+            current.size=sizeof(CalibrationPayload);current.sequence=v14->sequence;
+            memcpy(&current.payload,&v14->payload,sizeof(v14->payload));
+            calibration_bank_restore(&current.payload.day_bank);
+            return;
+        }
         const LegacyCalibrationRecordV13 *v13a=(const LegacyCalibrationRecordV13 *)a;
         const LegacyCalibrationRecordV13 *v13b=(const LegacyCalibrationRecordV13 *)b;
         bool v13av=legacy_v13_record_valid(v13a,binding),v13bv=legacy_v13_record_valid(v13b,binding);
@@ -1146,6 +1182,30 @@ bool calibration_store_shift_clear(void){
     CalibrationRecord before=current;uint32_t offset=active_offset;
     current.payload.shift_target=0u;current.payload.shift_attempts=0u;
     return persist_transaction(before,offset);
+}
+bool calibration_store_handoff_wait_set(ShiftKind origin){
+    if(origin!=SHIFT_GLOBAL&&origin!=SHIFT_DAY&&origin!=SHIFT_NIGHT)return false;
+    CalibrationRecord before=current;uint32_t offset=active_offset;
+    current.payload.handoff_wait=0xa5u;
+    current.payload.handoff_origin=(uint8_t)origin;
+    return persist_transaction(before,offset);
+}
+bool calibration_store_handoff_wait_clear(void){
+    if(!current.payload.handoff_wait&&!current.payload.handoff_origin)return true;
+    CalibrationRecord before=current;uint32_t offset=active_offset;
+    current.payload.handoff_wait=0u;
+    current.payload.handoff_origin=(uint8_t)SHIFT_GLOBAL;
+    return persist_transaction(before,offset);
+}
+bool calibration_store_handoff_wait_pending(void){
+    /* Any nonzero marker is treated as pending. Unknown encodings fail closed. */
+    return current.payload.handoff_wait!=0u;
+}
+ShiftKind calibration_store_handoff_wait_origin(void){
+    if(!calibration_store_handoff_wait_pending())return SHIFT_GLOBAL;
+    if(current.payload.handoff_origin==SHIFT_DAY)return SHIFT_DAY;
+    if(current.payload.handoff_origin==SHIFT_NIGHT)return SHIFT_NIGHT;
+    return SHIFT_GLOBAL;
 }
 
 static uint8_t wake_flags_of(bool host_asleep,bool pending){

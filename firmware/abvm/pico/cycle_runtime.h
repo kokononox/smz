@@ -30,6 +30,7 @@ typedef enum CycleEventType {
     CYCLE_EVENT_ARMED_AT_BOOT = 12,
     CYCLE_EVENT_FINISH_START = 13,
     CYCLE_EVENT_FINISH_COMPLETE = 14,
+    CYCLE_EVENT_HANDOFF_READY = 15,
 } CycleEventType;
 
 typedef struct CycleEvent {
@@ -54,6 +55,9 @@ bool cycle_runtime_session_pending(void);
 bool cycle_runtime_session_live(void);
 bool cycle_runtime_session_adopt(uint32_t now);
 void cycle_runtime_session_drop(void);
+bool cycle_runtime_handoff_ready(void);
+bool cycle_runtime_handoff_start_begin(uint32_t now);
+void cycle_runtime_handoff_start_cancel(void);
 /* A session that came back from a power cut never finished its round, so the
  * settle the Startup route opens with -- the rest that follows a round which did
  * finish -- is not owed to it.  Only that one route's opening delay is left out. */

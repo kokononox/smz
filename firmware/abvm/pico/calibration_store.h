@@ -124,6 +124,12 @@ uint8_t calibration_store_shift_target(void);
 bool calibration_store_shift_begin(uint8_t target,uint8_t maximum);
 bool calibration_store_shift_complete(void);
 bool calibration_store_shift_clear(void);
+/* Durable fail-closed marker for a round that ended in an inter-shift gap.
+ * origin may be SHIFT_GLOBAL when the host identity or clock was unknown. */
+bool calibration_store_handoff_wait_set(ShiftKind origin);
+bool calibration_store_handoff_wait_clear(void);
+bool calibration_store_handoff_wait_pending(void);
+ShiftKind calibration_store_handoff_wait_origin(void);
 /* Shift-wake state.  The Pico owns no battery-backed clock, so the monotonic
  * wake deadline itself cannot be persisted: what is persisted is the decision
  * the board needs after a reset (was the host asleep, was a wake still owed, how

@@ -117,13 +117,29 @@ class ScheduleTests(unittest.TestCase):
        !require(cycle_runtime_route_complete(cycle_runtime_startup_route(),272009u),"verified Startup continues ordered login"))return 1;
     free(image);''')
    c=d/'cycle.c';c.write_text(s);exe=self.build(d,c,[ROOT/'firmware/abvm/src/abvm_vm.c',ROOT/'firmware/abvm/pico/cycle_runtime.c']);p=d/'p.abp';p.write_bytes(abvm.Compiler().compile_amsj(source(),ROUTES).image);subprocess.run([str(exe),str(p)],check=True)
+ def test_persisted_wait_blocks_boot_adoption_and_rest_window_drop(self):
+  with tempfile.TemporaryDirectory() as t:
+   d=pathlib.Path(t);main=(ROOT/'firmware/abvm/pico/main.c').read_text()
+   start=main.index('static bool shift_window_open(uint16_t *minute_out,ShiftKind *kind_out) {')
+   adapter=main[start:main.index('static void service_wake(uint32_t now) {',start)]
+   harness=(ROOT/'firmware/abvm/tests/shift_boot_resume_adapter_smoke.c').read_text()
+   c=d/'boot_resume.c';c.write_text(harness.replace('/* PRODUCTION_BOOT_RESUME */',adapter))
+   exe=self.build(d,c,[ROOT/'firmware/abvm/pico/shift_identity_runtime.c'])
+   subprocess.run([str(exe)],check=True)
  def test_actual_adapter_blocks_wrong_user_and_resets_verified_destination(self):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);main=(ROOT/'firmware/abvm/pico/main.c').read_text()
+   handoff_start=main.index('static ShiftKind pending_handoff_target(void) {')
+   handoff=main[handoff_start:main.index('static void start_control(',handoff_start)]
+   policy_start=main.index('static bool finish_requires_window_wait(')
+   policy=main[policy_start:main.index('static void hold_cycle_for_window(',policy_start)]
    # Anchor on the definition, not the bare name: a forward declaration of the same
    # name sits far above this slice.
    adapter=main[main.index('static void service_physical_shift_mode(uint32_t now) {'):main.index('static void service_game_buffs(')]
-   c=d/'adapter.c';c.write_text((ROOT/'firmware/abvm/tests/shift_schedule_adapter_smoke.c').read_text().replace('/* PRODUCTION_ADAPTER */',adapter))
+   harness=(ROOT/'firmware/abvm/tests/shift_schedule_adapter_smoke.c').read_text()
+   harness=harness.replace('/* HANDOFF_TARGET_HELPER */',handoff).replace('/* FINISH_WAIT_POLICY */',policy)
+   harness=harness.replace('/* PRODUCTION_ADAPTER */',adapter)
+   c=d/'adapter.c';c.write_text(harness)
    exe=self.build(d,c,[ROOT/'firmware/abvm/src/abvm_vm.c',ROOT/'firmware/abvm/pico/hid_keyboard.c',ROOT/'firmware/abvm/pico/shift_identity_runtime.c',ROOT/'firmware/abvm/pico/shift_mode_runtime.c'],[ROOT/'firmware/abvm/tests/pico_stub'])
    data=source();data['pipelines']['Desktop']=data['pipelines']['Desktop'][:1]+[{'Type':'delay','Props':{'minMs':1500,'maxMs':1500},'Children':[]},{'Type':'typeText','Props':{'text':'Q','hmin':10,'hmax':10},'Children':[]}]
    p=d/'p.abp';p.write_bytes(abvm.Compiler().compile_amsj(data,ROUTES).image)

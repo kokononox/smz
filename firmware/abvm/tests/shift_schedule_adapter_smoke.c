@@ -15,7 +15,14 @@ typedef struct BuzzerTone {uint16_t hz,duration,gap;} BuzzerTone;
 static AbvmVm vm;
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+typedef struct FinishDecision {
+ uint16_t route,minute;
+ ShiftKind expected;
+ const char *reason;
+} FinishDecision;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
+static bool shift_guard_bank_pending;
+static bool cycle_window_waiting;
 static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
@@ -25,7 +32,24 @@ static unsigned switch_calls,reset_calls,typed,day_cues,night_cues;
 static uint8_t attempt_count,pending_target;
 static uint16_t switched_route;
 static ShiftKind selected_calibration_shift=SHIFT_GLOBAL;
+static bool handoff_wait_pending;
+static bool calibration_store_handoff_wait_pending(void){return handoff_wait_pending;}
+static ShiftKind calibration_store_handoff_wait_origin(void){return SHIFT_GLOBAL;}
+static bool install_selected_guard_bank(void){return true;}
 static void fail_shift_check(uint32_t now,const char *reason);
+/* HANDOFF_TARGET_HELPER */
+/* FINISH_WAIT_POLICY */
+static void test_finish_wait_policy(void){
+ FinishDecision decision={0u,1440u,SHIFT_GLOBAL,"gap"};
+ shift_identity.schedule_enabled=false;
+ assert(!finish_requires_window_wait(&decision));
+ shift_identity.schedule_enabled=true;
+ assert(finish_requires_window_wait(&decision));
+ decision.reason="no-clock";assert(finish_requires_window_wait(&decision));
+ decision.reason="identity-unknown";assert(finish_requires_window_wait(&decision));
+ decision.reason="window-same";assert(!finish_requires_window_wait(&decision));
+ decision.reason="no-schedule";assert(!finish_requires_window_wait(&decision));
+}
 bool calibration_store_select_shift(ShiftKind shift){
  selected_calibration_shift=shift;return shift==SHIFT_DAY||shift==SHIFT_NIGHT;
 }
@@ -37,6 +61,7 @@ bool tud_hid_keyboard_report(uint8_t id,uint8_t mods,const uint8_t keys[6]){
 }
 static bool arm_uart_mouse_busy(void){return false;}
 static bool guard_runtime_running(void){return guard_on;}
+static bool guard_runtime_paused(void){return guard_paused;}
 static bool guard_runtime_pause(void){if(!guard_on||guard_paused)return false;guard_paused=true;return true;}
 static void guard_runtime_stop(void){guard_on=false;guard_paused=false;}
 static void cycle_runtime_hold(uint32_t now){(void)now;cycle_held=true;}
@@ -60,6 +85,7 @@ static void buzzer_play_sequence(const BuzzerTone *cue,uint8_t count,uint8_t vol
 }
 /* PRODUCTION_ADAPTER */
 int main(int argc,char **argv){
+ test_finish_wait_policy();
  assert(argc==3);int mode=atoi(argv[2]);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);
  uint8_t *image=malloc((size_t)size);assert(image);assert(fread(image,1,(size_t)size,f)==(size_t)size);fclose(f);
  assert(abvm_init(&vm,image,(size_t)size));hid_keyboard_init();assert(abvm_start_route(&vm,1u,0u));

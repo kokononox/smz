@@ -6,6 +6,7 @@
 static bool marker_armed;
 static uint8_t marker_count;
 static bool marker_reset_ok=true;
+static bool handoff_wait_marker;
 
 bool calibration_store_cycle_armed(void){return marker_armed;}
 uint8_t calibration_store_cycle_count(void){return marker_count;}
@@ -21,6 +22,8 @@ bool calibration_store_cycle_reset(void){
     if(!marker_reset_ok)return false;
     marker_armed=false;marker_count=0u;return true;
 }
+bool calibration_store_handoff_wait_pending(void){return handoff_wait_marker;}
+bool calibration_store_handoff_wait_clear(void){handoff_wait_marker=false;return true;}
 
 uint8_t calibration_store_shift_target(void){return 0u;}
 bool calibration_store_shift_begin(uint8_t target,uint8_t maximum){(void)target;(void)maximum;return false;}
@@ -42,6 +45,12 @@ int main(int argc,char **argv){
     if(!require(abvm_init(&vm,image,(size_t)length),"image")||
        !require(cycle_runtime_init(&vm,0u),"descriptor")||
        !require(cycle_runtime_available(),"available"))return 1;
+    handoff_wait_marker=true;
+    if(!require(!cycle_runtime_manual_start(0u),
+                "a persisted gap wait blocks a fresh cycle start"))return 1;
+    cycle_runtime_manual_stop();
+    if(!require(!handoff_wait_marker,
+                "an explicit manual stop clears the persisted gap wait"))return 1;
     cycle_runtime_manual_start(0u);drain();
     if(!require(cycle_runtime_service(999u,true,ARM_HOST_USB_UP,true)==CYCLE_ACTION_NONE,
                 "deadline early")||
@@ -166,6 +175,15 @@ int main(int argc,char **argv){
     }
     if(!require(cycle_runtime_service(now+1000u,true,ARM_HOST_USB_UP,true)==
                     CYCLE_ACTION_START_FINISH,"limit starts Finish"))return 1;
+    cycle_runtime_hold(now+1000u);
+    if(!require(cycle_runtime_held(),"terminal round can wait for a shift window")||
+       !require(cycle_runtime_service(now+5000u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_NONE,"held terminal round cannot Finish in the gap"))
+        return 1;
+    cycle_runtime_continue(now+5000u);
+    if(!require(cycle_runtime_service(now+5000u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_START_FINISH,
+                    "terminal Finish decision is preserved after the wait"))return 1;
     cycle_runtime_begin_finish();
     if(!require(cycle_runtime_take_event(&startup_event)&&
                     startup_event.type==CYCLE_EVENT_FINISH_START&&
@@ -219,6 +237,42 @@ int main(int argc,char **argv){
                 startup_event.type==CYCLE_EVENT_STARTUP_START&&
                 startup_event.startup_gate==2u,
                 "USB timeout fallback gate"))return 1;
+
+    /* A persisted handoff survives boot, reaches the new shift's startup
+     * preflight, and stops there until a physical Start authorizes the second
+     * Startup pass. The durable marker is cleared only after that fresh check. */
+    cycle_runtime_manual_stop();
+    handoff_wait_marker=true;
+    marker_armed=true;marker_count=4u;
+    if(!require(cycle_runtime_init(&vm,90000u),"handoff boot descriptor")||
+       !require(cycle_runtime_session_pending(),"handoff wait resumes at boot")||
+       !require(cycle_runtime_session_adopt(90000u),"handoff target adopted")||
+       !require(cycle_runtime_service(90000u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_NONE,"handoff startup stable early")||
+       !require(cycle_runtime_service(92000u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_START_STARTUP,"handoff starts preflight"))
+        return 1;
+    cycle_runtime_begin_startup();drain();
+    if(!require(!cycle_runtime_route_complete(
+                    cycle_runtime_startup_route(),93000u),
+                "boot preflight cannot auto-start Guard")||
+       !require(cycle_runtime_handoff_ready(),
+                "boot preflight waits for physical Start")||
+       !require(handoff_wait_marker&&marker_armed&&marker_count==4u,
+                "boot preflight preserves the persisted handoff"))
+        return 1;
+    if(!require(cycle_runtime_handoff_start_begin(94000u),
+                "physical Start begins a fresh post-press check")||
+       !require(marker_armed&&marker_count==0u&&handoff_wait_marker,
+                "fresh start resets count but keeps recovery marker"))
+        return 1;
+    cycle_runtime_begin_startup();drain();
+    if(!require(cycle_runtime_route_complete(
+                    cycle_runtime_startup_route(),95000u),
+                "post-press Startup check authorizes Guard")||
+       !require(!handoff_wait_marker&&marker_armed&&marker_count==0u,
+                "successful physical-start check clears handoff and keeps live marker"))
+        return 1;
     free(image);
     puts("ABVM native persistent cycle state machine smoke passed");
     return 0;

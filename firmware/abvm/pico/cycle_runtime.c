@@ -16,6 +16,7 @@ typedef enum CyclePhase {
     CYCLE_WAIT_USB = 3,
     CYCLE_STARTUP = 4,
     CYCLE_FINISH = 5,
+    CYCLE_HANDOFF_READY = 6,
 } CyclePhase;
 
 typedef struct CycleState {
@@ -27,6 +28,7 @@ typedef struct CycleState {
     bool held;
     bool resume_pending;
     bool skip_settle;
+    bool handoff_start_authorized;
     uint8_t startup_gate;
     uint8_t phase;
     uint8_t max_restarts;
@@ -114,7 +116,9 @@ bool cycle_runtime_init(const AbvmVm *vm,uint32_t now) {
        cycle.usb_stable_ms<250u)return false;
     cycle.available=true;
     cycle.prng=now^read_u32(vm->header.program_sha256);
-    if(cycle.auto_resume&&(calibration_store_cycle_armed()||calibration_store_shift_target())){
+    if(calibration_store_handoff_wait_pending()||
+       (cycle.auto_resume&&(calibration_store_cycle_armed()||
+        calibration_store_shift_target()))){
         /* A live marker at this board's own boot is the one proof a session was
          * interrupted -- and, because the marker now outlives the round it belongs
          * to, it is set for a power cut in the middle of a round as well as for a
@@ -144,11 +148,33 @@ bool cycle_runtime_session_adopt(uint32_t now) {
     cycle.skip_settle=true;
     return true;
 }
+bool cycle_runtime_handoff_ready(void){
+    return cycle.available&&cycle.phase==CYCLE_HANDOFF_READY&&
+        !cycle.handoff_start_authorized&&
+        calibration_store_handoff_wait_pending();
+}
+bool cycle_runtime_handoff_start_begin(uint32_t now){
+    (void)now;
+    if(!cycle_runtime_handoff_ready())return false;
+    /* Keep the durable wait marker while resetting the round count. A reset at
+     * any point before the post-press Startup check finishes must ask again. */
+    if(!calibration_store_cycle_reset()||!calibration_store_cycle_mark_live())
+        return false;
+    cycle.handoff_start_authorized=true;
+    cycle.skip_settle=false;
+    return true;
+}
+void cycle_runtime_handoff_start_cancel(void){
+    if(!cycle.available||!cycle.handoff_start_authorized)return;
+    cycle.handoff_start_authorized=false;
+    cycle.phase=CYCLE_HANDOFF_READY;
+}
 void cycle_runtime_session_drop(void) {
     if(!cycle.available)return;
     cycle.resume_pending=false;
     cycle.skip_settle=false;
     cycle.phase=CYCLE_IDLE;cycle.deadline=0u;
+    cycle.handoff_start_authorized=false;
     (void)calibration_store_cycle_reset();
 }
 bool cycle_runtime_skip_startup_settle(void){return cycle.skip_settle;}
@@ -175,6 +201,12 @@ void cycle_runtime_continue(uint32_t now) {
 bool cycle_runtime_held(void){return cycle.held;}
 bool cycle_runtime_manual_start(uint32_t now) {
     if(!cycle.available)return false;
+    /* A completed round that entered a shift-window wait survives resets.
+     * Starting a new session cannot silently erase that handoff decision. */
+    if(calibration_store_handoff_wait_pending()){
+        emit(CYCLE_EVENT_BLOCKED);
+        return false;
+    }
     /* A stale terminal count must never select Finish in a new operator
      * session.  Do not arm the run unless the persistent reset succeeded. */
     if(!calibration_store_cycle_reset()){
@@ -193,7 +225,9 @@ bool cycle_runtime_manual_start(uint32_t now) {
 void cycle_runtime_manual_stop(void) {
     if(!cycle.available)return;
     (void)calibration_store_cycle_reset();
+    (void)calibration_store_handoff_wait_clear();
     cycle.phase=CYCLE_IDLE;cycle.deadline=0u;cycle.up_timing=false;
+    cycle.handoff_start_authorized=false;
     cycle.held=false;cycle.held_remaining_ms=0u;
     emit(CYCLE_EVENT_CANCELLED);
 }
@@ -304,10 +338,29 @@ bool cycle_runtime_route_complete(uint16_t route_id,uint32_t now) {
         return false;
     }
     if(cycle.phase==CYCLE_STARTUP&&route_id==cycle.startup_route){
+        bool handoff_started=calibration_store_handoff_wait_pending()&&
+            cycle.handoff_start_authorized;
+        if(calibration_store_handoff_wait_pending()){
+            if(!calibration_store_cycle_mark_live()){
+                cycle.phase=CYCLE_WAIT_USB;cycle.handoff_start_authorized=false;
+                emit(CYCLE_EVENT_FAILED);return false;
+            }
+            if(!cycle.handoff_start_authorized){
+                cycle.phase=CYCLE_HANDOFF_READY;cycle.held=false;
+                cycle.skip_settle=false;
+                emit(CYCLE_EVENT_HANDOFF_READY);
+                return false;
+            }
+            if(!calibration_store_handoff_wait_clear()){
+                cycle.phase=CYCLE_HANDOFF_READY;cycle.handoff_start_authorized=false;
+                emit(CYCLE_EVENT_FAILED);return false;
+            }
+            cycle.handoff_start_authorized=false;
+        }
         /* The round that follows Startup is a live session again: the marker must
          * stay set for its whole length, or a power cut in the middle of it would
          * leave a boot with nothing to resume. */
-        if(!calibration_store_cycle_mark_live()){
+        if(!handoff_started&&!calibration_store_cycle_mark_live()){
             cycle.phase=CYCLE_WAIT_USB;emit(CYCLE_EVENT_FAILED);return false;
         }
         emit(CYCLE_EVENT_STARTUP_COMPLETE);

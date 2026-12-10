@@ -12,6 +12,9 @@ typedef struct BuzzerTone { uint16_t hz,duration,gap; } BuzzerTone;
 static AbvmVm vm;
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+static bool cycle_window_waiting;
+static bool calibration_store_handoff_wait_pending(void){return false;}
+static ShiftKind pending_handoff_target(void){return SHIFT_GLOBAL;}
 static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static uint8_t shift_lane;

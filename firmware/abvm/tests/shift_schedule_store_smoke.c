@@ -108,6 +108,20 @@ static void load_v13(AbvmVm *vm){
  old.crc32=crc32_bytes(bytes,sizeof(bytes));
  memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
 }
+static void load_v14(AbvmVm *vm){
+ LegacyCalibrationRecordV14 old={0};old.magic=CAL_MAGIC;old.version=14u;
+ old.size=sizeof(old.payload);old.sequence=90u;
+ memcpy(old.payload.binding,vm->header.program_sha256,32u);
+ old.payload.day_bank.light_mask=1u;
+ old.payload.day_bank.light_low[0]=91u;old.payload.day_bank.light_high[0]=109u;
+ old.payload.night_bank.light_mask=1u;
+ old.payload.night_bank.light_low[0]=71u;old.payload.night_bank.light_high[0]=129u;
+ uint8_t bytes[sizeof(old.sequence)+sizeof(old.payload)];
+ memcpy(bytes,&old.sequence,sizeof(old.sequence));
+ memcpy(bytes+sizeof(old.sequence),&old.payload,sizeof(old.payload));
+ old.crc32=crc32_bytes(bytes,sizeof(bytes));
+ memcpy(test_flash+CAL_OFFSET_A,&old,sizeof(old));
+}
 int main(void){
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);memset(test_flash,255,PICO_FLASH_SIZE_BYTES);
  AbvmVm vm={0};memset(vm.header.program_sha256,0x11,32);load_v4(&vm);calibration_store_init(&vm);
@@ -294,5 +308,29 @@ int main(void){
  assert(calibration_store_dual_light_get(1,&mean,&difference)&&
         mean==3250u&&difference==-750);
  assert(calibration_store_photocell3_center_get(1,&photo3)&&photo3==3456u);
+ /* v14 retains both shift banks during v15 migration; the new marker starts
+  * blank and each subsequent set/clear is atomic and durable. */
+ memset(test_flash,255,PICO_FLASH_SIZE_BYTES);load_v14(&vm);calibration_store_init(&vm);
+ assert(calibration_store_selected_shift()==SHIFT_DAY);
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==91u&&hi==109u);
+ assert(!calibration_store_handoff_wait_pending());
+ assert(calibration_store_handoff_wait_set(SHIFT_DAY));
+ calibration_store_init(&vm);
+ assert(calibration_store_handoff_wait_pending());
+ assert(calibration_store_handoff_wait_origin()==SHIFT_DAY);
+ assert(calibration_store_select_shift(SHIFT_NIGHT));
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==71u&&hi==129u);
+ assert(calibration_store_handoff_wait_set(SHIFT_GLOBAL));
+ calibration_store_init(&vm);
+ assert(calibration_store_handoff_wait_pending());
+ assert(calibration_store_handoff_wait_origin()==SHIFT_GLOBAL);
+ corrupt_write=true;assert(!calibration_store_handoff_wait_clear());
+ assert(calibration_store_handoff_wait_pending());
+ corrupt_write=false;calibration_store_init(&vm);
+ assert(calibration_store_handoff_wait_pending());
+ assert(calibration_store_handoff_wait_clear());
+ calibration_store_init(&vm);assert(!calibration_store_handoff_wait_pending());
+ assert(calibration_store_select_shift(SHIFT_DAY));
+ assert(calibration_store_light_get(1,&lo,&hi)&&lo==91u&&hi==109u);
  free(test_flash);puts("actual NVM migration, paired centers/tolerances, atomic save and rollback passed");return 0;
 }

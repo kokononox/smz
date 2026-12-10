@@ -123,7 +123,10 @@ class ShiftWakeTests(unittest.TestCase):
 
     def test_persisted_wake_record_is_versioned(self):
         store=(ROOT/'firmware/abvm/pico/calibration_store.c').read_text()
-        self.assertIn('#define CAL_VERSION 14u',store)
+        self.assertIn('#define CAL_VERSION 15u',store)
+        self.assertIn('LegacyCalibrationRecordV14',store)
+        self.assertIn('legacy_v14_record_valid(v14a,binding)',store)
+        self.assertIn('offsetof(CalibrationPayload,handoff_wait)==',store)
         self.assertIn('LegacyCalibrationRecordV13',store)
         self.assertIn('legacy_v13_record_valid(v13a,binding)',store)
         self.assertIn('offsetof(CalibrationPayload,day_bank)==sizeof(LegacyCalibrationPayloadV13)',store)
@@ -524,7 +527,7 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('return shift_kind_at_minute(s->minute,s->day_start,s->day_end,',runtime)
         self.assertIn('static FinishDecision finish_decision(uint32_t now) {',main)
         helper=main[main.index('static FinishDecision finish_decision(uint32_t now) {'):]
-        helper=helper[:helper.index('static void service_cycle(uint32_t now) {')]
+        helper=helper[:helper.index('static bool finish_requires_window_wait(')]
         # Both halves of the answer are already on the board: the wall anchor the
         # last bridge sample left behind, and the identity verified at the start
         # of the round that is ending.
@@ -536,24 +539,27 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('if((vm.route_id!=1u&&vm.route_id!=3u)||shift_checkpoint||',main)
     def test_a_turned_over_window_switches_instead_of_sleeping_through_a_shift(self):
         main=(ROOT/'firmware/abvm/pico/main.c').read_text()
-        block=re.search(r'else if\(action==CYCLE_ACTION_START_FINISH\) \{(.*?)\n    \}\n\}',main,re.S)
-        self.assertIsNotNone(block)
-        body=block.group(1)
-        # The decision has to come first: the authored Finish closes the game and
-        # sleeps the machine, and a sleeping machine cannot be switched.
-        self.assertLess(body.index('finish_decision(now)'),
-                        body.index('abvm_start_route(&vm,cycle_runtime_finish_route(),now)'))
+        service=main[main.index('static void service_cycle(uint32_t now) {'):]
+        service=service[:service.index('static void service_physical_shift_mode(')]
+        # The board checks the window before either the normal expiry path or
+        # authored Finish can run.
+        boundary=service.index('if(action==CYCLE_ACTION_EXPIRE||action==CYCLE_ACTION_START_FINISH)')
+        self.assertLess(boundary,service.index('if(action==CYCLE_ACTION_EXPIRE)'))
+        self.assertLess(service.index('FinishDecision finish=finish_decision(now);'),
+                        service.index('abvm_start_route(&vm,cycle_runtime_finish_route(),now)'))
+        handoff=main[main.index('static void start_cycle_shift_route('):
+                     main.index('static void service_cycle(uint32_t now) {')]
         # The attempt is persisted before any authored restart step, so a reboot
         # in the middle of the switch route still counts as an attempt.
-        self.assertLess(body.index('cycle_runtime_begin_shift(finish.route,(uint8_t)finish.expected,'),
-                        body.index('abvm_start_route(&vm,finish.route,now)'))
-        self.assertIn('shift_identity_forget(&shift_identity);',body)
+        self.assertLess(handoff.index('cycle_runtime_begin_shift(finish.route,(uint8_t)finish.expected,'),
+                        handoff.index('abvm_start_route(&vm,finish.route,now)'))
+        self.assertIn('shift_identity_forget(&shift_identity);',handoff)
         # The switch is named with the numbers an operator needs to read it back,
         # and the verified identity is read before the check is forgotten.
-        self.assertIn('EVT|CYCLE|finish|action=switch|target=%s|route=%u|attempt=%u|minute=%u|verified=%s|origin=board',main)
-        self.assertIn('EVT|CYCLE|finish|action=finish|reason=%s|minute=%u',main)
-        self.assertLess(body.index('verified=%s|origin=board'),
-                        body.index('shift_identity_forget(&shift_identity);'))
+        self.assertIn('EVT|CYCLE|round-end|action=switch|target=%s|route=%u|attempt=%u|minute=%u|verified=%s',handoff)
+        self.assertIn('EVT|CYCLE|finish|action=finish|reason=round-limit',service)
+        self.assertLess(handoff.index('verified=%s'),
+                        handoff.index('shift_identity_forget(&shift_identity);'))
     def test_an_unanswerable_window_question_never_invents_a_switch(self):
         main=(ROOT/'firmware/abvm/pico/main.c').read_text()
         helper=main[main.index('static FinishDecision finish_decision(uint32_t now) {'):]
@@ -574,22 +580,21 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('decision.reason="window-turned";',helper)
     def test_a_finish_switch_is_bounded_and_loud(self):
         main=(ROOT/'firmware/abvm/pico/main.c').read_text()
-        block=re.search(r'else if\(action==CYCLE_ACTION_START_FINISH\) \{(.*?)\n    \}\n\}',main,re.S)
-        self.assertIsNotNone(block)
-        body=block.group(1)
+        body=main[main.index('static void start_cycle_shift_route('):
+                  main.index('static void service_cycle(uint32_t now) {')]
         self.assertIn('static void fail_shift_check(uint32_t now,const char *reason);',main)
         self.assertLess(main.index('static void fail_shift_check(uint32_t now,const char *reason);'),
                         main.index('static void service_cycle(uint32_t now) {'))
         # The same bound the bridge-driven switch obeys, and a loud stop instead
         # of a silent sleep when the owed switch cannot be taken.
         self.assertIn('if(calibration_store_shift_attempts()>=shift_identity.max_attempts) {',body)
-        self.assertIn('fail_shift_check(now,"finish-switch-limit");return;',body)
-        self.assertIn('fail_shift_check(now,"finish-switch-marker");return;',body)
-        self.assertIn('ERR|CYCLE|finish|action=switch-blocked|reason=attempt-limit',main)
-        self.assertIn('ERR|CYCLE|finish|action=switch-blocked|reason=marker-write',main)
-        self.assertLess(body.index('fail_shift_check(now,"finish-switch-limit");return;'),
+        self.assertIn('fail_shift_check(now,"round-end-switch-limit");',body)
+        self.assertIn('fail_shift_check(now,"round-end-switch-marker");',body)
+        self.assertIn('ERR|CYCLE|round-end|action=switch-blocked|reason=attempt-limit',main)
+        self.assertIn('ERR|CYCLE|round-end|action=switch-blocked|reason=marker-write',main)
+        self.assertLess(body.index('fail_shift_check(now,"round-end-switch-limit");'),
                         body.index('abvm_start_route(&vm,finish.route,now)'))
-        self.assertLess(body.index('fail_shift_check(now,"finish-switch-marker");return;'),
+        self.assertLess(body.index('fail_shift_check(now,"round-end-switch-marker");'),
                         body.index('abvm_start_route(&vm,finish.route,now)'))
     def test_a_clockless_board_asks_the_host_for_its_clock(self):
         main=(ROOT/'firmware/abvm/pico/main.c').read_text()
@@ -667,8 +672,14 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('EVT|CYCLE|resume|skipped|reason=rest-window|minute=%u',boot)
         self.assertIn('cycle_runtime_session_adopt(now)',boot)
         self.assertIn('EVT|CYCLE|resume|decision=adopted|minute=%u|window=%s',boot)
-        self.assertLess(boot.index('cycle_runtime_session_drop();'),
-                        boot.index('cycle_runtime_session_adopt(now)'))
+        # The persisted handoff branch adopts in its target window before the
+        # legacy ordinary-session branch. Within that ordinary branch, a
+        # rest-window drop must still precede adoption.
+        boundary='        return;\n    }\n    if(cycle_runtime_session_pending()) {'
+        legacy_start=boot.index(boundary)
+        ordinary=boot[legacy_start+len('        return;\n    }\n'):]
+        self.assertLess(ordinary.index('cycle_runtime_session_drop();'),
+                        ordinary.index('cycle_runtime_session_adopt(now)'))
         # No session survived, but the board lost power inside a shift: the machine
         # came up with nothing running and this shift is the one it must serve.
         # Only a clockless boot proves the cut, and an operator stop is a decision
