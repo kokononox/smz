@@ -100,5 +100,77 @@ int main(int argc,char **argv) {
     guard_runtime_service(&vm,210u);
     if(!require(guard_runtime_take_event(&ev)&&ev.type==GUARD_EVENT_REQUIRED_CALIBRATION_MISSING&&ev.profile_id==2u,
         "post-startup checks expected Login"))return 1;
+    guard_runtime_stop();
+    /* Startup unknown is never given a guessed profile. Consecutive fresh
+     * samples must span the configured watchdog interval. */
+    if(!require(guard_runtime_init(&vm)&&guard_runtime_start(0u),"unknown start"))return 1;
+    vm.status=ABVM_STATUS_COMPLETE;
+    uint32_t timeout=guard_runtime_watchdog_timeout_ms();
+    if(!require(timeout>0u,"configured watchdog"))return 1;
+    for(uint32_t t=0u;t<timeout;t+=500u) {
+        guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+            true,1000u,true,900u,true,800u,t);
+        if(!require(!guard_runtime_paused(),"no early unknown alarm"))return 1;
+    }
+    guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+        true,1000u,true,900u,true,800u,timeout);
+    if(!require(guard_runtime_take_event(&ev)&&
+        ev.type==GUARD_EVENT_WATCHDOG_TRIPPED&&ev.profile_id==0u&&
+        strcmp(ev.reason,"startup-scene-unresolved")==0&&guard_runtime_paused(),
+        "unresolved alarm without guessed profile")||
+       !require(guard_runtime_resume(),"manual resume"))return 1;
+    /* A long gap cannot count as sustained observation, and a running macro
+     * resets the window and must not be interrupted. */
+    guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+        true,1000u,true,900u,true,800u,timeout+1u);
+    guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+        true,1000u,true,900u,true,800u,2u*timeout+1u);
+    if(!require(!guard_runtime_paused(),"gap resets unknown timer"))return 1;
+    vm.status=ABVM_STATUS_RUNNING;
+    for(uint32_t t=2u*timeout+500u;t<=4u*timeout;t+=500u)
+        guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+            true,1000u,true,900u,true,800u,t);
+    if(!require(!guard_runtime_paused()&&vm.status==ABVM_STATUS_RUNNING,
+        "unknown does not interrupt running macro"))return 1;
+    vm.status=ABVM_STATUS_COMPLETE;
+    guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+        true,1000u,true,900u,true,800u,4u*timeout+1u);
+    if(!require(!guard_runtime_paused(),"new window after macro"))return 1;
+    guard_runtime_stop();
+    /* A recognizable candidate resets the unresolved interval, even before
+     * its stability delay completes. */
+    if(!require(guard_runtime_init(&vm)&&guard_runtime_start(0u),"candidate reset start"))return 1;
+    vm.status=ABVM_STATUS_COMPLETE;
+    for(uint32_t t=0u;t<timeout;t+=500u)
+        guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+            true,1000u,true,900u,true,800u,t);
+    guard_runtime_observe_pair_with_triple_photocells(&vm,950u,1050u,
+        true,1000u,true,900u,true,800u,timeout);
+    guard_runtime_observe_pair_with_triple_photocells(&vm,90000u,90000u,
+        true,1000u,true,900u,true,800u,timeout+500u);
+    if(!require(!guard_runtime_paused(),"known candidate resets window"))return 1;
+    guard_runtime_stop();
+    /* Re-reading the same pair must not accumulate unknown time, even if
+     * the mocked driver keeps returning the same stale sample as valid. */
+    pair_snapshot.primary_lux_tenths=90000u;
+    pair_snapshot.secondary_lux_tenths=90000u;
+    pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+    if(!require(guard_runtime_init(&vm)&&guard_runtime_start(0u),"stale start"))return 1;
+    vm.status=ABVM_STATUS_COMPLETE;
+    for(uint32_t t=0u;t<=timeout+1000u;t+=500u) {
+        pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=t;
+        guard_runtime_service(&vm,t);
+        if(!require(!guard_runtime_paused(),"stale sample does not time out scene"))return 1;
+    }
+    guard_runtime_stop();
+    pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+    if(!require(guard_runtime_init(&vm)&&guard_runtime_start(0u),"missing sensor start"))return 1;
+    vm.status=ABVM_STATUS_COMPLETE;
+    guard_runtime_service(&vm,0u);
+    pair_snapshot.primary_valid=false;
+    guard_runtime_service(&vm,2000u);
+    if(!require(guard_runtime_take_event(&ev)&&ev.type==GUARD_EVENT_FAULT&&
+        strcmp(ev.reason,"sensor-pair-timeout")==0,
+        "missing sensor remains sensor fault, not unknown scene"))return 1;
     guard_runtime_stop(); free(data);puts("required calibration alarm smoke passed");return 0;
 }
