@@ -139,6 +139,10 @@ typedef struct GuardState {
     uint32_t watchdog_deadline;
     bool watchdog_enabled;
     bool watchdog_tripped;
+    bool startup_unknown_tracking;
+    uint32_t startup_unknown_since;
+    uint32_t startup_unknown_last_sample;
+    uint8_t missing_calibration_profile;
     bool manual_game_catchup;
     bool whisper_was_active;
     bool last_pair_valid;
@@ -476,6 +480,34 @@ static GuardProfile *unique_triple_photocell_majority(
     if(matches_out)*matches_out=majority_count==1u?1u:
         candidate_count(candidates);
     return majority_count==1u?majority:NULL;
+}
+bool guard_runtime_photocell_candidate_calibration_gap(
+    uint32_t lux1_tenths,uint32_t lux2_tenths,
+    uint16_t *candidate_mask,uint8_t *incomplete_channels) {
+    if(candidate_mask)*candidate_mask=0u;
+    if(incomplete_channels)*incomplete_channels=0u;
+    if(!guard.dual_sensor||!guard.photocell_experiment||
+       !guard.triple_photocell_descriptor)return false;
+    const uint16_t candidates=dual_pair_candidate_mask(lux1_tenths,lux2_tenths);
+    if(candidate_count(candidates)<2u)return false;
+    uint8_t incomplete=0u,complete_count=0u;
+    for(uint8_t channel=0u;channel<3u;++channel) {
+        bool complete=true;
+        for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+            if(!(candidates&(uint16_t)(1u<<i)))continue;
+            const GuardProfile *profile=&guard.profiles[i];
+            bool calibrated=channel==0u?profile->photocell_calibrated:
+                channel==1u?profile->photocell2_calibrated:
+                            profile->photocell3_calibrated;
+            if(!calibrated){complete=false;break;}
+        }
+        if(complete)++complete_count;
+        else incomplete|=(uint8_t)(1u<<channel);
+    }
+    if(complete_count>=2u)return false;
+    if(candidate_mask)*candidate_mask=candidates;
+    if(incomplete_channels)*incomplete_channels=incomplete;
+    return true;
 }
 static GuardProfile *unique_pair_or_photocell_match(
     uint32_t lux,uint32_t lux1_tenths,uint32_t lux2_tenths,
@@ -1982,6 +2014,8 @@ bool guard_runtime_start(uint32_t now) {
     guard.event_pending = false;
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
+    guard.startup_unknown_tracking=false;
+    guard.missing_calibration_profile=0u;
     guard.photocell_tripped=false;
     guard.light_range_recovery=false;
     guard.light_range_recovery_ready=false;
@@ -2035,6 +2069,8 @@ void guard_runtime_stop(void) {
     guard.whisper_followup_lux=0u;
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
+    guard.startup_unknown_tracking=false;
+    guard.missing_calibration_profile=0u;
     guard.photocell_tripped=false;
     guard.light_range_recovery=false;
     guard.light_range_recovery_ready=false;
@@ -2065,11 +2101,21 @@ bool guard_runtime_pause(void) {
 }
 bool guard_runtime_resume(void) {
     if (!guard.running || !guard.paused) return false;
+    if(guard.missing_calibration_profile &&
+       !guard_runtime_profile_pair_calibrated(guard.missing_calibration_profile))
+        return false;
     if(guard.light_range_recovery&&!guard.light_range_recovery_ready)
         return false;
     if(guard.photocell_tripped&&!guard_runtime_photocells_recovered())
         return false;
     guard.paused = false;
+    if(guard.missing_calibration_profile && guard.watchdog_enabled) {
+        /* Calibration can take longer than the watchdog window. Restart its
+         * window on the next service instead of timing out during the pause. */
+        guard.stage_started_at=0u;
+        guard.watchdog_deadline=0u;
+    }
+    guard.missing_calibration_profile=0u;
     if(guard.light_range_recovery) {
         guard.light_range_recovery=false;
         guard.light_range_recovery_ready=false;
@@ -2096,14 +2142,40 @@ bool guard_runtime_resume(void) {
         guard.stage_started_at=0u;
         guard.watchdog_deadline=0u;
         guard.active=guard.candidate=guard.last_stable=0u;
+        guard.startup_unknown_tracking=false;
     }
     return true;
 }
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
     if (!guard.running || !vm) return;
     guard_runtime_photocell_safety_service(vm,now);
+    if(guard.paused||vm->status==ABVM_STATUS_PAUSED||
+       vm->status==ABVM_STATUS_RUNNING)
+        guard.startup_unknown_tracking=false;
     if((guard.paused||vm->status==ABVM_STATUS_PAUSED)&&
        !guard.light_range_recovery)return;
+    /* Only after the current ordered route has completed (or Startup has
+     * completed after a restart). Do not interrupt a running macro merely
+     * because a later profile is uncalibrated. No claim about the scene is
+     * made: this identifies the next ordered requirement, not the light. */
+    if(!guard.light_range_recovery && guard.triple_photocell_descriptor &&
+       guard.stage>=1u &&
+       guard.stage<5u && vm->status==ABVM_STATUS_COMPLETE &&
+       !guard.dc_then_login_pending) {
+        GuardProfile *current=profile_by_id(guard.stage);
+        bool ordered_complete=current&&vm->route_id==current->route_id;
+        bool startup_complete=guard.stage==1u&&guard.watchdog_enabled&&
+            vm->route_id==GUARD_ROUTE_STARTUP;
+        uint8_t required=(uint8_t)(guard.stage+1u);
+        if((ordered_complete||startup_complete)&&
+           !guard_runtime_profile_pair_calibrated(required)) {
+            guard.missing_calibration_profile=required;
+            guard.paused=true;
+            emit(GUARD_EVENT_REQUIRED_CALIBRATION_MISSING,required,0u,0u,0u,
+                 "required-bh-pair-uncalibrated");
+            return;
+        }
+    }
     if(guard.watchdog_enabled) {
         if(!guard.watchdog_deadline) {
             guard.stage_started_at=now;
@@ -2207,10 +2279,12 @@ void guard_runtime_service(AbvmVm *vm, uint32_t now) {
     if (guard.whisper_light_active) {
         guard.whisper_light_active = false;
     }
-    if(!observe_latest_light(vm,now)&&
-       reached(now,guard.last_good_sample_at+guard.sensor_timeout_ms))
-        fault(vm,now,guard.dual_sensor?
-              "sensor-pair-timeout":"sensor-timeout");
+    if(!observe_latest_light(vm,now)) {
+        guard.startup_unknown_tracking=false;
+        if(reached(now,guard.last_good_sample_at+guard.sensor_timeout_ms))
+            fault(vm,now,guard.dual_sensor?
+                  "sensor-pair-timeout":"sensor-timeout");
+    }
 }
 void guard_runtime_set_input_locked(bool locked){guard.input_locked=locked;}
 static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
@@ -2389,6 +2463,30 @@ static void observe_common(AbvmVm *vm,uint32_t lux,uint32_t lux1_tenths,
             photocell1_valid,photocell1_adc,photocell2_valid,
             photocell2_adc,photocell3_valid,photocell3_adc,&matches)
         :unique_match(lux,lux1_tenths,lux2_tenths,false,&matches);
+    /* Before the first ordered stage, do not guess a profile from an
+     * unresolved scene. Only count a continuous stream of distinct samples;
+     * running macros, known candidates, or missing samples reset the window. */
+    if(dual&&guard.triple_photocell_descriptor&&guard.stage==0u&&
+       guard.watchdog_timeout_ms&&vm->status!=ABVM_STATUS_RUNNING&&
+       vm->status!=ABVM_STATUS_PAUSED&&matches!=1u) {
+        if(!guard.startup_unknown_tracking ||
+           (uint32_t)(sample_at-guard.startup_unknown_last_sample)>
+               guard.sensor_timeout_ms) {
+            guard.startup_unknown_tracking=true;
+            guard.startup_unknown_since=sample_at;
+            guard.startup_unknown_last_sample=sample_at;
+        } else if(sample_at!=guard.startup_unknown_last_sample) {
+            guard.startup_unknown_last_sample=sample_at;
+            if((uint32_t)(sample_at-guard.startup_unknown_since)>=
+               guard.watchdog_timeout_ms) {
+                guard.startup_unknown_tracking=false;
+                trip_operator_watchdog(vm,now,0u,"startup-scene-unresolved");
+                return;
+            }
+        }
+    } else {
+        guard.startup_unknown_tracking=false;
+    }
     if (matches != 1u) {
         if (active && inside(active,lux,lux1_tenths,lux2_tenths,
                              dual,true)) {
@@ -2512,6 +2610,9 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event) {
 bool guard_runtime_running(void) { return guard.running; }
 bool guard_runtime_paused(void) { return guard.paused; }
 bool guard_runtime_watchdog_tripped(void) { return guard.watchdog_tripped; }
+uint8_t guard_runtime_missing_calibration_profile(void) {
+    return guard.missing_calibration_profile;
+}
 bool guard_runtime_light_range_recovery_pending(void) {
     return guard.light_range_recovery;
 }

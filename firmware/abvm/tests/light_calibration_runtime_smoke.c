@@ -36,6 +36,8 @@ static uint16_t stored_photocell2_centers[9],stored_photocell2_tolerances[9];
 static uint16_t stored_photocell3_centers[9],stored_photocell3_tolerances[9];
 static uint16_t photocell_capture_center=187u;
 static uint16_t photocell2_capture_center=287u;
+static uint16_t photocell3_capture_center=387u;
+static bool fail_photo_capture=false,fail_photo_save=false;
 static bool photocell_enabled,triple_photocell_enabled,photocell_capture_active;
 static bool photocell_live_available,photocell_pair_unique;
 static uint16_t photocell_live1,photocell_live2,photocell_live3;
@@ -135,6 +137,20 @@ bool calibration_store_photocell_pair_sync(uint16_t mask,
  photocell_saved_tolerance_mask|=mask;
  photocell2_saved_center_mask|=mask;
  photocell2_saved_tolerance_mask|=mask;
+ return true;
+}
+bool calibration_store_photocell_triple_sync(uint16_t mask,
+ const uint16_t c1[9],const uint16_t t1[9],const uint16_t c2[9],
+ const uint16_t t2[9],const uint16_t c3[9],const uint16_t t3[9]){
+ if(fail_save||fail_photo_save||!c1||!t1||!c2||!t2||!c3||!t3)return false;
+ for(int i=0;i<9;i++)if(mask&(uint16_t)(1u<<i)){
+  stored_photocell_centers[i]=c1[i];stored_photocell_tolerances[i]=t1[i];
+  stored_photocell2_centers[i]=c2[i];stored_photocell2_tolerances[i]=t2[i];
+  stored_photocell3_centers[i]=c3[i];stored_photocell3_tolerances[i]=t3[i];
+ }
+ photocell_saved_center_mask|=mask;photocell_saved_tolerance_mask|=mask;
+ photocell2_saved_center_mask|=mask;photocell2_saved_tolerance_mask|=mask;
+ photocell3_saved_center_mask|=mask;photocell3_saved_tolerance_mask|=mask;
  return true;
 }
 bool calibration_store_dual_light_triple_sync(uint16_t mask,
@@ -453,6 +469,15 @@ bool light_sensor_pair_calibration_start(uint32_t duration,uint32_t now){(void)d
 bool light_sensor_calibration_take(LightCalibrationResult *r){if(!ready)return false;ready=false;memset(r,0,sizeof(*r));r->valid=true;r->samples=5;r->average_tenths=sample_center;r->dual_sensor=pair_result;if(pair_result){r->mean_center_half_tenths=pair_sample_mean;r->difference_center_tenths=pair_sample_difference;r->average_primary_tenths=1200u;r->average_secondary_tenths=1300u;}pair_result=false;return true;}
 void photocell_sensor_capture_start(void){photocell_capture_active=true;}
 void photocell_sensor_capture_cancel(void){photocell_capture_active=false;}
+void light_sensor_calibration_cancel(void){ready=false;}
+bool photocell_sensor_capture_finish_triple(uint16_t *c1,uint16_t *c2,
+ uint16_t *c3){
+ if(!photocell_capture_active||!c1||!c2||!c3)return false;
+ photocell_capture_active=false;
+ if(fail_photo_capture)return false;
+ *c1=photocell_capture_center;*c2=photocell2_capture_center;
+ *c3=photocell3_capture_center;return true;
+}
 bool photocell_sensor_capture_finish(uint16_t *center){
  if(!photocell_capture_active||!center)return false;
  photocell_capture_active=false;*center=photocell_capture_center;return true;
@@ -546,6 +571,42 @@ int main(void){
  assert(restored_mean_tolerance==pair_mean_tolerance[0]&&
         restored_difference_tolerance==pair_difference_tolerance[0]);
 
+ /* Manual triple capture stores all channels, preserves independent tolerance,
+  * and restores channel three after reinitialization. */
+ triple_photocell_enabled=true;
+ stored_photocell2_tolerances[0]=173u;
+ photocell3_tolerances[0]=211u;
+ assert(calibration_runtime_yellow_short(35002u));
+ calibration_runtime_service(40002u);
+ assert(calibration_runtime_take_event(event,sizeof(event))&&
+        strstr(event,"photocell3-calibrated=1|photocell3-adc=387|photocell3-tolerance=211"));
+ assert(photocell3_centers[0]==387u&&photocell3_tolerances[0]==211u&&
+        (photocell3_saved_center_mask&1u)&&(photocell3_runtime_mask&1u));
+ assert(photocell2_tolerances[0]==173u);
+ photocell3_centers[0]=0u;photocell3_runtime_mask=0u;
+ calibration_runtime_init(NULL);
+ assert(photocell3_centers[0]==387u&&photocell3_tolerances[0]==211u&&
+        (photocell3_runtime_mask&1u));
+ /* Incomplete capture must not invent or overwrite any LDR center. */
+ assert(calibration_runtime_blue_long(40003u));
+ fail_photo_capture=true;photocell3_capture_center=999u;
+ assert(calibration_runtime_yellow_short(40004u));
+ calibration_runtime_service(45004u);
+ assert(calibration_runtime_take_event(event,sizeof(event))&&
+        strstr(event,"photocell3-calibrated=0"));
+ assert(photocell3_centers[0]==387u&&stored_photocell3_centers[0]==387u);
+ fail_photo_capture=false;
+ /* A failed LDR flash transaction must not mutate live LDR centers. */
+ fail_photo_save=true;
+ assert(calibration_runtime_yellow_short(45005u));
+ calibration_runtime_service(50005u);
+ assert(calibration_runtime_take_event(event,sizeof(event))&&
+        strstr(event,"ERR|CAL|PHOTO-SAVE"));
+ assert(photocell3_centers[0]==387u&&stored_photocell3_centers[0]==387u);
+ fail_photo_save=false;photocell3_capture_center=387u;
+ triple_photocell_enabled=false;
+ assert(calibration_runtime_blue_long(45005u));
+ assert(calibration_runtime_blue_long(45006u));
  photocell_enabled=false;
  /* A measured BH1750 overlap is saved; runtime can defer that pair to LDRs. */
  assert(calibration_runtime_blue_short(36000u)); /* profile 2 */

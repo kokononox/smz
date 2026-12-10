@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../pico/calibration_store.c"
 #include "calibration_bank_candidate.h"
+#include "calibration_bank_install.h"
 #include "light_sensor.h"
 uint8_t *test_flash;
 uint32_t save_and_disable_interrupts(void){return 0u;}
@@ -149,7 +150,11 @@ int main(int argc,char **argv){
  for(unsigned i=0;i<9;i++){assert(!out.calibration.rows[i].dual_calibrated);for(unsigned j=0;j<3;j++)assert(!out.calibration.rows[i].photocell_calibrated[j]);}
  /* Applying the empty candidate in this isolated host test clears the live day
   * Guard; it does not wire this diagnostic function into firmware operation. */
- assert(guard_runtime_replace_bank_calibration(&partial.bank.calibration));
+ assert(!calibration_bank_install_selected(SHIFT_DAY));
+ assert(guard_runtime_start(0u));
+ assert(!calibration_bank_install_selected(SHIFT_NIGHT));
+ guard_runtime_stop();
+ assert(calibration_bank_install_selected(SHIFT_NIGHT));
  for(uint8_t id=1;id<=9;id++)assert(!guard_runtime_profile_pair_calibrated(id));
  m[0]=9000u;assert(calibration_store_dual_light_sync(1u,m,mt,d,dt));
  assert(calibration_bank_candidate_preview(&out)==CAL_CANDIDATE_OK&&out.calibration.rows[0].mean_center_half_tenths==9000u);
@@ -157,7 +162,7 @@ int main(int argc,char **argv){
  assert(calibration_bank_profile_diagnostic(1,&diag)==CAL_CANDIDATE_OK&&diag.dual==CAL_PROFILE_COMPLETE);
  assert(calibration_bank_candidate_partial_preview(&partial)==CAL_CANDIDATE_OK);
  assert(partial.bank.calibration.rows[0].mean_center_half_tenths==9000u);
- assert(guard_runtime_replace_bank_calibration(&partial.bank.calibration));
+ assert(calibration_bank_install_selected(SHIFT_NIGHT));
  uint32_t live_m,live_mt,live_dt;int32_t live_d;
  assert(guard_runtime_get_profile_pair_calibration(1,&live_m,&live_mt,&live_d,&live_dt));
  assert(live_m==9000u&&guard_runtime_profile_pair_calibrated(1));

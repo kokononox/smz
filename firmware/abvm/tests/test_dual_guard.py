@@ -281,6 +281,7 @@ class DualGuardFormatTest(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 f"-I{root}", f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
                 str(ROOT / "firmware/abvm/tests/calibration_bank_preview_smoke.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_install.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_preview.c"),
                 str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
@@ -326,7 +327,7 @@ class DualGuardFormatTest(unittest.TestCase):
                 str(ROOT / "firmware/abvm/src/abvm_vm.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary), str(program)], check=True)
 
-    def test_physical_shift_selector_installs_isolated_guard_bank(self):
+    def test_selector_applies_shift_bank_to_guard(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             (root / "hardware").mkdir(); (root / "pico").mkdir()
@@ -342,17 +343,15 @@ class DualGuardFormatTest(unittest.TestCase):
                 "void restore_interrupts(uint32_t);\n")
             (root / "pico/stdlib.h").write_text("")
             main = (ROOT / "firmware/abvm/pico/main.c").read_text()
-            install_start = main.index("static bool install_selected_guard_bank(void) {")
-            install = main[install_start:main.index("static ShiftKind pending_handoff_target(void) {", install_start)]
+            gate_start = main.index("static bool shift_calibration_bank_safe(void) {")
+            gate = main[gate_start:main.index("\ntypedef enum WakePhase", gate_start)]
             start = main.index("static void service_physical_shift_mode(uint32_t now) {")
             selector = main[start:main.index("static bool begin_physical_shift_recheck(", start)]
             calibration = (ROOT / "firmware/abvm/pico/calibration_runtime.c").read_text()
             apply = calibration[calibration.index("static void apply_saved_light(void){"):
                                 calibration.index("void calibration_runtime_init(")]
             harness = (ROOT / "firmware/abvm/tests/shift_bank_guard_characterization.c").read_text()
-            harness = (harness.replace("/* PRODUCTION_APPLY */", apply)
-                       .replace("/* PRODUCTION_INSTALL */", install)
-                       .replace("/* PRODUCTION_SELECTOR */", selector))
+            harness = harness.replace("/* PRODUCTION_APPLY */", apply).replace("/* PRODUCTION_GATE */", gate).replace("/* PRODUCTION_SELECTOR */", selector)
             cfile = root / "characterization.c"; cfile.write_text(harness)
             program = root / "program.abp"
             program.write_bytes(abvm.Compiler().compile_amsj(triple_photocell_source(), ROUTES).image)
@@ -364,6 +363,7 @@ class DualGuardFormatTest(unittest.TestCase):
                 str(ROOT / "firmware/abvm/pico/calibration_store.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_preview.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_install.c"),
                 str(ROOT / "firmware/abvm/pico/shift_mode_runtime.c"),
                 str(ROOT / "firmware/abvm/pico/shift_identity_runtime.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary), str(program)], check=True)
@@ -393,6 +393,21 @@ class DualGuardFormatTest(unittest.TestCase):
         # calibrated profile participates in the clearance check.
         self.assertTrue(abvm.Verifier.verify(
             abvm.Compiler().compile_amsj(dual_partial_source(), ROUTES).image))
+
+    def test_required_calibration_alarm_at_safe_boundary(self):
+        source = triple_photocell_source()
+        source["nativeGuard"]["profiles"][1]["dualSensorCalibrated"] = False
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            program = root / "program.abp"
+            program.write_bytes(abvm.Compiler().compile_amsj(source, ROUTES).image)
+            binary = root / "test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/tests/guard_required_calibration_smoke.c"),
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
 
     def test_v9_runtime_reads_and_votes_with_three_photocells(self):
         cc = shutil.which("cc") or shutil.which("gcc")

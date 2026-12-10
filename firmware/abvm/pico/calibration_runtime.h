@@ -6,6 +6,7 @@
 typedef enum CalibrationMode { CAL_MODE_NONE=0,CAL_MODE_LIGHT=1,CAL_MODE_SOUND=2 } CalibrationMode;
 void calibration_runtime_init(const AbvmVm *vm);
 bool calibration_runtime_active(void);
+void calibration_runtime_cancel(void);
 CalibrationMode calibration_runtime_mode(void);
 bool calibration_runtime_blue_short(uint32_t now);
 bool calibration_runtime_blue_long(uint32_t now);

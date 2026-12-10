@@ -14,6 +14,7 @@ typedef enum GuardRuntimeEventType {
     GUARD_EVENT_WATCHDOG_TRIPPED = 5,
     GUARD_EVENT_PHOTOCELL_TRIPPED = 6,
     GUARD_EVENT_LIGHT_RANGE_RECOVERY = 7,
+    GUARD_EVENT_REQUIRED_CALIBRATION_MISSING = 8,
 } GuardRuntimeEventType;
 
 typedef struct GuardRuntimeEvent {
@@ -97,6 +98,15 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);
 bool guard_runtime_photocell_enabled(void);
 bool guard_runtime_triple_photocell_enabled(void);
+/* Diagnostic only: with two or more paired-BH candidates, report a
+ * structurally insufficient number of fully calibrated photocell channels.
+ * A channel is complete only when calibrated for every candidate. A true
+ * return does not identify the scene or prove that calibration is the only
+ * problem; this does not inspect freshness, electrical health, or control the
+ * VM, pause, alarm, or authorize resume. Outputs are cleared on false. */
+bool guard_runtime_photocell_candidate_calibration_gap(
+    uint32_t lux1_tenths, uint32_t lux2_tenths,
+    uint16_t *candidate_mask, uint8_t *incomplete_channels);
 bool guard_runtime_dual_sensor_ready(uint32_t now);
 /* Read-only five-channel snapshot for future recovery integration. The five
  * timestamps are actual per-channel sample times (BH1, BH2, LDR1..3), not
@@ -212,6 +222,8 @@ bool guard_runtime_set_profile_pair_centers(uint8_t profile_id,
 bool guard_runtime_running(void);
 bool guard_runtime_paused(void);
 bool guard_runtime_watchdog_tripped(void);
+/* Required ordered profile missing its BH pair calibration; zero otherwise. */
+uint8_t guard_runtime_missing_calibration_profile(void);
 bool guard_runtime_light_range_recovery_pending(void);
 bool guard_runtime_photocell_tripped(void);
 bool guard_runtime_photocells_recovered(void);
