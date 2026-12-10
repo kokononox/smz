@@ -108,6 +108,16 @@ int main(int argc, char **argv) {
                  result.difference_center_tenths == 750,
                  "paired M/D centers use synchronized fresh readings")) return 1;
 
+    /* Cancelling an in-flight or already-completed capture must discard it. */
+    if (!require(light_sensor_calibration_start(100u, 1351u), "start cancellable capture")) return 1;
+    light_sensor_calibration_cancel();
+    if (!require(!light_sensor_calibration_active() && !light_sensor_calibration_take(&result),
+                 "cancel clears active and pending capture")) return 1;
+    if (!require(light_sensor_calibration_start(100u, 1352u), "restart after cancel")) return 1;
+    light_sensor_service(&vm, 1452u);
+    light_sensor_calibration_cancel();
+    if (!require(!light_sensor_calibration_take(&result), "cancel discards completed capture")) return 1;
+
     secondary_connected = false;
     light_sensor_init(1400u);
     light_sensor_service(&vm, 1531u);

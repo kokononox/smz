@@ -175,6 +175,15 @@ static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycl
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
 
+/* Until the debounced selector and installed bank agree, do not accept a
+ * calibration write. A transient contact is not a valid bank identity. */
+static bool shift_calibration_bank_safe(void) {
+    if (!guard_runtime_triple_photocell_enabled()) return true;
+    ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+    return shift_bank_ready && physical!=SHIFT_GLOBAL &&
+           physical==calibration_store_selected_shift();
+}
+
 typedef enum WakePhase { WAKE_PHASE_IDLE=0, WAKE_PHASE_PULSE, WAKE_PHASE_RESUME, WAKE_PHASE_SETTLE, WAKE_PHASE_DISMISS } WakePhase;
 typedef enum WakeRecoveryPhase { WAKE_RECOVERY_IDLE=0, WAKE_RECOVERY_PULSE, WAKE_RECOVERY_WAIT } WakeRecoveryPhase;
 /* Why a recovery boot is running.  An owed wake is recovered from the persisted
@@ -615,6 +624,7 @@ static bool parse_sync_uint(char **cursor,char delimiter,uint32_t *value){
     *value=(uint32_t)n;*cursor=delimiter?end+1:end;return true;
 }
 static void set_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t low[9],high[9],center[9],tolerance;
     if(guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED||calibration_runtime_active()){
         printf("ERR|BUSY|CALSYNC\n");return;
@@ -702,6 +712,7 @@ static bool parse_dual_sync_int(char **cursor,char delimiter,int32_t minimum,
     *value=(int32_t)n;*cursor=delimiter?end+1:end;return true;
 }
 static void set_dual_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
     uint16_t photocell_tolerances[9];
     int32_t differences[9];
@@ -836,6 +847,7 @@ static void print_triple_light_sync_profile(char *p){
         (unsigned)centers[2],(unsigned)tolerances[2],calibrated[2]?1u:0u);
 }
 static void set_triple_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t profile_id,mean,mean_tolerance,difference_tolerance;
     uint32_t centers[3],tolerances[3],calibrated[3];
     int32_t difference;
@@ -1112,9 +1124,17 @@ static void service_buttons(uint32_t now) {
     }
     bool running=guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED;
     if(blue==BUTTON_DOWN&&running){stop_control(now);start_button.consumed=true;}
-    else if(blue==BUTTON_LONG&&!running){calibration_runtime_blue_long(now);start_button.consumed=true;}
+    else if(blue==BUTTON_LONG&&!running){
+        if(shift_calibration_bank_safe())calibration_runtime_blue_long(now);
+        else printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");
+        start_button.consumed=true;
+    }
     else if(blue==BUTTON_SHORT&&!running)start_control(now);
-    if(yellow==BUTTON_LONG&&!running){calibration_runtime_yellow_long(now);pause_button.consumed=true;}
+    if(yellow==BUTTON_LONG&&!running){
+        if(shift_calibration_bank_safe())calibration_runtime_yellow_long(now);
+        else printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");
+        pause_button.consumed=true;
+    }
     else if(yellow==BUTTON_SHORT)toggle_pause(now);
 }
 
@@ -2308,6 +2328,23 @@ static void service_cycle(uint32_t now) {
 static void service_physical_shift_mode(uint32_t now) {
     bool switch_closed=gpio_get(SHIFT_MODE_SELECTOR_PIN)==0u;
     bool changed=shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now);
+    /* Act on the first observed unstable sample, not after 50 ms of debounce:
+     * prevent a completed capture or macro from using a potentially wrong bank. */
+    if (guard_runtime_triple_photocell_enabled() &&
+        shift_mode_runtime_current(&physical_shift_mode)==SHIFT_GLOBAL) {
+        if (calibration_runtime_active()) {
+            calibration_runtime_cancel();
+            printf("ERR|SHIFT|bank-unstable|action=calibration-cancelled\n");
+        }
+        if (physical_shift_mode.stable && !shift_mode_interlock_latched &&
+            (guard_runtime_running() || vm.status==ABVM_STATUS_RUNNING ||
+             vm.status==ABVM_STATUS_PAUSED)) {
+            shift_bank_ready=false;
+            shift_bank_deferred=true;
+            shift_mode_interlock_latched=true;
+            fail_shift_check(now,"physical-bank-unstable");
+        }
+    }
     bool idle=!guard_runtime_running()&&vm.status!=ABVM_STATUS_RUNNING&&
               vm.status!=ABVM_STATUS_PAUSED;
     if(changed||(shift_bank_deferred&&idle)) {

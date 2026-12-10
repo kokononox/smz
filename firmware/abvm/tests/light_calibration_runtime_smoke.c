@@ -453,6 +453,7 @@ bool light_sensor_pair_calibration_start(uint32_t duration,uint32_t now){(void)d
 bool light_sensor_calibration_take(LightCalibrationResult *r){if(!ready)return false;ready=false;memset(r,0,sizeof(*r));r->valid=true;r->samples=5;r->average_tenths=sample_center;r->dual_sensor=pair_result;if(pair_result){r->mean_center_half_tenths=pair_sample_mean;r->difference_center_tenths=pair_sample_difference;r->average_primary_tenths=1200u;r->average_secondary_tenths=1300u;}pair_result=false;return true;}
 void photocell_sensor_capture_start(void){photocell_capture_active=true;}
 void photocell_sensor_capture_cancel(void){photocell_capture_active=false;}
+void light_sensor_calibration_cancel(void){ready=false;}
 bool photocell_sensor_capture_finish(uint16_t *center){
  if(!photocell_capture_active||!center)return false;
  photocell_capture_active=false;*center=photocell_capture_center;return true;

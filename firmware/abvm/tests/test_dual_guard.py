@@ -343,13 +343,15 @@ class DualGuardFormatTest(unittest.TestCase):
                 "void restore_interrupts(uint32_t);\n")
             (root / "pico/stdlib.h").write_text("")
             main = (ROOT / "firmware/abvm/pico/main.c").read_text()
+            gate_start = main.index("static bool shift_calibration_bank_safe(void) {")
+            gate = main[gate_start:main.index("\ntypedef enum WakePhase", gate_start)]
             start = main.index("static void service_physical_shift_mode(uint32_t now) {")
             selector = main[start:main.index("static bool begin_physical_shift_recheck(", start)]
             calibration = (ROOT / "firmware/abvm/pico/calibration_runtime.c").read_text()
             apply = calibration[calibration.index("static void apply_saved_light(void){"):
                                 calibration.index("void calibration_runtime_init(")]
             harness = (ROOT / "firmware/abvm/tests/shift_bank_guard_characterization.c").read_text()
-            harness = harness.replace("/* PRODUCTION_APPLY */", apply).replace("/* PRODUCTION_SELECTOR */", selector)
+            harness = harness.replace("/* PRODUCTION_APPLY */", apply).replace("/* PRODUCTION_GATE */", gate).replace("/* PRODUCTION_SELECTOR */", selector)
             cfile = root / "characterization.c"; cfile.write_text(harness)
             program = root / "program.abp"
             program.write_bytes(abvm.Compiler().compile_amsj(triple_photocell_source(), ROUTES).image)

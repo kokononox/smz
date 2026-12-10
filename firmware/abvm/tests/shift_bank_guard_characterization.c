@@ -20,8 +20,9 @@ static ShiftModeRuntime physical_shift_mode;
 static ShiftIdentityRuntime shift_identity;
 static bool shift_checkpoint;
 static bool shift_mode_interlock_latched,shift_bank_ready,shift_bank_deferred,shift_failed;
-static bool calibration_runtime_active(void){return false;}
-static void calibration_runtime_cancel(void){}
+static bool cal_active, cal_cancelled;
+static bool calibration_runtime_active(void){return cal_active;}
+static void calibration_runtime_cancel(void){cal_active=false;cal_cancelled=true;}
 static bool gpio_high=true;
 uint8_t *test_flash;
 uint32_t save_and_disable_interrupts(void){return 0u;}
@@ -40,6 +41,7 @@ bool photocell_sensor_latest(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now)
 bool photocell_sensor_latest_second(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now){return photocell_sensor_latest(a,v,age,now);}
 bool photocell_sensor_latest_third(uint16_t *a,uint32_t *v,uint32_t *age,uint32_t now){return photocell_sensor_latest(a,v,age,now);}
 /* PRODUCTION_APPLY */
+/* PRODUCTION_GATE */
 /* PRODUCTION_SELECTOR */
 int main(int argc,char **argv){
  assert(argc==2); FILE *f=fopen(argv[1],"rb");assert(f); fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
@@ -60,9 +62,15 @@ int main(int argc,char **argv){
  assert(guard_runtime_get_profile_photocell2_calibration(1,&adc,&tol,&calibrated)&&adc==1222u&&calibrated);
  assert(guard_runtime_get_profile_photocell3_calibration(1,&adc,&tol,&calibrated)&&adc==1333u&&calibrated);
  assert(guard_runtime_get_profile_photocell_calibration(2,&adc,&tol,&calibrated)&&adc==1200u&&calibrated);
- shift_mode_runtime_reset(&physical_shift_mode);service_physical_shift_mode(0u);service_physical_shift_mode(50u);
- gpio_high=false;service_physical_shift_mode(60u);service_physical_shift_mode(110u);
+ shift_mode_runtime_reset(&physical_shift_mode);service_physical_shift_mode(0u);
+ assert(!shift_calibration_bank_safe());
+ service_physical_shift_mode(50u);assert(shift_calibration_bank_safe());
+ cal_active=true; gpio_high=false;service_physical_shift_mode(60u);
+ assert(cal_cancelled&&!cal_active&&calibration_store_selected_shift()==SHIFT_DAY);
+ assert(!shift_calibration_bank_safe());
+ service_physical_shift_mode(110u);
  assert(calibration_store_selected_shift()==SHIFT_NIGHT&&shift_bank_ready);
+ assert(shift_calibration_bank_safe());
  assert(!calibration_store_dual_light_get(1,&actual,&ad));
  assert(!calibration_store_photocell_center_get(1,&adc));
  assert(!guard_runtime_profile_pair_calibrated(1));
@@ -81,7 +89,12 @@ int main(int argc,char **argv){
  assert(guard_runtime_get_profile_photocell_calibration(1,&adc,&tol,&calibrated)&&adc==1444u&&calibrated);
  /* Live selector change must pause, not swap storage or live Guard mid-run. */
  assert(guard_runtime_start(240u));assert(abvm_start_route(&vm,1u,240u));
- gpio_high=true;service_physical_shift_mode(250u);service_physical_shift_mode(300u);
+ gpio_high=true;service_physical_shift_mode(250u);
+ /* Pause immediately while the selector is still in debounce. */
+ assert(shift_failed&&shift_mode_interlock_latched&&!shift_bank_ready);
+ assert(vm.status==ABVM_STATUS_PAUSED&&guard_runtime_paused());
+ assert(calibration_store_selected_shift()==SHIFT_NIGHT);
+ service_physical_shift_mode(300u);
  assert(shift_failed&&shift_mode_interlock_latched&&!shift_bank_ready);
  assert(vm.status==ABVM_STATUS_PAUSED&&guard_runtime_paused());
  assert(calibration_store_selected_shift()==SHIFT_NIGHT);

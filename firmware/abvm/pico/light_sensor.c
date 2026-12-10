@@ -414,6 +414,7 @@ bool light_sensor_pair_calibration_start(uint32_t duration_ms, uint32_t now) {
     calibration.deadline = now + duration_ms;
     return true;
 }
+void light_sensor_calibration_cancel(void) { memset(&calibration, 0, sizeof(calibration)); }
 bool light_sensor_calibration_take(LightCalibrationResult *result) {
     if (!calibration.pending || !result) return false;
     *result = calibration.result;

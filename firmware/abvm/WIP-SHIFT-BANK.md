@@ -11,3 +11,10 @@ profile missing-calibration pause/alarm, power-loss recovery behavior, actual Pi
 firmware build, and hardware/USB tests. Existing host tests do not establish any
 of those behaviors. The supplied 1.amsj is not available in the current session.
 Do not use this branch as production firmware.
+
+Further WIP safety work: the first observed unstable selector sample cancels an
+active calibration and pauses a running Guard/VM; button calibration and CALSYNC
+writes are blocked while the selector is unstable or disagrees with the installed
+bank. Light capture cancellation clears active and pending BH1750 samples. Host
+coverage exercises these changes, but does not simulate actual GPIO timing,
+flash power loss, bridge recovery, or a physical Pico.

@@ -1142,7 +1142,7 @@ CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
 static void enter_light(void){memset(&cal,0,sizeof(cal));cal.mode=CAL_MODE_LIGHT;cal.phase=PHASE_READY;cal.dual_sensor=guard_runtime_dual_sensor_enabled();cal.light_slot=0u;cal.profile=LIGHT_CALIBRATION_ORDER[0];emit("EVT|CAL|mode=ready|kind=light|dual=%u|stage=1|count=%u|profile=%u|id=%s|seconds=5",cal.dual_sensor?1u:0u,LIGHT_PROFILE_COUNT,cal.profile,guard_runtime_profile_name(cal.profile));}
 static void enter_sound(void){memset(&cal,0,sizeof(cal));cal.mode=CAL_MODE_SOUND;cal.phase=PHASE_READY;cal.profile=1u;emit("EVT|SOUNDCAL|mode=ready|id=1|silence=3|sound=30");}
-static void exit_mode(void){CalibrationMode old=cal.mode;if(old==CAL_MODE_LIGHT)photocell_sensor_capture_cancel();cal.mode=CAL_MODE_NONE;cal.phase=PHASE_READY;emit("EVT|%s|mode=exited|revision=%lu",old==CAL_MODE_LIGHT?"CAL":"SOUNDCAL",(unsigned long)calibration_store_revision());}
+static void exit_mode(void){CalibrationMode old=cal.mode;if(old==CAL_MODE_LIGHT){photocell_sensor_capture_cancel();light_sensor_calibration_cancel();}cal.mode=CAL_MODE_NONE;cal.phase=PHASE_READY;emit("EVT|%s|mode=exited|revision=%lu",old==CAL_MODE_LIGHT?"CAL":"SOUNDCAL",(unsigned long)calibration_store_revision());}
 void calibration_runtime_cancel(void){if(cal.mode!=CAL_MODE_NONE)exit_mode();}
 bool calibration_runtime_blue_long(uint32_t now){
     (void)now;
