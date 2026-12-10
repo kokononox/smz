@@ -20,6 +20,7 @@ public partial class MainViewModel
     private IBoardBridge? _lightWatchBridge;
 #if PHOTOCELL_EXPERIMENT
     private PhotocellWatchService? _photocellWatch;
+    private PhotocellTelemetrySample? _lastPhotocellTelemetry;
     private string _photocellAdcDisplay = "—";
     private string _photocellVoltageDisplay = "—";
     private string _photocellAgeDisplay = "—";
@@ -398,7 +399,14 @@ public partial class MainViewModel
 
 #if PHOTOCELL_EXPERIMENT
     private void OnPhotocellSampleReceived(PhotocellTelemetrySample sample)
-        => RunOnUi(() => ApplyPhotocellSample(sample));
+        => RunOnUi(() =>
+        {
+            ApplyPhotocellSample(sample);
+            // Photocell telemetry arrives independently of the charted BH1750 pair.
+            // Re-evaluate the same paired observation when a new vote is available.
+            _lastClassifiedChartVersion = -1;
+            ObserveCurrentLightState();
+        });
 
     private void OnPhotocellWatchFaulted(Exception ex) => RunOnUi(() =>
     {
@@ -408,6 +416,7 @@ public partial class MainViewModel
 
     private void ApplyPhotocellSample(PhotocellTelemetrySample sample)
     {
+        _lastPhotocellTelemetry = sample;
         switch (sample.Status)
         {
             case PhotocellTelemetryStatus.Ok:
@@ -464,6 +473,76 @@ public partial class MainViewModel
                 break;
         }
         NotifyPhotocellThresholdPreviewChanged();
+    }
+
+    private IReadOnlyList<ushort?> GetFreshCoherentPhotocellReadings(DateTimeOffset now)
+    {
+        var missing = new ushort?[] { null, null, null };
+        var sample = _lastPhotocellTelemetry;
+        if (sample is null || sample.Status != PhotocellTelemetryStatus.Ok)
+            return missing;
+
+        var raw = new[] { sample.AdcRaw, sample.AdcRaw2, sample.AdcRaw3 };
+        var reportedAges = new[] { sample.AgeMs, sample.AgeMs2, sample.AgeMs3 };
+        var ages = new uint[3];
+        var valid = new bool[3];
+        var elapsed = Math.Max(0, (now - sample.ReceivedAt).TotalMilliseconds);
+        var elapsedMs = (uint)Math.Min(uint.MaxValue, Math.Floor(elapsed));
+        for (var channel = 0; channel < 3; channel++)
+        {
+            if (raw[channel] is not ushort adc || adc > 4095
+                || reportedAges[channel] is not uint reportedAge)
+                continue;
+            var age = (ulong)reportedAge + elapsedMs;
+            if (age > 1000)
+                continue;
+            ages[channel] = (uint)age;
+            valid[channel] = true;
+        }
+
+        // Match Guard's best-coherent-subset rule: maximize channel count, then
+        // minimize age span, then prefer the freshest oldest channel.
+        byte bestMask = 0;
+        var bestCount = 0;
+        var bestSpan = uint.MaxValue;
+        var bestOldest = uint.MaxValue;
+        for (byte subset = 1; subset < 8; subset++)
+        {
+            var count = 0;
+            var newest = uint.MaxValue;
+            var oldest = 0u;
+            var available = true;
+            for (var channel = 0; channel < 3; channel++)
+            {
+                if ((subset & (1 << channel)) == 0) continue;
+                if (!valid[channel])
+                {
+                    available = false;
+                    break;
+                }
+                count++;
+                newest = Math.Min(newest, ages[channel]);
+                oldest = Math.Max(oldest, ages[channel]);
+            }
+            if (!available) continue;
+            var span = oldest - newest;
+            if (span > 250) continue;
+            if (count > bestCount
+                || (count == bestCount && span < bestSpan)
+                || (count == bestCount && span == bestSpan && oldest < bestOldest))
+            {
+                bestMask = subset;
+                bestCount = count;
+                bestSpan = span;
+                bestOldest = oldest;
+            }
+        }
+
+        var coherent = new ushort?[3];
+        for (var channel = 0; channel < 3; channel++)
+            if ((bestMask & (1 << channel)) != 0)
+                coherent[channel] = raw[channel];
+        return coherent;
     }
 #endif
 

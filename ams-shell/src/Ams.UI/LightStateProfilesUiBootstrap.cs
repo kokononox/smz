@@ -79,8 +79,11 @@ internal static class LightStateProfilesUiBootstrap
         editorBody.Children.Add(Text("پروفایل‌های قابل تنظیم", 15, "#F5F7FA", FontWeights.SemiBold));
         editorBody.Children.Add(Text("چیدمان و کالیبراسیون دوحسگری در فایل پروژهٔ ‎.amsj ذخیره می‌شوند؛ بعد از ذخیرهٔ پروفایل‌ها، پروژه را هم ذخیره کنید تا همراه ماکرو بمانند.", 12, "#AAB3C2"));
         editorBody.Children.Add(Text("در هر پروفایل دوحسگری، میانه و بازهٔ مشاهده‌شدهٔ خام L1 و L2 جداگانه ذخیره و نمایش داده می‌شود؛ تشخیص همچنان با M=(L1+L2)/2 و Δ=L2−L1 انجام می‌شود. این بازهٔ خام فقط مربوط به آخرین برداشت کالیبراسیون است، نه تغییرات کل روز.", 12, "#AAB3C2"));
+#if PHOTOCELL_EXPERIMENT
+        editorBody.Children.Add(Text("منطق فعال: دو BH1750 نامزدهای محیط را با M و Δ می‌سازند؛ اگر چند نامزد باقی بماند، هر فتوسل فقط در صورت کالیبراسیون کامل و خوانش تازه یک رأی می‌دهد و فقط اکثریت ۲ از ۳ ابهام را رفع می‌کند. فتوسل‌ها به‌تنهایی وضعیت جدیدی نمی‌سازند؛ خوانش ناقص، قدیمی یا نامتمایز رأی ممتنع است.", 12, "#72B7EE"));
+#endif
         editorBody.Children.Add(Text("تلورانس‌های M و Δ به‌طور پیش‌فرض هوشمندند: از پراکندگی مقاوم نمونه‌ها پیشنهاد می‌شوند و فقط تا جایی کم می‌شوند که پروفایل‌ها با حاشیهٔ امن ۱ لوکس جدا بمانند. اگر حتی کف پوشش نویز هم هم‌پوشانی داشته باشد، اعمال رد می‌شود. با انتخاب «دستی» می‌توانید مقدارها را تنظیم کنید؛ این مقدارها در کالیبراسیون‌های بعدی حفظ می‌شوند. کف فعلی هر محور ۳ لوکس است؛ دقت برد برای M برابر ۰٫۰۵ و برای Δ برابر ۰٫۱ لوکس است.", 12, "#AAB3C2"));
-        editorBody.Children.Add(Text("پروفایل‌های دوحسگری با جابه‌جایی سنسورها معتبر نمی‌مانند. پس از هر جابه‌جایی، «چیدمان دوحسگری جدید» را بزنید و همهٔ محیط‌های فعال را دوباره کالیبره کنید؛ هر وضعیت را می‌توان جداگانه یا همراه با بقیهٔ وضعیت‌های کالیبره‌شده به برد فرستاد. همگام‌سازی، مرکزها و تلورانس‌های M/Δ هر وضعیت را مستقیماً روی برد ذخیره می‌کند؛ پس از نصب این firmware، برای تغییر تلورانس نیازی به ساخت یا فلش دوبارهٔ UF2 نیست. خلاصهٔ خام L1/L2 فقط در Studio نگه‌داری می‌شود.", 12, "#DE9255"));
+        editorBody.Children.Add(Text("پروفایل‌های دوحسگری با جابه‌جایی BH1750ها معتبر نمی‌مانند. پس از هر جابه‌جایی، «چیدمان جدید BH1750» را بزنید و همهٔ محیط‌های فعال را دوباره کالیبره کنید؛ این کار مرکزهای فتوسل را پاک نمی‌کند. هر وضعیت را می‌توان جداگانه یا همراه با بقیهٔ وضعیت‌های کالیبره‌شده به برد فرستاد. همگام‌سازی، مرکزها و تلورانس‌های M/Δ و ADC هر وضعیت را مستقیماً روی برد ذخیره می‌کند؛ پس از نصب firmware سازگار، برای تغییر تلورانس نیازی به ساخت یا فلش دوبارهٔ UF2 نیست. خلاصهٔ خام L1/L2 فقط در Studio نگه‌داری می‌شود.", 12, "#DE9255"));
         editorBody.Children.Add(Text("تلورانس پیش‌فرض کالیبراسیون فیزیکی تک‌سنسوره (L1، لوکس، مرکز ± عدد):", 12, "#D9DEE7"));
         var defaultTolerance = new TextBox { Width = 100, HorizontalAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(6), Margin = new Thickness(3), Background = Brush("#181B20"),
@@ -88,7 +91,7 @@ internal static class LightStateProfilesUiBootstrap
         defaultTolerance.SetBinding(TextBox.TextProperty, new Binding(nameof(MainViewModel.PhysicalCalibrationToleranceLux))
         { Source = vm, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus, ValidatesOnExceptions = true });
         editorBody.Children.Add(defaultTolerance);
-        editorBody.Children.Add(Text("برای برد تک‌سنسوره، پروفایل‌ها و تلورانس پیش‌فرض ارسال می‌شوند؛ در حالت دوحسگری مرکزها و تلورانس‌های M/Δ ارسال، روی برد ذخیره و بازخوانی و تأیید می‌شوند.", 12, "#AAB3C2"));
+        editorBody.Children.Add(Text("در حالت تک‌سنسوره، پروفایل‌ها و تلورانس پیش‌فرض ارسال می‌شوند؛ در حالت جفتی، کالیبراسیون BH1750 و در حالت آزمایشی سه‌فتوسلی، مرکزها و تلورانس‌های ADC نیز روی برد ذخیره، بازخوانی و تأیید می‌شوند.", 12, "#AAB3C2"));
         var rows = new StackPanel { Margin = new Thickness(0, 10, 0, 8) };
         editorBody.Children.Add(new ScrollViewer
         {
@@ -109,7 +112,7 @@ internal static class LightStateProfilesUiBootstrap
         importFromBoard.Click += async (_, _) =>
         {
             if (MessageBox.Show(window,
-                    "کالیبراسیون موجود از برد وارد شود؟ در حالت دوحسگری، مرکزها و تلورانس‌های M/Δ وارد می‌شوند؛ خلاصهٔ خام L1/L2 از برد قابل بازیابی نیست. سایر تنظیمات پروفایل‌ها تغییر نمی‌کنند.",
+                    "کالیبراسیون موجود از برد وارد شود؟ در حالت جفتی، مرکزها و تلورانس‌های M/Δ وارد می‌شوند؛ در حالت سه‌فتوسلی، مراکز و تلورانس‌های ADC هر سه کانال هم وارد می‌شوند. خلاصهٔ خام L1/L2 از برد قابل بازیابی نیست. سایر تنظیمات پروفایل‌ها تغییر نمی‌کنند.",
                     "وارد کردن کالیبراسیون از برد", MessageBoxButton.YesNo,
                     MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             importFromBoard.IsEnabled = false;
@@ -127,7 +130,7 @@ internal static class LightStateProfilesUiBootstrap
         sendToBoard.Click += async (_, _) =>
         {
             if (MessageBox.Show(window,
-                    "در حالت دوحسگری، همهٔ وضعیت‌های فعال و جفت‌کالیبره‌شده همراه مرکزها و تلورانس‌های M/Δ ارسال می‌شوند؛ وضعیت‌های کالیبره‌نشده روی برد بدون تغییر می‌مانند و لازم نیست هر ۹ وضعیت آماده باشد. در حالت تک‌سنسوره، هر ۹ پروفایل ارسال می‌شوند. اجرای برد و کالیبراسیون باید متوقف باشند.",
+                    "در حالت جفتی، وضعیت‌های فعال و جفت‌کالیبره‌شده همراه مرکزها و تلورانس‌های M/Δ ارسال می‌شوند؛ در حالت سه‌فتوسلی، ADCهای کالیبره‌شده نیز همراهشان ارسال می‌شوند. وضعیت‌های کالیبره‌نشده روی برد بدون تغییر می‌مانند و لازم نیست هر ۹ وضعیت آماده باشد. اجرای برد و کالیبراسیون باید متوقف باشند.",
                     "ارسال به برد", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             if (Validation.GetHasError(defaultTolerance)) { vm.ReportLightProfileEditorValidationError(); return; }
             if (HasAnyProfileValidationError(rows))
@@ -150,13 +153,13 @@ internal static class LightStateProfilesUiBootstrap
             }
             if (vm.SaveLightStateProfiles()) RebuildRows();
         };
-        var newDualLayout = ActionButton("چیدمان دوحسگری جدید", "#B36A3F", "#F5F7FA");
+        var newDualLayout = ActionButton("چیدمان جدید BH1750", "#B36A3F", "#F5F7FA");
         newDualLayout.Margin = new Thickness(8, 0, 0, 0);
         newDualLayout.Click += (_, _) =>
         {
             if (MessageBox.Show(window,
-                    "ابتدا دو سنسور را در جایگاه نهایی و ثابت قرار دهید. این اقدام همهٔ کالیبراسیون‌های جفتی قبلی را پاک می‌کند، مقادیر قدیمی L1 را فقط برای سازگاری نگه می‌دارد و تشخیص را تا کالیبره‌شدن همهٔ محیط‌های فعال متوقف می‌کند. ادامه می‌دهید؟",
-                    "شروع چیدمان دوحسگری جدید", MessageBoxButton.YesNo,
+                    "ابتدا هر دو BH1750 را در جایگاه نهایی و ثابت قرار دهید. این اقدام کالیبراسیون‌های جفتی قبلی را پاک می‌کند، مقادیر قدیمی L1 و کالیبراسیون فتوسل‌ها را نگه می‌دارد و تشخیص را تا کالیبره‌شدن همهٔ محیط‌های فعال متوقف می‌کند. ادامه می‌دهید؟",
+                    "شروع چیدمان جدید BH1750", MessageBoxButton.YesNo,
                     MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             vm.ResetDualSensorCalibrationSet();
             RebuildRows();
@@ -233,15 +236,15 @@ internal static class LightStateProfilesUiBootstrap
         AddTableCell(table, Text("روش تلورانس", 10, "#AAB3C2"), 14, 0, "#292E36",
             "هوشمند از پراکندگی نمونه و فاصلهٔ امن استفاده می‌کند؛ دستی مقدارهای فعلی را نگه می‌دارد.");
         AddTableCell(table, Text("ADC φ", 10, "#AAB3C2"), 15, 0, "#292E36",
-            "مرکز خام فتوسل که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+            "مرکز خام فتوسل اول؛ فقط هنگام ابهام BH1750 رأی می‌دهد و بخشی از اکثریت ۲ از ۳ است.");
         AddTableCell(table, Text("φ ± ADC", 10, "#AAB3C2"), 16, 0, "#292E36",
             "تلورانس قابل تنظیم فتوسل بر حسب شمارش ADC؛ مقدار پیش‌فرض ۱۵۰.");
         AddTableCell(table, Text("ADC φ۲", 10, "#AAB3C2"), 17, 0, "#292E36",
-            "مرکز خام فتوسل دوم که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+            "مرکز خام فتوسل دوم؛ کانال مستقل دوم در رأی‌گیری ۲ از ۳.");
         AddTableCell(table, Text("φ۲ ± ADC", 10, "#AAB3C2"), 18, 0, "#292E36",
             "تلورانس مستقل فتوسل دوم؛ شمارش ADC، پیش‌فرض ۱۵۰.");
         AddTableCell(table, Text("ADC φ۳", 10, "#AAB3C2"), 19, 0, "#292E36",
-            "مرکز خام فتوسل سوم که هنگام کالیبراسیون فیزیکی برد ثبت شده است.");
+            "مرکز خام فتوسل سوم؛ کانال مستقل سوم در رأی‌گیری ۲ از ۳.");
         AddTableCell(table, Text("φ۳ ± ADC", 10, "#AAB3C2"), 20, 0, "#292E36",
             "تلورانس مستقل فتوسل سوم؛ شمارش ADC، پیش‌فرض ۱۵۰.");
 
@@ -326,7 +329,8 @@ internal static class LightStateProfilesUiBootstrap
             actions.Children.Add(import);
             AddTableCell(table, actions, 3, column);
 
-            var paired = profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired;
+            var paired = profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired
+                         || profile.TriplePhotocellCalibrationRequired;
             AddTableCell(table, paired ? Text("—", 10, "#777F8C") : CompactEditor(profile, nameof(profile.LuxCenter)), 4, column);
             AddTableCell(table, paired ? Text("—", 10, "#777F8C") : CompactEditor(profile, nameof(profile.LuxTolerance)), 5, column);
             AddTableCell(table, ProfileDisplayText(profile, ProfileDisplayKind.Sensor1), 6, column);
@@ -358,13 +362,14 @@ internal static class LightStateProfilesUiBootstrap
                     : profile.UseAutomaticDualTolerance
                         ? "خودکار: از پراکندگی نمونه تنظیم می‌شود؛ برای ویرایش، حالت دستی را انتخاب کنید."
                         : "دستی: مقدار انتخاب‌شده در کالیبراسیون بعدی حفظ می‌شود.");
-            var dualProfile = profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired;
+            var dualProfile = profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired
+                              || profile.TriplePhotocellCalibrationRequired;
             AddTableCell(table, Text(profile.HasPhotocellCalibration
                     ? profile.PhotocellAdcCenter.ToString(CultureInfo.InvariantCulture)
                     : dualProfile ? "◌" : "—", 10,
                 profile.HasPhotocellCalibration ? "#D9DEE7" : "#777F8C"), 15, column,
                 tooltip: profile.HasPhotocellCalibration
-                    ? "مرکز ثبت‌شده روی برد؛ فتوسل فقط هنگام ابهام در داوری دوحسگری استفاده می‌شود."
+                    ? "مرکز ثبت‌شده روی برد؛ فقط در ابهام BH1750 رأی می‌دهد. برای انتخاب نهایی، دست‌کم ۲ کانال از ۳ باید هم‌نظر باشند."
                     : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
             AddTableCell(table, dualProfile
                     ? CompactEditor(profile, nameof(profile.PhotocellAdcTolerance))
@@ -375,7 +380,7 @@ internal static class LightStateProfilesUiBootstrap
                     : dualProfile ? "◌" : "—", 10,
                 profile.HasPhotocell2Calibration ? "#D9DEE7" : "#777F8C"), 17, column,
                 tooltip: profile.HasPhotocell2Calibration
-                    ? "مرکز ثبت‌شدهٔ فتوسل دوم."
+                    ? "مرکز ثبت‌شدهٔ فتوسل دوم؛ یک رأی مستقل در داوری ابهام BH1750."
                     : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
             AddTableCell(table, dualProfile
                     ? CompactEditor(profile, nameof(profile.Photocell2AdcTolerance))
@@ -386,7 +391,7 @@ internal static class LightStateProfilesUiBootstrap
                     : dualProfile ? "◌" : "—", 10,
                 profile.HasPhotocell3Calibration ? "#D9DEE7" : "#777F8C"), 19, column,
                 tooltip: profile.HasPhotocell3Calibration
-                    ? "مرکز ثبت‌شدهٔ فتوسل سوم."
+                    ? "مرکز ثبت‌شدهٔ فتوسل سوم؛ یک رأی مستقل در داوری ابهام BH1750."
                     : dualProfile ? "پس از کالیبراسیون فیزیکی روی برد ثبت می‌شود." : null);
             AddTableCell(table, dualProfile
                     ? CompactEditor(profile, nameof(profile.Photocell3AdcTolerance))

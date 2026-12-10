@@ -84,6 +84,50 @@ internal static class LightStateClassifierContract
         Check(reordered.Update(25, t0).Kind == LightStateClassificationKind.Ambiguous,
             "overlap result is invariant under profile ordering");
 
+        var tripleProfiles = new[]
+        {
+            PairedProfile("bh-a", 100, 100, 200, 300),
+            PairedProfile("bh-b", 100, 200, 300, 400),
+        };
+        var triple = new LightStateClassifier(tripleProfiles);
+        var majority = triple.Update(100, 100, new ushort?[] { 100, 200, null }, t0);
+        Check(majority.Kind == LightStateClassificationKind.Candidate
+              && majority.Profile?.Id == "bh-a"
+              && majority.PhotocellVotes == 2
+              && majority.Diagnostic?.Contains("۲ از ۳", StringComparison.Ordinal) == true,
+            "two agreeing photocells resolve only an ambiguous BH1750 candidate set");
+
+        var oneVote = new LightStateClassifier(tripleProfiles).Update(
+            100, 100, new ushort?[] { 100, null, null }, t0);
+        Check(oneVote.Kind == LightStateClassificationKind.Ambiguous
+              && oneVote.Matches?.Count == 2,
+            "a lone photocell vote abstains and preserves BH1750 ambiguity");
+
+        var incompleteChannelProfiles = tripleProfiles.Select(profile => profile.Copy()).ToArray();
+        incompleteChannelProfiles[1].HasPhotocell2Calibration = false;
+        var incompleteChannel = new LightStateClassifier(incompleteChannelProfiles).Update(
+            100, 100, new ushort?[] { 100, 200, null }, t0);
+        Check(incompleteChannel.Kind == LightStateClassificationKind.Ambiguous,
+            "a channel abstains when any remaining BH candidate lacks its calibration");
+
+        var uniqueBhProfiles = tripleProfiles.Select(profile => profile.Copy()).ToArray();
+        uniqueBhProfiles[1].MeanLuxCenter = 200;
+        var uniqueBh = new LightStateClassifier(uniqueBhProfiles).Update(
+            100, 100, new ushort?[] { 200, 300, 400 }, t0);
+        Check(uniqueBh.Kind == LightStateClassificationKind.Candidate
+              && uniqueBh.Profile?.Id == "bh-a"
+              && uniqueBh.PhotocellVotes is null,
+            "a unique BH1750 match takes precedence over contradictory photocells");
+
+        var noBhCandidate = new LightStateClassifier(tripleProfiles).Update(
+            500, 500, new ushort?[] { 100, 200, 300 }, t0);
+        Check(noBhCandidate.Kind == LightStateClassificationKind.Unknown,
+            "photocells cannot invent a scene when BH1750 has no candidate");
+
+        var oldSingleCall = new LightStateClassifier(tripleProfiles).Update(100, t0);
+        Check(oldSingleCall.Kind == LightStateClassificationKind.Unknown,
+            "triple-layout profiles fail closed through the legacy single-Lux overload");
+
         return checks;
 
         static LightStateProfile Profile(string id, double center) => new()
@@ -94,6 +138,31 @@ internal static class LightStateClassifierContract
             LuxTolerance = 2,
             StableDurationMs = 750,
             HysteresisLux = 1,
+        };
+
+        static LightStateProfile PairedProfile(
+            string id, double meanCenter, int photo1, int photo2, int photo3) => new()
+        {
+            Id = id,
+            Name = id,
+            LuxCenter = meanCenter,
+            LuxTolerance = 2,
+            HasDualSensorCalibration = true,
+            DualSensorCalibrationRequired = true,
+            TriplePhotocellCalibrationRequired = true,
+            MeanLuxCenter = meanCenter,
+            MeanLuxTolerance = 10,
+            DifferenceLuxCenter = 0,
+            DifferenceLuxTolerance = 10,
+            HasPhotocellCalibration = true,
+            PhotocellAdcCenter = photo1,
+            HasPhotocell2Calibration = true,
+            Photocell2AdcCenter = photo2,
+            HasPhotocell3Calibration = true,
+            Photocell3AdcCenter = photo3,
+            PhotocellAdcTolerance = 150,
+            Photocell2AdcTolerance = 150,
+            Photocell3AdcTolerance = 150,
         };
     }
 }

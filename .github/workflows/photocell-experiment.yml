@@ -7,6 +7,7 @@ on:
       - feat/photocell-status-experiment
       - feat/dual-photocell-adjudication
       - feat/three-photocell-completion
+      - fix/three-photocell-vote-classifier
     paths:
       - 'ams-shell/**'
       - 'tests/LightTelemetryTests/**'

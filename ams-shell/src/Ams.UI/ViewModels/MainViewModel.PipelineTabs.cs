@@ -27,7 +27,8 @@ public partial class MainViewModel
     private void ApplyProjectLightProfiles()
     {
         if (_pipelineWorkspace.LightStateProfiles is not { } profiles) return;
-        var normalized = LightStateProfileStore.Normalize(profiles.Select(profile => profile.Copy()));
+        var normalized = PrepareLightProfilesForBuild(
+            LightStateProfileStore.Normalize(profiles.Select(profile => profile.Copy())));
         var separation = DualLightCalibration.Validate(normalized);
         if (!separation.IsValid)
             throw new InvalidDataException(DualLightCalibration.DescribeConflicts(separation));

@@ -21,7 +21,7 @@
     <AssemblyTitle>Classroom Studio — Photocell Experiment</AssemblyTitle>
     <Product>Classroom Studio — Photocell Experiment</Product>
     <Description>Experimental Classroom Studio build with raw photocell ADC telemetry.</Description>
-    <Version>0.9.73.1</Version>
+    <Version>0.9.73.2</Version>
     <DefineConstants>$(DefineConstants);PHOTOCELL_EXPERIMENT</DefineConstants>
   </PropertyGroup>
 

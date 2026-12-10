@@ -38,9 +38,26 @@ public partial class MainViewModel
 
 
     public ObservableCollection<LightStateProfile> LightStateProfiles { get; }
-        = new(LightStateProfileStore.Load());
+        = new(PrepareLightProfilesForBuild(LightStateProfileStore.Load()));
     public ObservableCollection<BuzzerSystemCueProfile> BuzzerSystemCues { get; }
         = new(BuzzerSystemCueStore.Load());
+
+    private static List<LightStateProfile> PrepareLightProfilesForBuild(
+        IEnumerable<LightStateProfile> profiles)
+    {
+        var prepared = profiles.ToList();
+#if PHOTOCELL_EXPERIMENT
+        // Older sidecars and .amsj files may contain only retired single-Lux
+        // signatures. Preserve those values, but never classify them as current
+        // paired/three-photocell calibrations in this experimental build.
+        foreach (var profile in prepared)
+        {
+            profile.DualSensorCalibrationRequired = true;
+            profile.TriplePhotocellCalibrationRequired = true;
+        }
+#endif
+        return prepared;
+    }
 
     public string LightStateDisplay
     {
@@ -72,8 +89,14 @@ public partial class MainViewModel
         if (_lastClassifiedChartVersion == LightChartVersion) return;
         _lastClassifiedChartVersion = LightChartVersion;
         var fresh = LightFreshnessText.StartsWith("به‌روز", StringComparison.Ordinal);
-        ApplyLightClassification((_lightStateClassifier ??= new LightStateClassifier(LightStateProfiles))
-            .Update(CurrentLux, CurrentLux2, DateTimeOffset.UtcNow, fresh));
+        var classifier = _lightStateClassifier ??= new LightStateClassifier(LightStateProfiles);
+        var at = DateTimeOffset.UtcNow;
+#if PHOTOCELL_EXPERIMENT
+        ApplyLightClassification(classifier.Update(
+            CurrentLux, CurrentLux2, GetFreshCoherentPhotocellReadings(at), at, fresh));
+#else
+        ApplyLightClassification(classifier.Update(CurrentLux, CurrentLux2, at, fresh));
+#endif
     }
 
     public void MarkCurrentLightStateStale()
@@ -86,6 +109,9 @@ public partial class MainViewModel
 
     public bool SaveLightStateProfiles()
     {
+#if PHOTOCELL_EXPERIMENT
+        PrepareLightProfilesForBuild(LightStateProfiles);
+#endif
         if (LightStateProfiles.Any(profile => profile.HasDualSensorCalibration && !profile.IsValid))
         {
             LightProfileSaveStatus = "ذخیره نشد: مقادیر کالیبراسیون دوحسگری نامعتبرند؛ دوباره کالیبره کنید.";
@@ -113,7 +139,8 @@ public partial class MainViewModel
             RefreshLightGateDiagnosticProfiles();
             LightStateWarning = DescribeProfileOverlaps(LightStateProfiles);
             LightProfileSaveStatus = normalized.Any(profile =>
-                    profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired)
+                    profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired
+                    || profile.TriplePhotocellCalibrationRequired)
                 ? "پروفایل‌ها ذخیره شدند. " + DescribeProfileOverlaps(normalized)
                 : "پروفایل‌ها ذخیره شدند؛ مقادیر تک‌سنسوره تا کالیبراسیون سخت‌افزاری فرضی‌اند.";
             if (_pipelineInitialized)
@@ -583,7 +610,9 @@ public partial class MainViewModel
     {
         var preferredCalibrationProfileId = SelectedLightCalibrationProfile?.Id;
         LightStateProfiles.Clear();
-        foreach (var profile in LightStateDefaults.CreateInitialProfiles()) LightStateProfiles.Add(profile);
+        foreach (var profile in PrepareLightProfilesForBuild(
+                     LightStateDefaults.CreateInitialProfiles()))
+            LightStateProfiles.Add(profile);
         ResetLightCalibrationProfileSelection(preferredCalibrationProfileId);
         SaveLightStateProfiles();
     }
@@ -664,7 +693,8 @@ public partial class MainViewModel
             _ => "نامشخص",
         };
         LightStateWarning = classification.Kind == LightStateClassificationKind.Ambiguous
-            ? "هم‌پوشانی فعال: " + string.Join(" / ", classification.Matches?.Select(x => x.Name) ?? Array.Empty<string>())
+            ? classification.Diagnostic
+              ?? "هم‌پوشانی فعال: " + string.Join(" / ", classification.Matches?.Select(x => x.Name) ?? Array.Empty<string>())
             : classification.Diagnostic ?? DescribeProfileOverlaps(LightStateProfiles);
         ObserveLightGateDiagnostic(classification);
     }
@@ -674,14 +704,17 @@ public partial class MainViewModel
         var enabled = profiles.Where(x => x.Enabled && x.IsValid).ToArray();
         var paired = enabled.Where(profile => profile.HasDualSensorCalibration).ToArray();
         var dualRequired = enabled.Any(profile =>
-            profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired);
+            profile.HasDualSensorCalibration || profile.DualSensorCalibrationRequired
+            || profile.TriplePhotocellCalibrationRequired);
         if (dualRequired && paired.Length != enabled.Length)
-            return "کالیبراسیون دوحسگری ناقص است: همهٔ پروفایل‌های فعال باید در همین چیدمان و با همان ترتیب سنسورها کالیبره شوند؛ تشخیص تک‌سنسوری غیرفعال است.";
+            return "کالیبراسیون جفتی BH1750 ناقص است: همهٔ پروفایل‌های فعال باید در همین چیدمان و با همان ترتیب کالیبره شوند؛ تشخیص تک‌سنسوری قدیمی غیرفعال است.";
         if (paired.Length > 0)
         {
             var validation = DualLightCalibration.Validate(paired);
             return validation.IsValid
-                ? "پروفایل‌های فعال در فضای دو‌بعدی جدا هستند؛ حاشیهٔ امن اضافه بین محدوده‌ها حداقل ۱ لوکس است."
+                ? enabled.Any(profile => profile.TriplePhotocellCalibrationRequired)
+                    ? "BH1750ها نامزدهای اصلی را می‌سازند؛ فقط ابهام میان آن‌ها با دست‌کم ۲ رأی از ۳ فتوسل رفع می‌شود. فتوسل به‌تنهایی محیطی را انتخاب نمی‌کند."
+                    : "پروفایل‌های فعال در فضای دو‌بعدی جدا هستند؛ حاشیهٔ امن اضافه بین محدوده‌ها حداقل ۱ لوکس است."
                 : DualLightCalibration.DescribeConflicts(validation);
         }
 
