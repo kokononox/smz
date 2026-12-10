@@ -16,6 +16,9 @@ class ScheduleTests(unittest.TestCase):
  def test_all_minutes_actual_core(self):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_schedule_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_identity_runtime.c']);subprocess.run([str(exe)],check=True)
+ def test_round_policy_isolated_from_live_controller(self):
+  with tempfile.TemporaryDirectory() as t:
+   d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_round_policy_smoke.c',[ROOT/'firmware/abvm/pico/shift_round_policy.c',ROOT/'firmware/abvm/pico/shift_identity_runtime.c']);subprocess.run([str(exe)],check=True)
  def test_physical_selector_debounce_and_comparison(self):
   with tempfile.TemporaryDirectory() as t:
    d=pathlib.Path(t);exe=self.build(d,ROOT/'firmware/abvm/tests/shift_mode_runtime_smoke.c',[ROOT/'firmware/abvm/pico/shift_mode_runtime.c']);subprocess.run([str(exe)],check=True)
