@@ -26,6 +26,9 @@
 
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
+
+/* Forward declaration: the physical handoff path services cycle events before the implementation below. */
+static void service_cycle_events(void);
 #define BUTTON_PAUSE_PIN 3u
 #define BUTTON_START_STOP_PIN 4u
 #define SHIFT_MODE_SELECTOR_PIN 0u
