@@ -199,7 +199,8 @@ public sealed class LightStateClassifier
         {
             match = winner;
             photocellVotes = votes;
-            diagnostic = $"ابهام BH1750 با توافق فتوسل‌ها برطرف شد: {votes} از ۳ کانال رأی دادند.";
+            var voteCountDisplay = votes == 2 ? "۲" : "۳";
+            diagnostic = $"ابهام BH1750 با توافق فتوسل‌ها برطرف شد: {voteCountDisplay} از ۳ کانال رأی دادند.";
         }
         else
         {
