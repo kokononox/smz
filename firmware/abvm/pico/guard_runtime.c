@@ -481,6 +481,34 @@ static GuardProfile *unique_triple_photocell_majority(
         candidate_count(candidates);
     return majority_count==1u?majority:NULL;
 }
+bool guard_runtime_photocell_candidate_calibration_gap(
+    uint32_t lux1_tenths,uint32_t lux2_tenths,
+    uint16_t *candidate_mask,uint8_t *incomplete_channels) {
+    if(candidate_mask)*candidate_mask=0u;
+    if(incomplete_channels)*incomplete_channels=0u;
+    if(!guard.dual_sensor||!guard.photocell_experiment||
+       !guard.triple_photocell_descriptor)return false;
+    const uint16_t candidates=dual_pair_candidate_mask(lux1_tenths,lux2_tenths);
+    if(candidate_count(candidates)<2u)return false;
+    uint8_t incomplete=0u,complete_count=0u;
+    for(uint8_t channel=0u;channel<3u;++channel) {
+        bool complete=true;
+        for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+            if(!(candidates&(uint16_t)(1u<<i)))continue;
+            const GuardProfile *profile=&guard.profiles[i];
+            bool calibrated=channel==0u?profile->photocell_calibrated:
+                channel==1u?profile->photocell2_calibrated:
+                            profile->photocell3_calibrated;
+            if(!calibrated){complete=false;break;}
+        }
+        if(complete)++complete_count;
+        else incomplete|=(uint8_t)(1u<<channel);
+    }
+    if(complete_count>=2u)return false;
+    if(candidate_mask)*candidate_mask=candidates;
+    if(incomplete_channels)*incomplete_channels=incomplete;
+    return true;
+}
 static GuardProfile *unique_pair_or_photocell_match(
     uint32_t lux,uint32_t lux1_tenths,uint32_t lux2_tenths,
     bool photocell1_valid,uint16_t photocell1_adc,

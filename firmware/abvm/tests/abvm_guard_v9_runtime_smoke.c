@@ -254,6 +254,31 @@ int main(int argc,char **argv) {
                     "one candidate may lack channel 3 calibration");
         }
         if(ok) {
+            uint16_t candidates=0xffffu; uint8_t incomplete=0xffu;
+            ok=require(!guard_runtime_photocell_candidate_calibration_gap(
+                    957u,1043u,&candidates,&incomplete)&&
+                    candidates==0u&&incomplete==0u,
+                    "two complete candidate channels suffice structurally")&&
+               require(guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                    2u,centers1,tolerances1,2u,centers2,tolerances2,0u,
+                    centers3,tolerances3,0u),"remove second candidate calibrations")&&
+               require(guard_runtime_photocell_candidate_calibration_gap(
+                    957u,1043u,&candidates,&incomplete)&&
+                    candidates==3u&&incomplete==6u,
+                    "ambiguous candidates expose two incomplete channels")&&
+               require(!guard_runtime_photocell_candidate_calibration_gap(
+                    950u,1050u,&candidates,&incomplete)&&
+                    candidates==0u&&incomplete==0u,
+                    "unique BH match does not need photocell calibration")&&
+               require(!guard_runtime_photocell_candidate_calibration_gap(
+                    1250u,1250u,&candidates,&incomplete)&&
+                    candidates==0u&&incomplete==0u,
+                    "unknown BH scene is not a photocell calibration diagnosis")&&
+               require(guard_runtime_set_profile_photocell_triple_calibrations_mask(
+                    2u,centers1,tolerances1,2u,centers2,tolerances2,2u,
+                    centers3,tolerances3,0u),"restore partial channel fixture");
+        }
+        if(ok) {
             guard_runtime_observe_pair_with_triple_photocells(
                 &vm,957u,1043u,true,1000u,true,1100u,true,1000u,170u);
             ok=require(!guard_runtime_take_event(&event)&&
