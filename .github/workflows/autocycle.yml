@@ -415,6 +415,47 @@ jobs:
           For board installation, follow CIRCUITPY/README-FLASH.md.
           EOF
 
+      - name: Build and package photocell-enabled Classroom Studio
+        if: success()
+        shell: pwsh
+        run: |
+          $photoRoot = Join-Path $env:RUNNER_TEMP 'photocell-studio'
+          $photoBin = Join-Path $photoRoot 'bin'
+          $sourceOut = 'ams-shell/src/Ams.UI/bin/Release/net8.0-windows'
+          dotnet build ams-shell/src/Ams.UI/Ams.UI.csproj -c Release --no-restore -p:PhotocellExperiment=true "-p:BaseOutputPath=$photoBin/"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $photoOut = Join-Path $photoBin 'Release/net8.0-windows'
+          if (-not (Test-Path "$photoOut/ClassroomStudio.PhotocellExperiment.exe")) { throw 'Photocell Studio executable missing' }
+          foreach ($name in @('shift-bridge','native-runtime','CIRCUITPY')) {
+            $source = Join-Path $sourceOut $name
+            if (Test-Path $source) { Copy-Item -Path $source -Destination $photoOut -Recurse -Force }
+          }
+          foreach ($name in @('LIGHT-STATE-TEST.txt','README-SHIFT-TEXT-FIX.txt')) {
+            $source = Join-Path $sourceOut $name
+            if (Test-Path $source) { Copy-Item -Path $source -Destination $photoOut -Force }
+          }
+          $sourceCommit = '${{ github.event.pull_request.head.sha }}'
+          if ([string]::IsNullOrWhiteSpace($sourceCommit)) { $sourceCommit = $env:GITHUB_SHA }
+          @(
+            'Classroom Studio — two-photocell test build',
+            "Source commit: $sourceCommit",
+            'Built with PhotocellExperiment=true; live raw ADC panels for GP28 and GP27 are enabled.',
+            'This is the photocell-enabled Studio build; it is not the temporary Alpha no-photocell build.'
+          ) | Set-Content "$photoOut/PHOTOCELL-BUILD.txt" -Encoding utf8
+          $zip = Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Photocell-Enabled.zip'
+          Compress-Archive -Path "$photoOut/*" -DestinationPath $zip -Force
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToUpperInvariant() | Set-Content (Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Photocell-Enabled.sha256') -Encoding ascii
+      - name: Upload photocell-enabled Classroom Studio
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassroomStudio-Photocell-Enabled
+          path: |
+            ${{ runner.temp }}/ClassroomStudio-Photocell-Enabled.zip
+            ${{ runner.temp }}/ClassroomStudio-Photocell-Enabled.sha256
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Package corrected Windows application
         if: success()
         shell: pwsh
