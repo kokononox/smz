@@ -139,6 +139,7 @@ typedef struct GuardState {
     uint32_t watchdog_deadline;
     bool watchdog_enabled;
     bool watchdog_tripped;
+    uint8_t missing_calibration_profile;
     bool manual_game_catchup;
     bool whisper_was_active;
     bool last_pair_valid;
@@ -1982,6 +1983,7 @@ bool guard_runtime_start(uint32_t now) {
     guard.event_pending = false;
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
+    guard.missing_calibration_profile=0u;
     guard.photocell_tripped=false;
     guard.light_range_recovery=false;
     guard.light_range_recovery_ready=false;
@@ -2035,6 +2037,7 @@ void guard_runtime_stop(void) {
     guard.whisper_followup_lux=0u;
     guard.watchdog_enabled=false;
     guard.watchdog_tripped=false;
+    guard.missing_calibration_profile=0u;
     guard.photocell_tripped=false;
     guard.light_range_recovery=false;
     guard.light_range_recovery_ready=false;
@@ -2065,11 +2068,21 @@ bool guard_runtime_pause(void) {
 }
 bool guard_runtime_resume(void) {
     if (!guard.running || !guard.paused) return false;
+    if(guard.missing_calibration_profile &&
+       !guard_runtime_profile_pair_calibrated(guard.missing_calibration_profile))
+        return false;
     if(guard.light_range_recovery&&!guard.light_range_recovery_ready)
         return false;
     if(guard.photocell_tripped&&!guard_runtime_photocells_recovered())
         return false;
     guard.paused = false;
+    if(guard.missing_calibration_profile && guard.watchdog_enabled) {
+        /* Calibration can take longer than the watchdog window. Restart its
+         * window on the next service instead of timing out during the pause. */
+        guard.stage_started_at=0u;
+        guard.watchdog_deadline=0u;
+    }
+    guard.missing_calibration_profile=0u;
     if(guard.light_range_recovery) {
         guard.light_range_recovery=false;
         guard.light_range_recovery_ready=false;
@@ -2104,6 +2117,28 @@ void guard_runtime_service(AbvmVm *vm, uint32_t now) {
     guard_runtime_photocell_safety_service(vm,now);
     if((guard.paused||vm->status==ABVM_STATUS_PAUSED)&&
        !guard.light_range_recovery)return;
+    /* Only after the current ordered route has completed (or Startup has
+     * completed after a restart). Do not interrupt a running macro merely
+     * because a later profile is uncalibrated. No claim about the scene is
+     * made: this identifies the next ordered requirement, not the light. */
+    if(!guard.light_range_recovery && guard.triple_photocell_descriptor &&
+       guard.stage>=1u &&
+       guard.stage<5u && vm->status==ABVM_STATUS_COMPLETE &&
+       !guard.dc_then_login_pending) {
+        GuardProfile *current=profile_by_id(guard.stage);
+        bool ordered_complete=current&&vm->route_id==current->route_id;
+        bool startup_complete=guard.stage==1u&&guard.watchdog_enabled&&
+            vm->route_id==GUARD_ROUTE_STARTUP;
+        uint8_t required=(uint8_t)(guard.stage+1u);
+        if((ordered_complete||startup_complete)&&
+           !guard_runtime_profile_pair_calibrated(required)) {
+            guard.missing_calibration_profile=required;
+            guard.paused=true;
+            emit(GUARD_EVENT_REQUIRED_CALIBRATION_MISSING,required,0u,0u,0u,
+                 "required-bh-pair-uncalibrated");
+            return;
+        }
+    }
     if(guard.watchdog_enabled) {
         if(!guard.watchdog_deadline) {
             guard.stage_started_at=now;
@@ -2512,6 +2547,9 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event) {
 bool guard_runtime_running(void) { return guard.running; }
 bool guard_runtime_paused(void) { return guard.paused; }
 bool guard_runtime_watchdog_tripped(void) { return guard.watchdog_tripped; }
+uint8_t guard_runtime_missing_calibration_profile(void) {
+    return guard.missing_calibration_profile;
+}
 bool guard_runtime_light_range_recovery_pending(void) {
     return guard.light_range_recovery;
 }

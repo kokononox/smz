@@ -394,6 +394,21 @@ class DualGuardFormatTest(unittest.TestCase):
         self.assertTrue(abvm.Verifier.verify(
             abvm.Compiler().compile_amsj(dual_partial_source(), ROUTES).image))
 
+    def test_required_calibration_alarm_at_safe_boundary(self):
+        source = triple_photocell_source()
+        source["nativeGuard"]["profiles"][1]["dualSensorCalibrated"] = False
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            program = root / "program.abp"
+            program.write_bytes(abvm.Compiler().compile_amsj(source, ROUTES).image)
+            binary = root / "test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/tests/guard_required_calibration_smoke.c"),
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary), str(program)], check=True)
+
     def test_v9_runtime_reads_and_votes_with_three_photocells(self):
         cc = shutil.which("cc") or shutil.which("gcc")
         if not cc:

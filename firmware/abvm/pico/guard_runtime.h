@@ -14,6 +14,7 @@ typedef enum GuardRuntimeEventType {
     GUARD_EVENT_WATCHDOG_TRIPPED = 5,
     GUARD_EVENT_PHOTOCELL_TRIPPED = 6,
     GUARD_EVENT_LIGHT_RANGE_RECOVERY = 7,
+    GUARD_EVENT_REQUIRED_CALIBRATION_MISSING = 8,
 } GuardRuntimeEventType;
 
 typedef struct GuardRuntimeEvent {
@@ -212,6 +213,8 @@ bool guard_runtime_set_profile_pair_centers(uint8_t profile_id,
 bool guard_runtime_running(void);
 bool guard_runtime_paused(void);
 bool guard_runtime_watchdog_tripped(void);
+/* Required ordered profile missing its BH pair calibration; zero otherwise. */
+uint8_t guard_runtime_missing_calibration_profile(void);
 bool guard_runtime_light_range_recovery_pending(void);
 bool guard_runtime_photocell_tripped(void);
 bool guard_runtime_photocells_recovered(void);

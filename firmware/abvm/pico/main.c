@@ -1054,6 +1054,13 @@ static void toggle_pause(uint32_t now) {
                 printf("CONTROL|resume-blocked|reason=bh1750-range-recovery-in-progress\n");
                 return;
             }
+            uint8_t missing=guard_runtime_missing_calibration_profile();
+            if(missing&&(calibration_runtime_active()||
+                         !guard_runtime_profile_pair_calibrated(missing))) {
+                printf("CONTROL|resume-blocked|reason=required-calibration-missing|profile=%s\n",
+                       guard_runtime_profile_name(missing));
+                return;
+            }
             bool watchdog=guard_runtime_watchdog_tripped();
             bool photocell=guard_runtime_photocell_tripped();
             if(photocell&&!guard_runtime_photocells_recovered()) {
@@ -1066,7 +1073,7 @@ static void toggle_pause(uint32_t now) {
             bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
             if (guard_runtime_resume() && vm_ok) {
                 cycle_runtime_continue(now);
-                if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+                if(watchdog||photocell||missing)buzzer_watchdog_alarm_stop();
                 printf("CONTROL|resume|guard=on|watchdog=%s|photocell=%s|stage=%u|expected=%s|cycle=%u\n",
                        watchdog?"acknowledged":"off",
                        photocell?"recovered":"off",guard_runtime_stage(),
@@ -1722,6 +1729,13 @@ static void execute_command(char *line, uint32_t now) {
             printf("ERR|SHIFT|mode-interlock|action=close-console-and-press-resume\n");
             return;
         }
+        uint8_t missing=guard_runtime_missing_calibration_profile();
+        if(missing&&(calibration_runtime_active()||
+                         !guard_runtime_profile_pair_calibrated(missing))) {
+            printf("ERR|GUARD|CALIBRATION|action=resume-blocked|profile=%s\n",
+                   guard_runtime_profile_name(missing));
+            return;
+        }
         bool photocell=guard_runtime_photocell_tripped();
         if(guard_runtime_light_range_recovery_pending()) {
             printf("ERR|GUARD|LIGHT-RANGE|action=resume-blocked|reason=recovery-in-progress\n");
@@ -1738,7 +1752,7 @@ static void execute_command(char *line, uint32_t now) {
         bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
         bool guard_ok = !guard_runtime_running() || guard_runtime_resume();
         if (vm_ok && guard_ok) {
-            if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+            if(watchdog||photocell||missing)buzzer_watchdog_alarm_stop();
             printf("CONTROL|resume|guard=%u|watchdog=%s|photocell=%s\n",
                    guard_runtime_running(),watchdog?"acknowledged":"off",
                    photocell?"recovered":"off");
@@ -1902,7 +1916,13 @@ static void service_light(uint32_t now) {
             guard_runtime_expected_profile());
         uint32_t elapsed=guard_runtime_stage_elapsed(now);
         uint32_t watchdog=guard_runtime_watchdog_timeout_ms();
-        if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
+        if(guard_event.type==GUARD_EVENT_REQUIRED_CALIBRATION_MISSING) {
+            release_all_actors(now);
+            cycle_runtime_hold(now);
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|CALIBRATION|action=paused|required=%s|reason=%s|resume=after-calibration|cycle=%u\n",
+                   profile,guard_event.reason,(unsigned)cycle_runtime_count());
+        } else if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
             release_all_actors(now);
             cycle_runtime_hold(now);
             buzzer_watchdog_alarm_start(now);
