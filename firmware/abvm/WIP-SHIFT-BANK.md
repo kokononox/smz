@@ -28,3 +28,14 @@ This does not cover startup with unknown scene, optional/interrupt profiles,
 missing LDR calibration or ambiguous scenes; it does not establish that
 calibration can be safely performed on hardware while paused. Firmware build,
 physical tests, and end-to-end bank/switch handoff remain outstanding.
+
+Manual triple-photocell calibration WIP: a dual-BH button capture now takes
+three LDR medians when the triple Guard is enabled and writes the three LDR
+centers/tolerances for the selected profile in the active store bank. The live
+Guard receives all three calibrated channels. Existing per-channel tolerances
+are retained. An incomplete LDR capture does not overwrite the prior LDR
+centers. BH and LDR writes are separate transactions: a BH write can succeed
+before an LDR capture or write fails; check the CAL event/error and do not treat
+it as an atomic five-sensor calibration. This does not implement the pending
+photocell-calibration startup pause/alarm or complete shift handoff. Host-only
+coverage is not a Pico build, physical sensor test, or power-loss validation.
