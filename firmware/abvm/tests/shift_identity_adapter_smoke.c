@@ -39,6 +39,9 @@ bool tud_hid_keyboard_report(uint8_t id,uint8_t modifiers,const uint8_t keys[6])
 static bool arm_uart_mouse_busy(void){return false;}
 static bool guard_runtime_running(void){return true;}
 static bool guard_runtime_pause(void){guard_paused=true;return true;}
+static bool guard_runtime_paused(void){return guard_paused;}
+static bool guard_runtime_triple_photocell_enabled(void){return false;}
+static bool guard_runtime_resume(void){guard_paused=false;return true;}
 static void cycle_runtime_hold(uint32_t now){(void)now;cycle_held=true;}
 static bool cycle_runtime_held(void){return cycle_held;}
 static void cycle_runtime_continue(uint32_t now){(void)now;cycle_held=false;}

@@ -15,7 +15,7 @@
 #include "guard_runtime.h"
 #include "calibration_runtime.h"
 #include "calibration_store.h"
-#include "calibration_bank_candidate.h"
+#include "calibration_bank_install.h"
 #include "buzzer.h"
 #include "cycle_runtime.h"
 #include "game_buff_runtime.h"
@@ -169,6 +169,7 @@ static uint32_t game_fishing_elapsed, game_age_at, buff_status_at, buff_generati
 #define SHIFT_KEY_LANE 252u
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+static bool shift_bank_ready,shift_bank_deferred;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static bool shift_guard_bank_pending;
 static bool cycle_window_waiting;
@@ -178,6 +179,15 @@ static bool cycle_window_boot_block_logged;
 static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
+
+/* Until the debounced selector and installed bank agree, do not accept a
+ * calibration write. A transient contact is not a valid bank identity. */
+static bool shift_calibration_bank_safe(void) {
+    if (!guard_runtime_triple_photocell_enabled()) return true;
+    ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+    return shift_bank_ready && physical!=SHIFT_GLOBAL &&
+           physical==calibration_store_selected_shift();
+}
 
 typedef enum WakePhase { WAKE_PHASE_IDLE=0, WAKE_PHASE_PULSE, WAKE_PHASE_RESUME, WAKE_PHASE_SETTLE, WAKE_PHASE_DISMISS } WakePhase;
 typedef enum WakeRecoveryPhase { WAKE_RECOVERY_IDLE=0, WAKE_RECOVERY_PULSE, WAKE_RECOVERY_WAIT } WakeRecoveryPhase;
@@ -619,6 +629,7 @@ static bool parse_sync_uint(char **cursor,char delimiter,uint32_t *value){
     *value=(uint32_t)n;*cursor=delimiter?end+1:end;return true;
 }
 static void set_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t low[9],high[9],center[9],tolerance;
     if(guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED||calibration_runtime_active()){
         printf("ERR|BUSY|CALSYNC\n");return;
@@ -706,6 +717,7 @@ static bool parse_dual_sync_int(char **cursor,char delimiter,int32_t minimum,
     *value=(int32_t)n;*cursor=delimiter?end+1:end;return true;
 }
 static void set_dual_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t means[9],mean_tolerances[9],difference_tolerances[9];
     uint16_t photocell_tolerances[9];
     int32_t differences[9];
@@ -840,6 +852,7 @@ static void print_triple_light_sync_profile(char *p){
         (unsigned)centers[2],(unsigned)tolerances[2],calibrated[2]?1u:0u);
 }
 static void set_triple_light_sync(char *p){
+    if(!shift_calibration_bank_safe()){printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");return;}
     uint32_t profile_id,mean,mean_tolerance,difference_tolerance;
     uint32_t centers[3],tolerances[3],calibrated[3];
     int32_t difference;
@@ -976,11 +989,7 @@ static bool install_selected_guard_bank(void) {
        guard_runtime_running()||guard_runtime_paused())return false;
     ShiftKind selected=calibration_store_selected_shift();
     if(selected!=SHIFT_DAY&&selected!=SHIFT_NIGHT)return false;
-    CalibrationPartialBankCandidate candidate;
-    if(calibration_bank_candidate_partial_preview(&candidate)!=CAL_CANDIDATE_OK||
-       candidate.bank.shift!=selected||
-       calibration_store_selected_shift()!=selected)return false;
-    return guard_runtime_replace_bank_calibration(&candidate.bank.calibration);
+    return calibration_bank_install_selected(selected);
 }
 static ShiftKind pending_handoff_target(void) {
     ShiftKind origin=calibration_store_handoff_wait_origin();
@@ -988,6 +997,7 @@ static ShiftKind pending_handoff_target(void) {
     if(origin==SHIFT_NIGHT)return SHIFT_DAY;
     return SHIFT_GLOBAL;
 }
+static void service_cycle_events(void);
 static void start_control(uint32_t now,bool physical_start) {
     if(cycle_window_waiting) {
         printf("ERR|CYCLE|START|reason=waiting-for-shift-window\n");
@@ -1046,6 +1056,16 @@ static void start_control(uint32_t now,bool physical_start) {
     if(!calibration_store_shift_clear()){printf("ERR|SHIFT|nvm-reset\n");return;}
 
     if (calibration_runtime_active()) { printf("ERR|GUARD|CALIBRATING\n"); return; }
+    if (guard_runtime_available() && guard_runtime_triple_photocell_enabled()) {
+        ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+        if (!shift_bank_ready || physical == SHIFT_GLOBAL ||
+            physical != calibration_store_selected_shift() ||
+            !install_selected_guard_bank()) {
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|BANK|action=start-blocked\n");
+            return;
+        }
+    }
     if (!arm_uart_mouse_ready()) {
         printf("ERR|GUARD|ARM|ready=0|version=%s|detail=%s\n", arm_uart_mouse_version(), arm_uart_mouse_fault());
         return;
@@ -1122,6 +1142,13 @@ static void toggle_pause(uint32_t now) {
                 printf("CONTROL|resume-blocked|reason=bh1750-range-recovery-in-progress\n");
                 return;
             }
+            uint8_t missing=guard_runtime_missing_calibration_profile();
+            if(missing&&(calibration_runtime_active()||
+                         !guard_runtime_profile_pair_calibrated(missing))) {
+                printf("CONTROL|resume-blocked|reason=required-calibration-missing|profile=%s\n",
+                       guard_runtime_profile_name(missing));
+                return;
+            }
             bool watchdog=guard_runtime_watchdog_tripped();
             bool photocell=guard_runtime_photocell_tripped();
             if(photocell&&!guard_runtime_photocells_recovered()) {
@@ -1134,7 +1161,7 @@ static void toggle_pause(uint32_t now) {
             bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
             if (guard_runtime_resume() && vm_ok) {
                 cycle_runtime_continue(now);
-                if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+                if(watchdog||photocell||missing)buzzer_watchdog_alarm_stop();
                 printf("CONTROL|resume|guard=on|watchdog=%s|photocell=%s|stage=%u|expected=%s|cycle=%u\n",
                        watchdog?"acknowledged":"off",
                        photocell?"recovered":"off",guard_runtime_stage(),
@@ -1192,9 +1219,17 @@ static void service_buttons(uint32_t now) {
     }
     bool running=guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED;
     if(blue==BUTTON_DOWN&&running){stop_control(now);start_button.consumed=true;}
-    else if(blue==BUTTON_LONG&&!running){calibration_runtime_blue_long(now);start_button.consumed=true;}
+    else if(blue==BUTTON_LONG&&!running){
+        if(shift_calibration_bank_safe())calibration_runtime_blue_long(now);
+        else printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");
+        start_button.consumed=true;
+    }
     else if(blue==BUTTON_SHORT&&!running)start_control(now,true);
-    if(yellow==BUTTON_LONG&&!running){calibration_runtime_yellow_long(now);pause_button.consumed=true;}
+    if(yellow==BUTTON_LONG&&!running){
+        if(shift_calibration_bank_safe())calibration_runtime_yellow_long(now);
+        else printf("ERR|SHIFT|bank-unstable|action=calibration-blocked\n");
+        pause_button.consumed=true;
+    }
     else if(yellow==BUTTON_SHORT)toggle_pause(now);
 }
 
@@ -1782,6 +1817,13 @@ static void execute_command(char *line, uint32_t now) {
             printf("ERR|SHIFT|mode-interlock|action=close-console-and-press-resume\n");
             return;
         }
+        uint8_t missing=guard_runtime_missing_calibration_profile();
+        if(missing&&(calibration_runtime_active()||
+                         !guard_runtime_profile_pair_calibrated(missing))) {
+            printf("ERR|GUARD|CALIBRATION|action=resume-blocked|profile=%s\n",
+                   guard_runtime_profile_name(missing));
+            return;
+        }
         bool photocell=guard_runtime_photocell_tripped();
         if(guard_runtime_light_range_recovery_pending()) {
             printf("ERR|GUARD|LIGHT-RANGE|action=resume-blocked|reason=recovery-in-progress\n");
@@ -1798,7 +1840,7 @@ static void execute_command(char *line, uint32_t now) {
         bool vm_ok = vm.status != ABVM_STATUS_PAUSED || abvm_resume(&vm, now);
         bool guard_ok = !guard_runtime_running() || guard_runtime_resume();
         if (vm_ok && guard_ok) {
-            if(watchdog||photocell)buzzer_watchdog_alarm_stop();
+            if(watchdog||photocell||missing)buzzer_watchdog_alarm_stop();
             printf("CONTROL|resume|guard=%u|watchdog=%s|photocell=%s\n",
                    guard_runtime_running(),watchdog?"acknowledged":"off",
                    photocell?"recovered":"off");
@@ -1962,7 +2004,13 @@ static void service_light(uint32_t now) {
             guard_runtime_expected_profile());
         uint32_t elapsed=guard_runtime_stage_elapsed(now);
         uint32_t watchdog=guard_runtime_watchdog_timeout_ms();
-        if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
+        if(guard_event.type==GUARD_EVENT_REQUIRED_CALIBRATION_MISSING) {
+            release_all_actors(now);
+            cycle_runtime_hold(now);
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|CALIBRATION|action=paused|required=%s|reason=%s|resume=after-calibration|cycle=%u\n",
+                   profile,guard_event.reason,(unsigned)cycle_runtime_count());
+        } else if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
             release_all_actors(now);
             cycle_runtime_hold(now);
             buzzer_watchdog_alarm_start(now);
@@ -1981,7 +2029,7 @@ static void service_light(uint32_t now) {
         } else if(guard_event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY) {
             if(!strcmp(guard_event.reason,
                        "bh1750-range-recovered-auto-resume")) {
-                bool guard_ok=guard_runtime_resume();
+                bool guard_ok=!shift_mode_interlock_latched&&guard_runtime_resume();
                 bool vm_ok=guard_ok&&
                     (vm.status!=ABVM_STATUS_PAUSED||abvm_resume(&vm,now));
                 if(guard_ok&&vm_ok) {
@@ -2461,37 +2509,64 @@ static void service_cycle(uint32_t now) {
 }
 static void service_physical_shift_mode(uint32_t now) {
     bool switch_closed=gpio_get(SHIFT_MODE_SELECTOR_PIN)==0u;
-    if(shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now)) {
+    bool changed=shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now);
+    /* Act on the first observed unstable sample, not after 50 ms of debounce:
+     * prevent a completed capture or macro from using a potentially wrong bank. */
+    if (guard_runtime_triple_photocell_enabled() &&
+        shift_mode_runtime_current(&physical_shift_mode)==SHIFT_GLOBAL) {
+        if (calibration_runtime_active()) {
+            calibration_runtime_cancel();
+            printf("ERR|SHIFT|bank-unstable|action=calibration-cancelled\n");
+        }
+        if (physical_shift_mode.stable && !shift_mode_interlock_latched &&
+            (guard_runtime_running() || vm.status==ABVM_STATUS_RUNNING ||
+             vm.status==ABVM_STATUS_PAUSED)) {
+            shift_bank_ready=false;
+            shift_bank_deferred=true;
+            shift_guard_bank_pending=true;
+            shift_mode_interlock_latched=true;
+            fail_shift_check(now,"physical-bank-unstable");
+        }
+    }
+    bool idle=!guard_runtime_running()&&vm.status!=ABVM_STATUS_RUNNING&&
+              vm.status!=ABVM_STATUS_PAUSED;
+    if(changed||(shift_bank_deferred&&idle)) {
         ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
-        bool selected=calibration_store_select_shift(mode);
+        if(mode==SHIFT_GLOBAL)return;
+        if (guard_runtime_triple_photocell_enabled() &&
+            (guard_runtime_running() || vm.status==ABVM_STATUS_RUNNING ||
+             vm.status==ABVM_STATUS_PAUSED)) {
+            if (mode != calibration_store_selected_shift()) {
+                shift_bank_ready=false;
+                shift_bank_deferred=true;
+                shift_guard_bank_pending=true;
+                shift_mode_interlock_latched=true;
+                printf("ERR|SHIFT|bank-change|action=paused\n");
+                fail_shift_check(now,"physical-bank-change-active");
+            }
+            return;
+        }
+        if (calibration_runtime_active()) calibration_runtime_cancel();
+        shift_bank_deferred=false;
+        shift_bank_ready=false;
+        if (!calibration_store_select_shift(mode)) return;
+        if (guard_runtime_triple_photocell_enabled() &&
+            !calibration_bank_install_selected(mode)) {
+            printf("ERR|SHIFT|bank-install|action=blocked\n");
+            return;
+        }
+        shift_bank_ready=true;
+        shift_guard_bank_pending=false;
         abvm_set_macro_bank(&vm,mode==SHIFT_NIGHT
             ?ABVM_MACRO_BANK_NIGHT:ABVM_MACRO_BANK_DAY);
         printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
                mode==SHIFT_NIGHT?"night":"day");
-        if(!selected||!install_selected_guard_bank()) {
-            shift_guard_bank_pending=true;
-            printf("EVT|SHIFT|guard-bank|state=pending|mode=%s\n",
-                   mode==SHIFT_NIGHT?"night":"day");
-        } else {
-            shift_guard_bank_pending=false;
-            printf("EVT|SHIFT|guard-bank|state=installed|mode=%s\n",
-                   mode==SHIFT_NIGHT?"night":"day");
-        }
-        if(shift_guard_bank_pending&&
-           (vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED||
-            guard_runtime_running()||guard_runtime_paused())) {
-            shift_mode_interlock_latched=true;
-            fail_shift_check(now,"guard-bank-change-active");
-            return;
-        }
-        if(vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
+        if(!guard_runtime_triple_photocell_enabled() &&
+           vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
            shift_identity.phase==SHIFT_OK&&shift_identity.schedule_enabled) {
             ShiftKind expected=shift_identity_expected(&shift_identity);
             if(expected!=SHIFT_GLOBAL&&mode!=expected) {
                 shift_mode_interlock_latched=true;
-                printf("ERR|SHIFT|mode-mismatch|expected=%s|physical=%s|phase=active\n",
-                       expected==SHIFT_DAY?"day":"night",
-                       mode==SHIFT_DAY?"day":"night");
                 fail_shift_check(now,"physical-mode-mismatch-active");
             }
         }
@@ -2510,13 +2585,16 @@ static bool begin_physical_shift_recheck(uint32_t now) {
     }
     ShiftKind expected=shift_identity_expected(&shift_identity);
     ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
-    if(expected==SHIFT_GLOBAL||physical!=expected) {
+    if(expected==SHIFT_GLOBAL||physical!=expected||
+       (guard_runtime_triple_photocell_enabled() &&
+        physical!=calibration_store_selected_shift())) {
         printf("ERR|SHIFT|mode-recheck|reason=mode-mismatch|expected=%s|physical=%s\n",
                expected==SHIFT_DAY?"day":expected==SHIFT_NIGHT?"night":"none",
                physical==SHIFT_DAY?"day":physical==SHIFT_NIGHT?"night":"unstable");
         buzzer_watchdog_alarm_start(now);
         return false;
     }
+    shift_bank_ready=true;
     shift_recheck_only=true;
     shift_checkpoint=true;
     shift_key_inflight=false;
@@ -2532,7 +2610,8 @@ static void fail_shift_check(uint32_t now,const char *reason) {
     release_all_actors(now);
     shift_identity_cancel(&shift_identity);shift_failure_paused=true;hid_keyboard_set_shift(0u);
     (void)abvm_pause(&vm,now);
-    if(guard_runtime_running()&&!shift_mode_interlock_latched)
+    if(guard_runtime_running()&&!guard_runtime_paused()&&
+       (!shift_mode_interlock_latched||guard_runtime_triple_photocell_enabled()))
         (void)guard_runtime_pause();
     if(shift_mode_interlock_latched&&!cycle_runtime_held())
         shift_interlock_cycle_held=true;
@@ -2662,7 +2741,13 @@ static void service_shift_check(uint32_t now) {
                     fail_shift_check(now,"physical-mode-changed-during-recheck");
                     return;
                 }
+                bool guard_was_paused=guard_runtime_running()&&guard_runtime_paused();
+                if(guard_was_paused&&!guard_runtime_resume()) {
+                    fail_shift_check(now,"mode-recheck-guard-resume");
+                    return;
+                }
                 if(!abvm_resume(&vm,now)) {
+                    if(guard_was_paused)(void)guard_runtime_pause();
                     fail_shift_check(now,"mode-recheck-resume");
                     return;
                 }
@@ -3851,10 +3936,10 @@ int main(void) {
     while (true) {
         uint32_t now=now_ms();
         tud_task();
+        service_physical_shift_mode(now);
         service_cdc(now);
         service_status_led(now);
         service_buttons(now);
-        service_physical_shift_mode(now);
         if(mirror_receiver_active()||mirror_receiver_cleanup_pending()) {
             uint8_t completed_lane=0u;
             (void)hid_keyboard_service(now,&completed_lane);

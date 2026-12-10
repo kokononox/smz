@@ -53,6 +53,7 @@ bool light_sensor_latest_pair(LightSensorSnapshot *snapshot, uint32_t now);
 bool light_sensor_calibration_start(uint32_t duration_ms, uint32_t now);
 bool light_sensor_pair_calibration_start(uint32_t duration_ms, uint32_t now);
 bool light_sensor_calibration_take(LightCalibrationResult *result);
+void light_sensor_calibration_cancel(void);
 bool light_sensor_watch_active(void);
 bool light_sensor_calibration_active(void);
 bool light_sensor_take_fault(void);

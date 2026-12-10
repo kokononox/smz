@@ -20,6 +20,7 @@ typedef struct FinishDecision {
  ShiftKind expected;
  const char *reason;
 } FinishDecision;
+static bool shift_bank_ready,shift_bank_deferred;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static bool shift_guard_bank_pending;
 static bool cycle_window_waiting;
@@ -35,7 +36,6 @@ static ShiftKind selected_calibration_shift=SHIFT_GLOBAL;
 static bool handoff_wait_pending;
 static bool calibration_store_handoff_wait_pending(void){return handoff_wait_pending;}
 static ShiftKind calibration_store_handoff_wait_origin(void){return SHIFT_GLOBAL;}
-static bool install_selected_guard_bank(void){return true;}
 static void fail_shift_check(uint32_t now,const char *reason);
 /* HANDOFF_TARGET_HELPER */
 /* FINISH_WAIT_POLICY */
@@ -60,8 +60,14 @@ bool tud_hid_keyboard_report(uint8_t id,uint8_t mods,const uint8_t keys[6]){
  (void)id;if(keys[0]&&!(mods&KEYBOARD_MODIFIER_LEFTGUI))++typed;return true;
 }
 static bool arm_uart_mouse_busy(void){return false;}
+static bool guard_runtime_triple_photocell_enabled(void){return false;}
+static ShiftKind calibration_store_selected_shift(void){return selected_calibration_shift;}
+static bool calibration_runtime_active(void){return false;}
+static void calibration_runtime_cancel(void){}
+static bool calibration_bank_install_selected(ShiftKind shift){(void)shift;return true;}
 static bool guard_runtime_running(void){return guard_on;}
 static bool guard_runtime_paused(void){return guard_paused;}
+static bool guard_runtime_resume(void){if(!guard_on||!guard_paused)return false;guard_paused=false;return true;}
 static bool guard_runtime_pause(void){if(!guard_on||guard_paused)return false;guard_paused=true;return true;}
 static void guard_runtime_stop(void){guard_on=false;guard_paused=false;}
 static void cycle_runtime_hold(uint32_t now){(void)now;cycle_held=true;}
