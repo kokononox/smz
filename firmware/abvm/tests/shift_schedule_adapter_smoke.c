@@ -15,6 +15,7 @@ typedef struct BuzzerTone {uint16_t hz,duration,gap;} BuzzerTone;
 static AbvmVm vm;
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+static bool shift_bank_ready,shift_bank_deferred;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static uint8_t shift_lane;
@@ -36,7 +37,14 @@ bool tud_hid_keyboard_report(uint8_t id,uint8_t mods,const uint8_t keys[6]){
  (void)id;if(keys[0]&&!(mods&KEYBOARD_MODIFIER_LEFTGUI))++typed;return true;
 }
 static bool arm_uart_mouse_busy(void){return false;}
+static bool guard_runtime_triple_photocell_enabled(void){return false;}
+static ShiftKind calibration_store_selected_shift(void){return selected_calibration_shift;}
+static bool calibration_runtime_active(void){return false;}
+static void calibration_runtime_cancel(void){}
+static bool calibration_bank_install_selected(ShiftKind shift){(void)shift;return true;}
 static bool guard_runtime_running(void){return guard_on;}
+static bool guard_runtime_paused(void){return guard_paused;}
+static bool guard_runtime_resume(void){if(!guard_on||!guard_paused)return false;guard_paused=false;return true;}
 static bool guard_runtime_pause(void){if(!guard_on||guard_paused)return false;guard_paused=true;return true;}
 static void guard_runtime_stop(void){guard_on=false;guard_paused=false;}
 static void cycle_runtime_hold(uint32_t now){(void)now;cycle_held=true;}

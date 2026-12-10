@@ -281,6 +281,7 @@ class DualGuardFormatTest(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 f"-I{root}", f"-I{ROOT / 'firmware/abvm/include'}", f"-I{ROOT / 'firmware/abvm/pico'}",
                 str(ROOT / "firmware/abvm/tests/calibration_bank_preview_smoke.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_install.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_bank_preview.c"),
                 str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
@@ -326,9 +327,7 @@ class DualGuardFormatTest(unittest.TestCase):
                 str(ROOT / "firmware/abvm/src/abvm_vm.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary), str(program)], check=True)
 
-    def test_characterize_shift_bank_guard_mismatch(self):
-        # Current defect, not a safety acceptance test. Replace these assertions
-        # when transactional application and empty-bank semantics are fixed.
+    def test_selector_applies_shift_bank_to_guard(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             (root / "hardware").mkdir(); (root / "pico").mkdir()
@@ -360,6 +359,9 @@ class DualGuardFormatTest(unittest.TestCase):
                 str(cfile), str(ROOT / "firmware/abvm/src/abvm_vm.c"),
                 str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
                 str(ROOT / "firmware/abvm/pico/calibration_store.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_candidate.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_preview.c"),
+                str(ROOT / "firmware/abvm/pico/calibration_bank_install.c"),
                 str(ROOT / "firmware/abvm/pico/shift_mode_runtime.c"),
                 str(ROOT / "firmware/abvm/pico/shift_identity_runtime.c"), "-o", str(binary)], check=True)
             subprocess.run([str(binary), str(program)], check=True)

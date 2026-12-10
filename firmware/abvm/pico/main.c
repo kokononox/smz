@@ -15,6 +15,7 @@
 #include "guard_runtime.h"
 #include "calibration_runtime.h"
 #include "calibration_store.h"
+#include "calibration_bank_install.h"
 #include "buzzer.h"
 #include "cycle_runtime.h"
 #include "game_buff_runtime.h"
@@ -168,6 +169,7 @@ static uint32_t game_fishing_elapsed, game_age_at, buff_status_at, buff_generati
 #define SHIFT_KEY_LANE 252u
 static ShiftIdentityRuntime shift_identity;
 static ShiftModeRuntime physical_shift_mode;
+static bool shift_bank_ready,shift_bank_deferred;
 static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_started,shift_failure_paused;
 static bool shift_mode_interlock_latched,shift_recheck_only,shift_interlock_cycle_held;
 static uint8_t shift_lane;
@@ -966,6 +968,16 @@ static void start_control(uint32_t now) {
     if(!calibration_store_shift_clear()){printf("ERR|SHIFT|nvm-reset\n");return;}
 
     if (calibration_runtime_active()) { printf("ERR|GUARD|CALIBRATING\n"); return; }
+    if (guard_runtime_available() && guard_runtime_triple_photocell_enabled()) {
+        ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+        if (!shift_bank_ready || physical == SHIFT_GLOBAL ||
+            physical != calibration_store_selected_shift() ||
+            !calibration_bank_install_selected(physical)) {
+            buzzer_watchdog_alarm_start(now);
+            printf("ERR|GUARD|BANK|action=start-blocked\n");
+            return;
+        }
+    }
     if (!arm_uart_mouse_ready()) {
         printf("ERR|GUARD|ARM|ready=0|version=%s|detail=%s\n", arm_uart_mouse_version(), arm_uart_mouse_fault());
         return;
@@ -1889,7 +1901,7 @@ static void service_light(uint32_t now) {
         } else if(guard_event.type==GUARD_EVENT_LIGHT_RANGE_RECOVERY) {
             if(!strcmp(guard_event.reason,
                        "bh1750-range-recovered-auto-resume")) {
-                bool guard_ok=guard_runtime_resume();
+                bool guard_ok=!shift_mode_interlock_latched&&guard_runtime_resume();
                 bool vm_ok=guard_ok&&
                     (vm.status!=ABVM_STATUS_PAUSED||abvm_resume(&vm,now));
                 if(guard_ok&&vm_ok) {
@@ -2295,21 +2307,44 @@ static void service_cycle(uint32_t now) {
 }
 static void service_physical_shift_mode(uint32_t now) {
     bool switch_closed=gpio_get(SHIFT_MODE_SELECTOR_PIN)==0u;
-    if(shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now)) {
+    bool changed=shift_mode_runtime_sample(&physical_shift_mode,switch_closed,now);
+    bool idle=!guard_runtime_running()&&vm.status!=ABVM_STATUS_RUNNING&&
+              vm.status!=ABVM_STATUS_PAUSED;
+    if(changed||(shift_bank_deferred&&idle)) {
         ShiftKind mode=shift_mode_runtime_current(&physical_shift_mode);
-        (void)calibration_store_select_shift(mode);
+        if(mode==SHIFT_GLOBAL)return;
+        if (guard_runtime_triple_photocell_enabled() &&
+            (guard_runtime_running() || vm.status==ABVM_STATUS_RUNNING ||
+             vm.status==ABVM_STATUS_PAUSED)) {
+            if (mode != calibration_store_selected_shift()) {
+                shift_bank_ready=false;
+                shift_bank_deferred=true;
+                shift_mode_interlock_latched=true;
+                printf("ERR|SHIFT|bank-change|action=paused\n");
+                fail_shift_check(now,"physical-bank-change-active");
+            }
+            return;
+        }
+        if (calibration_runtime_active()) calibration_runtime_cancel();
+        shift_bank_deferred=false;
+        shift_bank_ready=false;
+        if (!calibration_store_select_shift(mode)) return;
+        if (guard_runtime_triple_photocell_enabled() &&
+            !calibration_bank_install_selected(mode)) {
+            printf("ERR|SHIFT|bank-install|action=blocked\n");
+            return;
+        }
+        shift_bank_ready=true;
         abvm_set_macro_bank(&vm,mode==SHIFT_NIGHT
             ?ABVM_MACRO_BANK_NIGHT:ABVM_MACRO_BANK_DAY);
         printf("EVT|SHIFT|physical-mode|mode=%s|source=GP0\n",
                mode==SHIFT_NIGHT?"night":"day");
-        if(vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
+        if(!guard_runtime_triple_photocell_enabled() &&
+           vm.status==ABVM_STATUS_RUNNING&&!shift_checkpoint&&
            shift_identity.phase==SHIFT_OK&&shift_identity.schedule_enabled) {
             ShiftKind expected=shift_identity_expected(&shift_identity);
             if(expected!=SHIFT_GLOBAL&&mode!=expected) {
                 shift_mode_interlock_latched=true;
-                printf("ERR|SHIFT|mode-mismatch|expected=%s|physical=%s|phase=active\n",
-                       expected==SHIFT_DAY?"day":"night",
-                       mode==SHIFT_DAY?"day":"night");
                 fail_shift_check(now,"physical-mode-mismatch-active");
             }
         }
@@ -2323,13 +2358,16 @@ static bool begin_physical_shift_recheck(uint32_t now) {
     }
     ShiftKind expected=shift_identity_expected(&shift_identity);
     ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
-    if(expected==SHIFT_GLOBAL||physical!=expected) {
+    if(expected==SHIFT_GLOBAL||physical!=expected||
+       (guard_runtime_triple_photocell_enabled() &&
+        physical!=calibration_store_selected_shift())) {
         printf("ERR|SHIFT|mode-recheck|reason=mode-mismatch|expected=%s|physical=%s\n",
                expected==SHIFT_DAY?"day":expected==SHIFT_NIGHT?"night":"none",
                physical==SHIFT_DAY?"day":physical==SHIFT_NIGHT?"night":"unstable");
         buzzer_watchdog_alarm_start(now);
         return false;
     }
+    shift_bank_ready=true;
     shift_recheck_only=true;
     shift_checkpoint=true;
     shift_key_inflight=false;
@@ -2345,7 +2383,8 @@ static void fail_shift_check(uint32_t now,const char *reason) {
     release_all_actors(now);
     shift_identity_cancel(&shift_identity);shift_failure_paused=true;hid_keyboard_set_shift(0u);
     (void)abvm_pause(&vm,now);
-    if(guard_runtime_running()&&!shift_mode_interlock_latched)
+    if(guard_runtime_running()&&!guard_runtime_paused()&&
+       (!shift_mode_interlock_latched||guard_runtime_triple_photocell_enabled()))
         (void)guard_runtime_pause();
     if(shift_mode_interlock_latched&&!cycle_runtime_held())
         shift_interlock_cycle_held=true;
@@ -2465,7 +2504,13 @@ static void service_shift_check(uint32_t now) {
                     fail_shift_check(now,"physical-mode-changed-during-recheck");
                     return;
                 }
+                bool guard_was_paused=guard_runtime_running()&&guard_runtime_paused();
+                if(guard_was_paused&&!guard_runtime_resume()) {
+                    fail_shift_check(now,"mode-recheck-guard-resume");
+                    return;
+                }
                 if(!abvm_resume(&vm,now)) {
+                    if(guard_was_paused)(void)guard_runtime_pause();
                     fail_shift_check(now,"mode-recheck-resume");
                     return;
                 }
@@ -2666,7 +2711,12 @@ static void service_vm(uint32_t now) {
             if(cycle_runtime_route_complete(event.route_id,now)) {
                 printf("EVT|CYCLE|startup-complete|next=login-or-dc|desktop=skip|cycle=%u\n",
                        cycle_runtime_count());
-                if(!guard_runtime_start_after_restart(now)) {
+                ShiftKind physical=shift_mode_runtime_current(&physical_shift_mode);
+                bool bank_ok=!guard_runtime_triple_photocell_enabled() ||
+                    (shift_bank_ready && physical!=SHIFT_GLOBAL &&
+                     physical==calibration_store_selected_shift() &&
+                     calibration_bank_install_selected(physical));
+                if(!bank_ok || !guard_runtime_start_after_restart(now)) {
                     uint8_t bad_channel=0u;
                     uint16_t bad_adc=0u;
                     if(!guard_runtime_photocells_ready(
@@ -3604,10 +3654,10 @@ int main(void) {
     while (true) {
         uint32_t now=now_ms();
         tud_task();
+        service_physical_shift_mode(now);
         service_cdc(now);
         service_status_led(now);
         service_buttons(now);
-        service_physical_shift_mode(now);
         if(mirror_receiver_active()||mirror_receiver_cleanup_pending()) {
             uint8_t completed_lane=0u;
             (void)hid_keyboard_service(now,&completed_lane);
