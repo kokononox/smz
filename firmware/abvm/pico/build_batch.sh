@@ -25,10 +25,18 @@ for i,profile in enumerate(profiles,1):
         json.dumps(cfg, indent=2, sort_keys=True)+"\n")
 PY
 count=0
+alpha_mode="${ABVM_ALPHA_MODE:-OFF}"
+uf2_name="ams_abvm_pico.uf2"
+alpha_args=()
+if [[ "$alpha_mode" == "ON" || "$alpha_mode" == "1" || "$alpha_mode" == "TRUE" ]]; then
+  alpha_args+=(-DABVM_ALPHA_MODE=ON)
+  uf2_name="ams_abvm_pico_alpha.uf2"
+fi
 for config in "$CONFIGS"/*.json; do
   name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["target_board"])' "$config")"
   args=(-S "$ROOT" -B "$BUILD" -G Ninja -DPICO_BOARD=pico
         -DABVM_PROGRAM="$PROGRAM" -DABVM_FIRMWARE_CONFIG="$config")
+  if [[ ${#alpha_args[@]} -gt 0 ]]; then args+=("${alpha_args[@]}"); fi
   [[ -z "$PICO1_ROOT" ]] || args+=(-DPICO1_ROOT="$PICO1_ROOT")
   cmake "${args[@]}"
   # Every identity owns a different generated USB header. Force only generated
@@ -39,7 +47,7 @@ for config in "$CONFIGS"/*.json; do
         "$BUILD/pico1/build-manifest.json"
   cmake --build "$BUILD" --parallel
   mkdir -p "$OUTPUT_DIR/$name"
-  cp "$BUILD/ams_abvm_pico.uf2" "$OUTPUT_DIR/$name/$name.uf2"
+  cp "$BUILD/$uf2_name" "$OUTPUT_DIR/$name/$name.uf2"
   cp "$BUILD/pico1/"{build-config.json,build-manifest.json,abvm-firmware-manifest.json} "$OUTPUT_DIR/$name/"
   (cd "$OUTPUT_DIR/$name" && sha256sum "$name.uf2" build-config.json build-manifest.json abvm-firmware-manifest.json > SHA256SUMS.txt)
   count=$((count + 1))
