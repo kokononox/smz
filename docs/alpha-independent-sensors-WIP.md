@@ -2,8 +2,8 @@
 
 This branch is **not a firmware release**. The Alpha-only classifier and
 recovery are now wired into Guard and physical calibration; the work remains
-experimental until the full Pico build, Studio contract review, and hardware
-checks pass. Do not flash or deploy this branch.
+experimental until the Studio contract review and hardware checks pass. Do not
+flash or deploy this branch.
 
 ## Implemented on this branch
 
@@ -30,42 +30,18 @@ checks pass. Do not flash or deploy this branch.
   absence then requires recalibration, never inferred tolerances from the old
   ellipse.
 
-## Host tests run locally
+## Verification
 
-```sh
-cc -std=c11 -Wall -Wextra -Werror -Ifirmware/abvm/pico \
-  firmware/abvm/tests/alpha_independent_sensor_smoke.c -o /tmp/alpha-independent
-/tmp/alpha-independent
-
-cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
-  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
-  firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
-  firmware/abvm/pico/calibration_runtime.c -o /tmp/alpha-calibration
-/tmp/alpha-calibration
-
-cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
-  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
-  firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c \
-  firmware/abvm/pico/guard_runtime.c -o /tmp/alpha-guard
-/tmp/alpha-guard
-
-cc -std=c11 -Wall -Wextra -Werror \
-  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
-  firmware/abvm/tests/light_calibration_runtime_smoke.c \
-  firmware/abvm/pico/calibration_runtime.c -o /tmp/legacy-calibration
-/tmp/legacy-calibration
-```
-
-An Alpha-only GitHub Actions workflow now runs these host contracts before
-building the Pico target. That workflow and a full Pico build have not yet been
-verified on CI in this update; no board has been tested.
+The host-side Alpha and legacy calibration contracts passed locally and in the
+branch workflow. The pinned Pico SDK/toolchain workflow also completed a full
+Alpha-mode firmware build successfully on commit
+`8ab81203224f973a7d5241964b149c83cb740601` ([CI run](https://github.com/kokononox/smz/actions/runs/48991292286)).
+This is a WIP build only; no board has been tested.
 
 ## Still required before release
 
 - Review and update the Studio calibration/event contract for Alpha's independent
   centers and tolerances; verify the serial UI displays the recalibration block.
-- Run the new branch workflow and a full Alpha-mode Pico build with the pinned
-  SDK/toolchain. Do not publish the resulting WIP image as an installable release.
 - Add flash-extension power-cut/corruption tests and verify behavior on hardware,
   including recovery persistence after Guard stops and reset after stale samples.
 - Keep Alpha disabled by default. Never migrate legacy paired-ellipse tolerances
