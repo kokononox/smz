@@ -105,6 +105,23 @@ int main(int argc,char **argv){
                     CYCLE_ACTION_EXPIRE,"deadline resumes after hold"))return 1;
     cycle_runtime_manual_stop();
 
+    /* Unknown identity while running is not a reboot: the recovery must keep
+     * the full Startup settle and the durable marker, and must reach the
+     * physical-start gate instead of starting the next round. */
+    if(!require(cycle_runtime_manual_start(8000u),"start held recovery")||
+       !require(!cycle_runtime_handoff_recheck_held(8001u),"unheld recovery denied"))return 1;
+    cycle_runtime_hold(8001u);handoff_wait_marker=true;
+    if(!require(cycle_runtime_handoff_recheck_held(8002u),"held handoff recheck")||
+       !require(!cycle_runtime_skip_startup_settle(),"not a power cut")||
+       !require(handoff_wait_marker,"marker retained")||
+       !require(cycle_runtime_service(8100u,true,ARM_HOST_USB_UP,true)==CYCLE_ACTION_NONE,"wait usb stable")||
+       !require(cycle_runtime_service(10100u,true,ARM_HOST_USB_UP,true)==CYCLE_ACTION_START_STARTUP,"startup recheck") )return 1;
+    cycle_runtime_begin_startup();drain();
+    if(!require(!cycle_runtime_route_complete(cycle_runtime_startup_route(),10101u),"must not start next round")||
+       !require(cycle_runtime_handoff_ready(),"physical start required after recheck")||
+       !require(handoff_wait_marker,"marker survives startup"))return 1;
+    cycle_runtime_manual_stop();drain();
+
     marker_armed=true;marker_count=1u;
     if(!require(cycle_runtime_init(&vm,0u),"boot descriptor"))return 1;
     drain();

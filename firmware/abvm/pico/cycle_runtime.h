@@ -54,6 +54,7 @@ bool cycle_runtime_available(void);
 bool cycle_runtime_session_pending(void);
 bool cycle_runtime_session_live(void);
 bool cycle_runtime_session_adopt(uint32_t now);
+bool cycle_runtime_handoff_recheck_held(uint32_t now);
 void cycle_runtime_session_drop(void);
 bool cycle_runtime_handoff_ready(void);
 bool cycle_runtime_handoff_start_begin(uint32_t now);

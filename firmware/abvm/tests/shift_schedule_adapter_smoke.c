@@ -36,6 +36,7 @@ static ShiftKind selected_calibration_shift=SHIFT_GLOBAL;
 static bool handoff_wait_pending;
 static bool calibration_store_handoff_wait_pending(void){return handoff_wait_pending;}
 static ShiftKind calibration_store_handoff_wait_origin(void){return SHIFT_GLOBAL;}
+static ShiftKind calibration_store_handoff_bound_target(void){return SHIFT_GLOBAL;}
 static void fail_shift_check(uint32_t now,const char *reason);
 /* HANDOFF_TARGET_HELPER */
 /* FINISH_WAIT_POLICY */

@@ -9,6 +9,7 @@ on:
       - feat/three-photocell-completion
       - fix/three-photocell-vote-classifier
       - wip/integrated-studio-shift-20261210
+      - wip/shift-unknown-origin-recovery-20261212
     paths:
       - 'ams-shell/**'
       - 'tests/LightTelemetryTests/**'

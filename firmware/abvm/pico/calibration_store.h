@@ -128,6 +128,9 @@ bool calibration_store_shift_clear(void);
  * origin may be SHIFT_GLOBAL when the host identity or clock was unknown. */
 bool calibration_store_handoff_wait_set(ShiftKind origin);
 bool calibration_store_handoff_wait_clear(void);
+bool calibration_store_handoff_wait_unknown(void);
+bool calibration_store_handoff_bind_target(ShiftKind target);
+ShiftKind calibration_store_handoff_bound_target(void);
 bool calibration_store_handoff_wait_pending(void);
 ShiftKind calibration_store_handoff_wait_origin(void);
 /* Shift-wake state.  The Pico owns no battery-backed clock, so the monotonic

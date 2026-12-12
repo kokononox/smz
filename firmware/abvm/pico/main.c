@@ -995,6 +995,8 @@ static bool install_selected_guard_bank(void) {
     return calibration_bank_install_selected(selected);
 }
 static ShiftKind pending_handoff_target(void) {
+    ShiftKind bound=calibration_store_handoff_bound_target();
+    if(bound!=SHIFT_GLOBAL)return bound;
     ShiftKind origin=calibration_store_handoff_wait_origin();
     if(origin==SHIFT_DAY)return SHIFT_NIGHT;
     if(origin==SHIFT_NIGHT)return SHIFT_DAY;
@@ -1007,8 +1009,21 @@ static void start_control(uint32_t now,bool physical_start) {
     }
     if(calibration_store_handoff_wait_pending()) {
         ShiftKind target=pending_handoff_target();
-        if(!physical_start||!cycle_runtime_handoff_ready()) {
+        if(!physical_start) {
             printf("ERR|CYCLE|START|reason=physical-start-required\n");
+            return;
+        }
+        if(!cycle_runtime_handoff_ready()) {
+            printf("ERR|CYCLE|START|reason=handoff-not-ready\n");
+            return;
+        }
+        uint16_t handoff_minute=0u;
+        if(!wake_scheduler.enabled||!shift_identity.schedule_enabled||
+           !wake_scheduler_wall_minute(&wake_scheduler,now,&handoff_minute)||
+           shift_kind_at_minute(handoff_minute,shift_identity.day_start,
+               shift_identity.day_end,shift_identity.night_start,
+               shift_identity.night_end)!=target) {
+            printf("ERR|CYCLE|START|reason=handoff-window-not-target\n");
             return;
         }
         if(target==SHIFT_GLOBAL||
@@ -2333,6 +2348,49 @@ static bool finish_requires_window_wait(const FinishDecision *decision) {
          !strcmp(decision->reason,"no-clock")||
          !strcmp(decision->reason,"identity-unknown"));
 }
+/* Recover only the explicit legacy unknown-origin marker. Choose a target
+ * from the current clock window and stable physical selector, never invent an
+ * origin. Retain the marker until the normal identity check and physical start. */
+static bool bind_unknown_handoff(uint32_t now) {
+    if(!calibration_store_handoff_wait_unknown()||!wake_scheduler.enabled||
+       !shift_identity.schedule_enabled||!wake_scheduler.synced)return false;
+    uint16_t minute=0u;
+    if(!wake_scheduler_wall_minute(&wake_scheduler,now,&minute))return false;
+    ShiftKind window=shift_kind_at_minute(minute,shift_identity.day_start,
+        shift_identity.day_end,shift_identity.night_start,shift_identity.night_end);
+    if(window==SHIFT_GLOBAL||shift_mode_runtime_current(&physical_shift_mode)!=window||
+       calibration_store_selected_shift()!=window)return false;
+    static bool retry_pending;
+    static uint32_t retry_at;
+    if(retry_pending&&(int32_t)(now-retry_at)<0)return false;
+    if(!calibration_store_handoff_bind_target(window)) {
+        retry_pending=true;retry_at=now+5000u;
+        printf("ERR|CYCLE|handoff-recovery|reason=marker-write|retry-ms=5000\n");
+        return false;
+    }
+    retry_pending=false;
+    printf("EVT|CYCLE|handoff-recovery|origin=unknown|target=%s|next=identity-check\n",
+           window==SHIFT_DAY?"day":"night");
+    return true;
+}
+/* A same-boot wait is different from boot recovery. Re-enter the identity
+ * check only when the bound window and selector agree, preserving the marker. */
+static void service_held_unknown_handoff(uint32_t now) {
+    if(calibration_store_handoff_wait_unknown())(void)bind_unknown_handoff(now);
+    ShiftKind bound=calibration_store_handoff_bound_target();
+    uint16_t minute=0u;
+    bool clock_ok=wake_scheduler.enabled&&wake_scheduler.synced&&
+        wake_scheduler_wall_minute(&wake_scheduler,now,&minute);
+    ShiftKind window=clock_ok?shift_kind_at_minute(minute,shift_identity.day_start,
+        shift_identity.day_end,shift_identity.night_start,shift_identity.night_end):SHIFT_GLOBAL;
+    if(bound!=SHIFT_GLOBAL&&window==bound&&
+       shift_mode_runtime_current(&physical_shift_mode)==bound&&
+       calibration_store_selected_shift()==bound&&
+       cycle_runtime_handoff_recheck_held(now)) {
+        cycle_window_waiting=false;
+        printf("EVT|CYCLE|handoff-recovery|action=recheck-startup\n");
+    }
+}
 static void hold_cycle_for_window(uint32_t now,const FinishDecision *decision) {
     if(!calibration_store_handoff_wait_set(shift_identity.selected)) {
         pending_sound_whisper=false;
@@ -2392,6 +2450,11 @@ static void start_cycle_shift_route(FinishDecision finish,uint32_t now) {
 static void service_cycle(uint32_t now) {
     service_cycle_events();
     if(cycle_window_waiting) {
+        if(cycle_window_origin==SHIFT_GLOBAL) {
+            service_held_unknown_handoff(now);
+            service_cycle_events();
+            return;
+        }
         FinishDecision finish=finish_decision(now);
         if(finish.route) {
             start_cycle_shift_route(finish,now);
@@ -3473,11 +3536,13 @@ static void service_boot_resume(uint32_t now) {
     bool clocked=wake_scheduler.synced;
     if(calibration_store_handoff_wait_pending()) {
         ShiftKind origin=calibration_store_handoff_wait_origin();
+        if(cycle_runtime_session_pending()&&calibration_store_handoff_wait_unknown())
+            (void)bind_unknown_handoff(now);
         ShiftKind target=pending_handoff_target();
         if(target==SHIFT_GLOBAL||!wake_scheduler.enabled) {
             if(!cycle_window_boot_block_logged) {
                 cycle_window_boot_block_logged=true;
-                printf("ERR|CYCLE|window-wait|action=blocked|reason=target-unknown|recovery=manual-stop\n");
+                printf("ERR|CYCLE|window-wait|action=blocked|reason=target-unknown|recovery=await-clock-and-selector\n");
             }
             return;
         }
@@ -3496,10 +3561,13 @@ static void service_boot_resume(uint32_t now) {
                 cycle_window_boot_block_logged=true;
                 printf("EVT|CYCLE|window-wait|action=waiting|reason=target-window|target=%s|origin=%s|minute=%u\n",
                        target==SHIFT_DAY?"day":"night",
-                       origin==SHIFT_DAY?"day":"night",minute);
+                       origin==SHIFT_DAY?"day":origin==SHIFT_NIGHT?"night":"unknown",minute);
             }
             return;
         }
+        if(calibration_store_handoff_bound_target()!=SHIFT_GLOBAL&&
+           (shift_mode_runtime_current(&physical_shift_mode)!=target||
+            calibration_store_selected_shift()!=target))return;
         if(cycle_runtime_session_adopt(now)) {
             printf("EVT|CYCLE|window-wait|action=adopted|target=%s|minute=%u|next=startup-check\n",
                    target==SHIFT_DAY?"day":"night",minute);

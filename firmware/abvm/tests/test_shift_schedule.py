@@ -122,9 +122,20 @@ class ScheduleTests(unittest.TestCase):
    d=pathlib.Path(t);main=(ROOT/'firmware/abvm/pico/main.c').read_text()
    start=main.index('static bool shift_window_open(uint16_t *minute_out,ShiftKind *kind_out) {')
    adapter=main[start:main.index('static void service_wake(uint32_t now) {',start)]
+   b=main.index('static bool bind_unknown_handoff(uint32_t now) {')
+   adapter=main[b:main.index('static void service_held_unknown_handoff(',b)]+adapter
    harness=(ROOT/'firmware/abvm/tests/shift_boot_resume_adapter_smoke.c').read_text()
    c=d/'boot_resume.c';c.write_text(harness.replace('/* PRODUCTION_BOOT_RESUME */',adapter))
-   exe=self.build(d,c,[ROOT/'firmware/abvm/pico/shift_identity_runtime.c'])
+   exe=self.build(d,c,[ROOT/'firmware/abvm/pico/shift_identity_runtime.c',ROOT/'firmware/abvm/pico/shift_mode_runtime.c'])
+   subprocess.run([str(exe)],check=True)
+ def test_same_boot_unknown_handoff_actual_recovery_adapter(self):
+  with tempfile.TemporaryDirectory() as t:
+   d=pathlib.Path(t);main=(ROOT/'firmware/abvm/pico/main.c').read_text()
+   a=main.index('static bool bind_unknown_handoff(uint32_t now) {')
+   adapter=main[a:main.index('static void hold_cycle_for_window(',a)]
+   harness=(ROOT/'firmware/abvm/tests/shift_unknown_handoff_live_smoke.c').read_text()
+   c=d/'held.c';c.write_text(harness.replace('/* PRODUCTION_ADAPTER */',adapter))
+   exe=self.build(d,c,[ROOT/'firmware/abvm/pico/shift_identity_runtime.c',ROOT/'firmware/abvm/pico/shift_mode_runtime.c'])
    subprocess.run([str(exe)],check=True)
  def test_actual_adapter_blocks_wrong_user_and_resets_verified_destination(self):
   with tempfile.TemporaryDirectory() as t:
@@ -132,7 +143,7 @@ class ScheduleTests(unittest.TestCase):
    handoff_start=main.index('static ShiftKind pending_handoff_target(void) {')
    handoff=main[handoff_start:main.index('static void start_control(',handoff_start)]
    policy_start=main.index('static bool finish_requires_window_wait(')
-   policy=main[policy_start:main.index('static void hold_cycle_for_window(',policy_start)]
+   policy=main[policy_start:main.index('static bool bind_unknown_handoff(',policy_start)]
    # Anchor on the definition, not the bare name: a forward declaration of the same
    # name sits far above this slice.
    adapter=main[main.index('static void service_physical_shift_mode(uint32_t now) {'):main.index('static void service_game_buffs(')]

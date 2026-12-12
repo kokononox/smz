@@ -1202,7 +1202,30 @@ bool calibration_store_handoff_wait_pending(void){
     return current.payload.handoff_wait!=0u;
 }
 ShiftKind calibration_store_handoff_wait_origin(void){
-    if(!calibration_store_handoff_wait_pending())return SHIFT_GLOBAL;
+    if(current.payload.handoff_wait!=0xa5u)return SHIFT_GLOBAL;
+    if(current.payload.handoff_origin==SHIFT_DAY)return SHIFT_DAY;
+    if(current.payload.handoff_origin==SHIFT_NIGHT)return SHIFT_NIGHT;
+    return SHIFT_GLOBAL;
+}
+
+
+/* 0xa6 stores an explicitly selected recovery target, NOT an inferred origin.
+ * Only the exact legacy unknown marker is eligible. Unknown/corrupt encodings
+ * remain blocked. The transactional update survives power loss. */
+bool calibration_store_handoff_wait_unknown(void){
+    return current.payload.handoff_wait==0xa5u&&
+           current.payload.handoff_origin==(uint8_t)SHIFT_GLOBAL;
+}
+bool calibration_store_handoff_bind_target(ShiftKind target){
+    if(!calibration_store_handoff_wait_unknown()||
+       (target!=SHIFT_DAY&&target!=SHIFT_NIGHT))return false;
+    CalibrationRecord before=current;uint32_t offset=active_offset;
+    current.payload.handoff_wait=0xa6u;
+    current.payload.handoff_origin=(uint8_t)target;
+    return persist_transaction(before,offset);
+}
+ShiftKind calibration_store_handoff_bound_target(void){
+    if(current.payload.handoff_wait!=0xa6u)return SHIFT_GLOBAL;
     if(current.payload.handoff_origin==SHIFT_DAY)return SHIFT_DAY;
     if(current.payload.handoff_origin==SHIFT_NIGHT)return SHIFT_NIGHT;
     return SHIFT_GLOBAL;

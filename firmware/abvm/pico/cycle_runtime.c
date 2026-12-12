@@ -148,6 +148,19 @@ bool cycle_runtime_session_adopt(uint32_t now) {
     cycle.skip_settle=true;
     return true;
 }
+/* A held, completed round is not a power cut. Enter the existing Startup
+ * identity-check path while retaining the handoff marker and full settle. */
+bool cycle_runtime_handoff_recheck_held(uint32_t now){
+    if(!cycle.available||!cycle.held||cycle.phase!=CYCLE_RUN||
+       !calibration_store_handoff_wait_pending()||
+       !calibration_store_cycle_armed())return false;
+    cycle.held=false;cycle.held_remaining_ms=0u;
+    cycle.phase=CYCLE_WAIT_USB;cycle.shift_wait_since=now;
+    cycle.switch_route=0u;cycle.down_seen=true;
+    cycle.up_timing=false;cycle.desktop_timing=false;cycle.skip_settle=false;
+    cycle.last_host_state=ARM_HOST_USB_UNKNOWN;
+    return true;
+}
 bool cycle_runtime_handoff_ready(void){
     return cycle.available&&cycle.phase==CYCLE_HANDOFF_READY&&
         !cycle.handoff_start_authorized&&
