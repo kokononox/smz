@@ -3,7 +3,7 @@ name: AutoCycle integration validation
 on:
   workflow_dispatch:
   push:
-    branches: [feat/photocell-status-experiment]
+    branches: [feat/photocell-status-experiment, wip/alpha-independent-sensors]
     paths:
       - 'ams-shell/bridge/**'
       - 'firmware/abvm/**'
@@ -399,10 +399,11 @@ jobs:
           Remove-Item -Recurse -Force "$out/bridge/__pycache__" -ErrorAction SilentlyContinue
           @(
             'Classroom Studio Alpha — temporary no-photocell dual-sensor test build',
-            'Source commit: ${{ github.event.pull_request.head.sha }}',
+            'Source commit: ${{ github.event.pull_request.head.sha || github.sha }}',
             'Photocells and photocell adjudication are disabled in the native Pico runtime.',
-            'When one sensor axis is ambiguous and the other uniquely identifies the active profile, Alpha immediately recenters only the ambiguous axis in RAM.',
-            'The corrected center is saved to flash after Guard stops; the unchanged pair tolerances and healthy-axis center are preserved.',
+            'When one sensor uniquely confirms the active profile, the other must be ambiguous or unmatched and non-conflicting.',
+            'Alpha collects fresh synchronized pairs for five seconds (at least eight samples, no gap over one second, and spread within twice the saved tolerance) before recentering only the unclear axis in RAM.',
+            'The center is saved to flash after Guard stops. Two unclear sensors or conflicting unique readings never trigger recovery.',
             'Temporary test build; hardware behavior still requires validation.'
           ) | Set-Content "$out/LIGHT-STATE-TEST.txt" -Encoding utf8
       - name: Stage and verify corrected CircuitPython runtime
