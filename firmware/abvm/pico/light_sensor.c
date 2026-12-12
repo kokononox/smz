@@ -18,6 +18,8 @@
 #define LIGHT_HIRES_INTERVAL_MS 130u
 #define LIGHT_LOWRES_INTERVAL_MS 24u
 #define LIGHT_FRESH_MS 1000u
+/* Match the existing Studio dual-tolerance floor (2 lux). */
+#define LIGHT_AUTO_TOLERANCE_FLOOR_TENTHS 20u
 
 typedef struct LightWatchState {
     bool active;
@@ -45,6 +47,8 @@ typedef struct LightCalibrationState {
     uint32_t maximum;
     uint64_t total;
     uint32_t samples;
+    uint32_t primary_minimum, primary_maximum;
+    uint32_t secondary_minimum, secondary_maximum;
     uint64_t primary_total;
     uint64_t secondary_total;
     uint64_t mean_total;
@@ -197,12 +201,29 @@ static void calibration_sample_pair(uint32_t now) {
     calibration.pair_sampled = true;
     calibration.last_primary_at = latest_at;
     calibration.last_secondary_at = secondary_latest_at;
+    if (!calibration.samples || latest_tenths < calibration.primary_minimum)
+        calibration.primary_minimum = latest_tenths;
+    if (!calibration.samples || latest_tenths > calibration.primary_maximum)
+        calibration.primary_maximum = latest_tenths;
+    if (!calibration.samples || secondary_latest_tenths < calibration.secondary_minimum)
+        calibration.secondary_minimum = secondary_latest_tenths;
+    if (!calibration.samples || secondary_latest_tenths > calibration.secondary_maximum)
+        calibration.secondary_maximum = secondary_latest_tenths;
     calibration.primary_total += latest_tenths;
     calibration.secondary_total += secondary_latest_tenths;
     calibration.mean_total += (uint64_t)latest_tenths + secondary_latest_tenths;
     calibration.difference_total +=
         (int64_t)secondary_latest_tenths - (int64_t)latest_tenths;
     ++calibration.samples;
+}
+/* Provisional experimental policy: cover the full observed spread around the
+ * measured mean, with the existing 2-lux floor. A large unstable spread must
+ * still be rejected by the future integration; this is only a proposal. */
+static uint32_t automatic_tolerance(uint32_t center,uint32_t minimum,uint32_t maximum) {
+    uint32_t below=center-minimum,above=maximum-center;
+    uint32_t radius=below>above?below:above;
+    return radius<LIGHT_AUTO_TOLERANCE_FLOOR_TENTHS?
+        LIGHT_AUTO_TOLERANCE_FLOOR_TENTHS:radius;
 }
 static int32_t rounded_average_signed(int64_t total, uint32_t count) {
     uint64_t magnitude = total < 0
@@ -222,12 +243,22 @@ static void calibration_finish(uint32_t now) {
         return;
     calibration.result.valid = true;
     if (calibration.dual_sensor) {
+        calibration.result.minimum_primary_tenths = calibration.primary_minimum;
+        calibration.result.maximum_primary_tenths = calibration.primary_maximum;
+        calibration.result.minimum_secondary_tenths = calibration.secondary_minimum;
+        calibration.result.maximum_secondary_tenths = calibration.secondary_maximum;
         calibration.result.average_primary_tenths =
             (uint32_t)((calibration.primary_total + calibration.samples / 2u) /
                        calibration.samples);
         calibration.result.average_secondary_tenths =
             (uint32_t)((calibration.secondary_total + calibration.samples / 2u) /
                        calibration.samples);
+        calibration.result.automatic_primary_tolerance_tenths = automatic_tolerance(
+            calibration.result.average_primary_tenths,calibration.primary_minimum,
+            calibration.primary_maximum);
+        calibration.result.automatic_secondary_tolerance_tenths = automatic_tolerance(
+            calibration.result.average_secondary_tenths,calibration.secondary_minimum,
+            calibration.secondary_maximum);
         calibration.result.mean_center_half_tenths =
             (uint32_t)((calibration.mean_total + calibration.samples / 2u) /
                        calibration.samples);

@@ -22,6 +22,12 @@ typedef struct LightCalibrationResult {
     uint32_t average_tenths;
     uint32_t average_primary_tenths;
     uint32_t average_secondary_tenths;
+    /* Extremes of each synchronized sensor sample, in tenths of a lux. */
+    uint32_t minimum_primary_tenths, maximum_primary_tenths;
+    uint32_t minimum_secondary_tenths, maximum_secondary_tenths;
+    /* Experimental auto-tolerance proposals; not applied to Guard yet. */
+    uint32_t automatic_primary_tolerance_tenths;
+    uint32_t automatic_secondary_tolerance_tenths;
     /* The Guard stores M=(L1+L2)/2 as twice-M in tenths, preserving half-tenths. */
     uint32_t mean_center_half_tenths;
     int32_t difference_center_tenths;

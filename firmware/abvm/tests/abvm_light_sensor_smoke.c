@@ -8,6 +8,7 @@
 i2c_inst_t test_i2c0;
 static unsigned reads;
 static bool secondary_connected = true;
+static uint8_t primary_raw = 150u, secondary_raw = 240u;
 uint i2c_init(i2c_inst_t *i2c, uint baudrate) {
     (void)i2c; return baudrate;
 }
@@ -25,10 +26,10 @@ int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst,
     if (len != 2u) return -1;
     if (addr == 0x23u) {
         /* BH1750 raw 150 -> 125.0 lux. */
-        dst[0] = 0u; dst[1] = 150u;
+        dst[0] = 0u; dst[1] = primary_raw;
     } else if (addr == 0x5Cu && secondary_connected) {
         /* BH1750 raw 240 -> 200.0 lux, distinct from sensor one. */
-        dst[0] = 0u; dst[1] = 240u;
+        dst[0] = 0u; dst[1] = secondary_raw;
     } else {
         return -1;
     }
@@ -105,17 +106,41 @@ int main(int argc, char **argv) {
                  result.average_primary_tenths == 1250u &&
                  result.average_secondary_tenths == 2000u &&
                  result.mean_center_half_tenths == 3250u &&
-                 result.difference_center_tenths == 750,
+                 result.difference_center_tenths == 750 &&
+                 result.automatic_primary_tolerance_tenths == 20u &&
+                 result.automatic_secondary_tolerance_tenths == 20u,
                  "paired M/D centers use synchronized fresh readings")) return 1;
 
+    /* Confirm each axis gets its own extrema from fresh, synchronized pairs. */
+    if (!require(light_sensor_pair_calibration_start(650u, 1400u), "start varying pair")) return 1;
+    const uint8_t p[] = {150u,152u,149u,150u,151u};
+    const uint8_t q[] = {240u,237u,243u,240u,240u};
+    for (unsigned i=0u; i<5u; ++i) {
+        primary_raw=p[i]; secondary_raw=q[i];
+        light_sensor_service(&vm, 1431u + 130u*i);
+    }
+    light_sensor_service(&vm, 2050u);
+    if (!require(light_sensor_calibration_take(&result) && result.valid &&
+                 result.samples==5u &&
+                 result.minimum_primary_tenths==1242u &&
+                 result.maximum_primary_tenths==1267u &&
+                 result.minimum_secondary_tenths==1975u &&
+                 result.maximum_secondary_tenths==2025u &&
+                 result.average_primary_tenths==1253u &&
+                 result.automatic_primary_tolerance_tenths==20u &&
+                 result.average_secondary_tenths==2000u &&
+                 result.automatic_secondary_tolerance_tenths==25u,
+                 "separate paired extrema")) return 1;
+
     secondary_connected = false;
-    light_sensor_init(1400u);
-    light_sensor_service(&vm, 1531u);
-    if (!require(light_sensor_latest_pair(&snapshot, 1531u) &&
+    primary_raw=150u;
+    light_sensor_init(2200u);
+    light_sensor_service(&vm, 2331u);
+    if (!require(light_sensor_latest_pair(&snapshot, 2331u) &&
                  snapshot.primary_valid && !snapshot.secondary_present &&
                  !snapshot.secondary_valid && light_sensor_present(),
                  "primary-only compatibility when secondary is absent") ||
-        !require(!light_sensor_pair_calibration_start(500u,1532u),
+        !require(!light_sensor_pair_calibration_start(500u,2332u),
                  "paired physical calibration requires both sensors")) return 1;
     free(image);
     printf("ABVM native BH1750 actor/calibration smoke passed (%u reads)\n", reads);
