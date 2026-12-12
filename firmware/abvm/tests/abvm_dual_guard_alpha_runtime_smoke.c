@@ -89,11 +89,13 @@ int main(void) {
     assert(!guard_runtime_photocell_enabled());
     assert(guard_runtime_dual_sensor_ready(0u));
 
-    /* Valid legacy ellipse rows exist, but cannot satisfy Alpha or start Guard. */
+    /* Legacy ellipse never creates an independent calibration or match. */
     assert(!guard_runtime_alpha_independent_ready());
     assert(guard_runtime_independent_calibration_mask(false)==0u);
     assert(guard_runtime_independent_axis_matches(false,1000u)==0u);
-    assert(!guard_runtime_start(0u));
+    assert(guard_runtime_start(0u));
+    assert(!guard_runtime_profile_matches_pair(1u,1000u,1000u));
+    guard_runtime_stop();
 
     uint32_t centers1[PROFILE_COUNT],tolerances1[PROFILE_COUNT];
     uint32_t centers2[PROFILE_COUNT],tolerances2[PROFILE_COUNT];
@@ -102,6 +104,16 @@ int main(void) {
             (i==1u?1200u:3000u+(uint32_t)i*1000u);
         tolerances1[i]=tolerances2[i]=i<2u?200u:100u;
     }
+    assert(guard_runtime_set_independent_calibrations_mask(0x001fu,
+        centers1,tolerances1,0x001fu,centers2,tolerances2));
+    assert(!guard_runtime_alpha_independent_ready());
+    assert(guard_runtime_start(1u));
+    assert(guard_runtime_profile_matches_pair(1u,1000u,1000u));
+    assert(!guard_runtime_profile_matches_pair(1u,1000u,999999u));
+    assert(!guard_runtime_profile_matches_pair(1u,1000u,1200u));
+    assert(!guard_runtime_profile_matches_pair(2u,1000u,1200u));
+    assert(!guard_runtime_profile_matches_pair(6u,8000u,8000u));
+    guard_runtime_stop();
     assert(guard_runtime_set_independent_calibrations_mask(0x01ffu,
         centers1,tolerances1,0x01ffu,centers2,tolerances2));
     assert(guard_runtime_alpha_independent_ready());

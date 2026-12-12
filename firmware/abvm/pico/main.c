@@ -841,10 +841,9 @@ static void start_control(uint32_t now) {
     }
     if (guard_runtime_available()) {
         if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready()) {
-            printf("ERR|GUARD|RECALIBRATE|sensor1=%03X|sensor2=%03X\n",
+            printf("WARN|GUARD|PARTIAL-CALIBRATION|sensor1=%03X|sensor2=%03X\n",
                 (unsigned)guard_runtime_independent_calibration_mask(false),
                 (unsigned)guard_runtime_independent_calibration_mask(true));
-            return;
         }
         if (!light_sensor_present()) { printf("ERR|GUARD|NOSENSOR\n"); return; }
         if (guard_runtime_dual_sensor_enabled() &&
@@ -2338,12 +2337,11 @@ static void service_vm(uint32_t now) {
                 printf("EVT|CYCLE|startup-complete|next=login-or-dc|desktop=skip|cycle=%u\n",
                        cycle_runtime_count());
                 if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready()) {
-                    printf("ERR|GUARD|RECALIBRATE|sensor1=%03X|sensor2=%03X\n",
+                    printf("WARN|GUARD|PARTIAL-CALIBRATION|sensor1=%03X|sensor2=%03X\n",
                         (unsigned)guard_runtime_independent_calibration_mask(false),
                         (unsigned)guard_runtime_independent_calibration_mask(true));
-                    cycle_runtime_fail(3u);
                 }
-                else if(!guard_runtime_start_after_restart(now))cycle_runtime_fail(3u);
+                if(!guard_runtime_start_after_restart(now))cycle_runtime_fail(3u);
                 else printf("EVT|GUARD|watchdog=armed|stage=%u|expected=%s|timeout-ms=%lu|cycle=%u\n",
                             guard_runtime_stage(),
                             guard_runtime_profile_name(

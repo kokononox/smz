@@ -488,6 +488,8 @@ static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
 
 static void collect_alpha_axis_recovery(uint32_t now) {
     if(!guard_runtime_running()||guard_runtime_paused()||
+       guard_runtime_independent_calibration_mask(false)!=0x01ffu||
+       guard_runtime_independent_calibration_mask(true)!=0x01ffu||
        !guard_runtime_dual_sensor_enabled()||cal.mode!=CAL_MODE_NONE||
        light_sensor_calibration_active()) {
         alpha_recovery_reset(&alpha_primary_recovery);

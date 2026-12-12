@@ -61,6 +61,12 @@ jobs:
             -o "$RUNNER_TEMP/alpha-independent-smoke"
           "$RUNNER_TEMP/alpha-independent-smoke"
           cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+            -Ifirmware/abvm/tests/pico_stub -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/alpha_light_capture_smoke.c \
+            firmware/abvm/pico/light_sensor.c \
+            -o "$RUNNER_TEMP/alpha-light-capture-smoke"
+          "$RUNNER_TEMP/alpha-light-capture-smoke"
+          cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
             -Ifirmware/abvm/include -Ifirmware/abvm/pico \
             firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
             firmware/abvm/pico/calibration_runtime.c \

@@ -20,6 +20,11 @@
 #define LIGHT_FRESH_MS 1000u
 /* Match the existing Studio dual-tolerance floor (2 lux). */
 #define LIGHT_AUTO_TOLERANCE_FLOOR_TENTHS 20u
+#ifndef ABVM_ALPHA_MODE
+#define ABVM_ALPHA_MODE 0
+#endif
+#define ALPHA_CAL_MIN_PAIRS 8u
+#define ALPHA_CAL_MAX_GAP_MS 1000u
 
 typedef struct LightWatchState {
     bool active;
@@ -198,6 +203,16 @@ static void calibration_sample_pair(uint32_t now) {
         (latest_at == calibration.last_primary_at ||
          secondary_latest_at == calibration.last_secondary_at))
         return;
+    /* Alpha must observe the whole capture window, not a handful of late
+     * samples or repeated/stale measurements that understate the noise. */
+    if (ABVM_ALPHA_MODE) {
+        if ((!calibration.pair_sampled &&
+             (uint32_t)(now-calibration.started_at)>ALPHA_CAL_MAX_GAP_MS) ||
+            (calibration.pair_sampled &&
+             ((uint32_t)(latest_at-calibration.last_primary_at)>ALPHA_CAL_MAX_GAP_MS ||
+              (uint32_t)(secondary_latest_at-calibration.last_secondary_at)>ALPHA_CAL_MAX_GAP_MS)))
+            calibration.invalid = true;
+    }
     calibration.pair_sampled = true;
     calibration.last_primary_at = latest_at;
     calibration.last_secondary_at = secondary_latest_at;
@@ -239,7 +254,11 @@ static void calibration_finish(uint32_t now) {
     calibration.result.samples = calibration.samples;
     if (!calibration.samples ||
         (calibration.dual_sensor &&
-         (calibration.invalid || !pair_is_fresh(now))))
+         (calibration.invalid || !pair_is_fresh(now) ||
+          (ABVM_ALPHA_MODE &&
+           (calibration.samples<ALPHA_CAL_MIN_PAIRS ||
+            (uint32_t)(now-calibration.last_primary_at)>ALPHA_CAL_MAX_GAP_MS ||
+            (uint32_t)(now-calibration.last_secondary_at)>ALPHA_CAL_MAX_GAP_MS)))))
         return;
     calibration.result.valid = true;
     if (calibration.dual_sensor) {

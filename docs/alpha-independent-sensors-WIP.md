@@ -14,10 +14,22 @@ flash or deploy this branch.
   and separate tolerances. Tolerance has a 2-lux floor and captures above
   `max(2 lux, 25% of center)` are rejected as noisy. Legacy modes continue using
   the paired ellipse and ignore these proposals.
-- Guard start is blocked until both independent sensors have all nine saved
-  positions. Missing/corrupt independent records never fall back to the legacy
-  paired ellipse. The startup response reports each sensor's missing mask.
-- If exactly one sensor uniquely confirms the active profile, an ambiguous or
+- Guard may start with incomplete calibration. Start and restart log the two
+  calibrated masks as a warning. While any position is missing, only agreement
+  between the two uniquely matching axes identifies a calibrated profile;
+  hysteresis single-axis retention and automatic sensor recovery are disabled.
+  An unknown sample launches no new light-triggered route; an already-running
+  route is not automatically paused or cancelled. Missing scenes can still
+  mimic calibrated scenes on BOTH axes: light readings cannot prove scene
+  identity. A missing ordered step is not automatically skipped; it can wait
+  and the existing watchdog may pause. Studio has not been updated to display
+  the masks as per-position status.
+- Alpha calibration requires at least eight fresh synchronized pairs covering
+  the sample window with no gap over one second. Sparse/late windows are
+  rejected rather than giving a spuriously small noise estimate. These bounds
+  and the two-lux/25% policy remain provisional until validated on hardware.
+- Once all nine positions on both sensors are calibrated, if exactly one
+  sensor uniquely confirms the active profile, an ambiguous or
   unmatched partner may be recentered only after five uninterrupted seconds of
   fresh synchronized samples (at least eight samples, no gap over one second,
   and full-window spread within twice that sensor's saved tolerance). Conflicting

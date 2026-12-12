@@ -190,9 +190,14 @@ static bool inside_alpha_dual(const GuardProfile *profile,
     if(!profile)return false;
     uint16_t primary=independent_axis_mask(false,lux1_tenths);
     uint16_t secondary=independent_axis_mask(true,lux2_tenths);
-    uint8_t id=alpha_decide(primary,secondary);
+    /* Partial datasets have unknown scenes. Require both independent axes to
+     * agree until every scene is measured; no single-axis guess/recovery. */
+    bool complete=guard_runtime_alpha_independent_ready();
+    uint8_t a=alpha_unique(primary),b=alpha_unique(secondary);
+    uint8_t id=complete?alpha_decide(primary,secondary):(a&&a==b?a:0u);
     if(id)return id==profile->id;
     if(!widened)return false;
+    if(!complete)return false;
 
     /* Hysteresis may keep the current state only when neither sensor uniquely
      * contradicts it. An ambiguous or out-of-range partner does not veto the
@@ -273,7 +278,9 @@ static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
     if (dual && ABVM_ALPHA_MODE) {
         uint16_t primary=independent_axis_mask(false,lux1_tenths);
         uint16_t secondary=independent_axis_mask(true,lux2_tenths);
-        uint8_t id=alpha_decide(primary,secondary);
+        uint8_t a=alpha_unique(primary),b=alpha_unique(secondary);
+        uint8_t id=guard_runtime_alpha_independent_ready()?
+            alpha_decide(primary,secondary):(a&&a==b?a:0u);
         if(matches_out)*matches_out=id?1u:((primary|secondary)?2u:0u);
         return id?profile_by_id(id):NULL;
     }
@@ -1277,7 +1284,6 @@ static bool observe_latest_light(AbvmVm *vm,uint32_t now) {
 }
 bool guard_runtime_start(uint32_t now) {
     if (!guard.available) return false;
-    if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready())return false;
     if(guard.dual_sensor) {
         LightSensorSnapshot snapshot;
         if(!paired_snapshot_ready(now,&snapshot))return false;

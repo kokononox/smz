@@ -53,8 +53,8 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);
 bool guard_runtime_photocell_enabled(void);
 bool guard_runtime_dual_sensor_ready(uint32_t now);
-/* Alpha requires separately measured centers and tolerances for both sensors
- * at all nine positions; legacy paired calibration is never a fallback. */
+/* True only when all nine independent positions are calibrated on both axes.
+ * Partial calibration can start; this function is a completeness indicator. */
 bool guard_runtime_alpha_independent_ready(void);
 uint16_t guard_runtime_independent_calibration_mask(bool secondary);
 uint16_t guard_runtime_independent_axis_matches(bool secondary,

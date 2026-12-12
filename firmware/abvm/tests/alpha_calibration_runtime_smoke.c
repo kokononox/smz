@@ -23,8 +23,14 @@ static void install_axes(uint16_t mask1,const uint32_t centers1[9],
                          const uint32_t tolerances1[9],uint16_t mask2,
                          const uint32_t centers2[9],
                          const uint32_t tolerances2[9]) {
-    assert(guard_runtime_set_independent_calibrations_mask(mask1,centers1,
-        tolerances1,mask2,centers2,tolerances2));
+    uint32_t c1[9],t1[9],c2[9],t2[9];
+    for(unsigned i=0;i<9u;i++) {
+        c1[i]=(mask1&(1u<<i))?centers1[i]:10000u+i*2000u;
+        c2[i]=(mask2&(1u<<i))?centers2[i]:30000u+i*2000u;
+        t1[i]=(mask1&(1u<<i))?tolerances1[i]:50u;
+        t2[i]=(mask2&(1u<<i))?tolerances2[i]:50u;
+    }
+    assert(guard_runtime_set_independent_calibrations_mask(0x1ffu,c1,t1,0x1ffu,c2,t2));
 }
 
 static void prepare_primary_recovery(void) {
@@ -124,6 +130,14 @@ int main(void) {
     calibration_runtime_init(NULL);
     assert(guard_runtime_independent_calibration_mask(false)==0u&&
            guard_runtime_independent_calibration_mask(true)==0u);
+
+    /* Missing locations suppress self-recovery: an unknown scene must not
+     * rewrite a known location merely because one sensor happens to match. */
+    prepare_primary_recovery();
+    alpha_runtime_mask1 &= (uint16_t)~(1u<<8);
+    run_five_second_capture(1000u);
+    assert_independent(1u,false,1100u,100u);
+    assert(alpha_saved_mask1==0u);
 
     /* One ambiguous sensor is corrected only after a stable, fresh five-second
      * capture, while the other sensor uniquely confirms the active profile. */
