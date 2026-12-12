@@ -23,6 +23,8 @@ checks. Legacy paired-ellipse tolerances cannot be recovered as independently
 measured sensor tolerances: do not silently relabel them. Until an explicit
 migration policy is validated, require safe recalibration or safe blocking.
 The experiment needs a deliberate noise/spread policy and loss/staleness reset.
+The prototype checks spread over the entire capture, including samples evicted
+from the bounded median ring; its caller still needs to choose a spread limit.
 
 The unchanged v12 base record remains readable by older firmware. The optional
 extension is committed first, then the base, into the alternate sector, and

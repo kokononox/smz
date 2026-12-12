@@ -27,5 +27,13 @@ int main(void) {
     for(uint32_t t=0;t<=5000;t+=500)
        assert(!alpha_recovery_sample(&r,10000+t,1,BIT(0),0,t==2500?150:100,true,10,&center));
     assert(!r.active);
+    /* Samples evicted from the median ring still belong to the 5 s window.
+     * A brief early outlier must not be forgotten at faster sampling rates. */
+    for(uint32_t t=0;t<=5000;t+=100) {
+        bool done=alpha_recovery_sample(&r,20000+t,1,BIT(0),0,
+                                        t==100?150u:100u,true,10,&center);
+        assert(!done);
+    }
+    assert(!r.active);
     puts("independent axis prototype: passed");return 0;
 }

@@ -65,12 +65,15 @@ typedef struct AlphaRecovery {
     bool active;
     uint8_t profile,count,next;
     uint32_t started_at,last_at;
+    uint32_t minimum,maximum; /* full capture, not just the median ring */
     uint32_t values[ALPHA_RECOVERY_MAX_SAMPLES];
 } AlphaRecovery;
 static inline void alpha_recovery_reset(AlphaRecovery *r){memset(r,0,sizeof(*r));}
 /* Each call must be a fresh, synchronized pair. Inputs are preclassified masks.
  * Invalid, stale or contradictory input resets the capture. The caller chooses
- * max_spread using its noise policy. A completed capture returns a median only;
+ * max_spread using its noise policy. Spread covers every sample in the full
+ * capture; the median uses the most recent bounded sample ring. A completed
+ * capture returns a median only;
  * caller must validate and persist it transactionally before use. */
 static inline bool alpha_recovery_sample(AlphaRecovery *r,uint32_t now,uint8_t profile,
         uint16_t healthy_mask,uint16_t damaged_mask,uint32_t value,
@@ -81,13 +84,16 @@ static inline bool alpha_recovery_sample(AlphaRecovery *r,uint32_t now,uint8_t p
     }
     if(!r->active||r->profile!=profile) {
         alpha_recovery_reset(r);r->active=true;r->profile=profile;
-        r->started_at=now;r->last_at=now;
+        r->started_at=now;r->last_at=now;r->minimum=value;r->maximum=value;
         r->values[0]=value;r->count=1u;r->next=1u;return false;
     }
     uint32_t gap=now-r->last_at;
     if(gap==0u)return false;
     if(gap>ALPHA_RECOVERY_MAX_GAP_MS){alpha_recovery_reset(r);return false;}
-    r->last_at=now;r->values[r->next]=value;
+    r->last_at=now;
+    if(value<r->minimum)r->minimum=value;
+    if(value>r->maximum)r->maximum=value;
+    r->values[r->next]=value;
     r->next=(uint8_t)((r->next+1u)%ALPHA_RECOVERY_MAX_SAMPLES);
     if(r->count<ALPHA_RECOVERY_MAX_SAMPLES)++r->count;
     if(now-r->started_at<ALPHA_RECOVERY_MS)return false;
@@ -95,7 +101,7 @@ static inline bool alpha_recovery_sample(AlphaRecovery *r,uint32_t now,uint8_t p
     uint32_t sorted[ALPHA_RECOVERY_MAX_SAMPLES];
     memcpy(sorted,r->values,(size_t)r->count*sizeof(sorted[0]));
     for(uint8_t i=1;i<r->count;i++){uint32_t x=sorted[i];uint8_t j=i;while(j&&sorted[j-1u]>x){sorted[j]=sorted[j-1u];--j;}sorted[j]=x;}
-    if(sorted[r->count-1u]-sorted[0]>max_spread){alpha_recovery_reset(r);return false;}
+    if(r->maximum-r->minimum>max_spread){alpha_recovery_reset(r);return false;}
     *new_center=sorted[r->count/2u];alpha_recovery_reset(r);return true;
 }
 #endif
