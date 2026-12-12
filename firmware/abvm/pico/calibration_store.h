@@ -4,6 +4,12 @@
 #include <stdint.h>
 #include "abvm_vm.h"
 void calibration_store_init(const AbvmVm *vm);
+/* Independent sensor data is optional and separate from legacy pair axes. */
+bool calibration_store_independent_get(uint8_t id,bool second,
+                                       uint32_t *center,uint32_t *tolerance);
+bool calibration_store_independent_sync(uint16_t mask1,uint16_t mask2,
+    const uint32_t center1[9],const uint32_t tolerance1[9],
+    const uint32_t center2[9],const uint32_t tolerance2[9]);
 bool calibration_store_light_get(uint8_t profile_id, uint32_t *low_tenths, uint32_t *high_tenths);
 bool calibration_store_light_set(uint8_t profile_id, uint32_t low_tenths, uint32_t high_tenths);
 bool calibration_store_light_update(uint16_t update_mask, const uint32_t low_tenths[9],

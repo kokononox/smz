@@ -5,11 +5,17 @@
 #include "calibration_store.c"
 uint8_t *test_flash;
 static bool corrupt_write;
+static bool corrupt_extension_write;
+static bool skip_base_write;
+static bool partial_base_write;
 uint32_t save_and_disable_interrupts(void){return 0;}
 void restore_interrupts(uint32_t n){(void)n;}
 void flash_range_erase(uint32_t offset,size_t size){memset(test_flash+offset,255,size);}
 void flash_range_program(uint32_t offset,const uint8_t *data,size_t size){
- memcpy(test_flash+offset,data,size);if(corrupt_write)test_flash[offset]^=1;
+ if(skip_base_write && (offset==CAL_OFFSET_A||offset==CAL_OFFSET_B))return;
+ if(partial_base_write && (offset==CAL_OFFSET_A||offset==CAL_OFFSET_B))size=FLASH_PAGE_SIZE;
+ memcpy(test_flash+offset,data,size);
+ if(corrupt_write||(corrupt_extension_write&&(offset==CAL_OFFSET_A+ALPHA_EXT_OFFSET||offset==CAL_OFFSET_B+ALPHA_EXT_OFFSET)))test_flash[offset]^=1;
 }
 static void load_v4(AbvmVm *vm){
  LegacyCalibrationRecordV4 old={0};old.magic=CAL_MAGIC;old.version=4;old.size=sizeof(old.payload);old.sequence=20;
@@ -180,5 +186,44 @@ int main(void){
  assert(calibration_store_dual_light_tolerance_get(
         1,&saved_mean_tolerance,&saved_difference_tolerance)&&
         saved_mean_tolerance==90u&&saved_difference_tolerance==50u);
- free(test_flash);puts("actual NVM migration, paired centers/tolerances, atomic save and rollback passed");return 0;
+ /* Independent sensor extension is optional; legacy pair data is never
+  * silently reinterpreted as independently measured axes. */
+ memset(test_flash,255,PICO_FLASH_SIZE_BYTES);load_v9(&vm);calibration_store_init(&vm);
+ uint32_t c=0,t=0;
+ assert(!calibration_store_independent_get(1,false,&c,&t));
+ uint32_t c1[9]={100,200},t1[9]={10,20},c2[9]={150,250},t2[9]={12,22};
+ assert(calibration_store_independent_sync(1u,1u,c1,t1,c2,t2));
+ calibration_store_init(&vm);
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ assert(calibration_store_independent_get(1,true,&c,&t)&&c==150&&t==12);
+ assert(calibration_store_dual_light_get(1,&mean,&difference)&&mean==3250u&&difference==-750);
+ /* Failed extension write must leave the old combined base/extension live. */
+ corrupt_extension_write=true;c1[0]=105;
+ assert(!calibration_store_independent_sync(1u,0u,c1,t1,NULL,NULL));
+ corrupt_extension_write=false;calibration_store_init(&vm);
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ /* Loss after extension but before base commit must also fall back. */
+ skip_base_write=true;assert(!calibration_store_independent_sync(1u,0u,c1,t1,NULL,NULL));
+ skip_base_write=false;calibration_store_init(&vm);
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ partial_base_write=true;assert(!calibration_store_independent_sync(1u,0u,c1,t1,NULL,NULL));
+ partial_base_write=false;calibration_store_init(&vm);
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ assert(calibration_store_independent_sync(2u,2u,c1,t1,c2,t2));
+ calibration_store_init(&vm);
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ assert(calibration_store_independent_get(2,true,&c,&t)&&c==250&&t==22);
+ /* Legacy/base mutation carries extension forward as part of the A/B write. */
+ assert(calibration_store_shift_begin(1,2));calibration_store_init(&vm);
+ assert(calibration_store_independent_get(2,true,&c,&t)&&c==250&&t==22);
+ t1[0]=0;assert(!calibration_store_independent_sync(1u,0u,c1,t1,NULL,NULL));
+ assert(calibration_store_independent_get(1,false,&c,&t)&&c==100&&t==10);
+ /* Simulated older firmware erased the optional tail: legacy fields remain,
+  * but independent axes must be reported missing and require recalibration. */
+ memset(test_flash+active_offset+ALPHA_EXT_OFFSET,255,FLASH_PAGE_SIZE);
+ calibration_store_init(&vm);
+ assert(!calibration_store_independent_get(1,false,&c,&t));
+ assert(calibration_store_shift_target()==1u);
+ assert(calibration_store_dual_light_get(1,&mean,&difference)&&mean==3250u&&difference==-750);
+ free(test_flash);puts("NVM migration, independent axes, torn-write rollback passed");return 0;
 }

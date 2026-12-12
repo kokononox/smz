@@ -261,7 +261,25 @@ typedef struct LegacyCalibrationRecordV3 {
 
 _Static_assert(sizeof(CalibrationRecord) <= 2u * FLASH_PAGE_SIZE,
                "calibration record fits the two-page write buffer");
+/* Optional extension after the unchanged two-page v12 record. Older firmware
+ * can still read the base record; if it subsequently writes, the extension is
+ * erased and must be treated as uncalibrated, never reconstructed from the
+ * legacy ellipse. Current firmware validates both pieces as one A/B unit. */
+#define ALPHA_EXT_MAGIC 0x31415849u
+#define ALPHA_EXT_VERSION 1u
+#define ALPHA_EXT_OFFSET (2u * FLASH_PAGE_SIZE)
+typedef struct AlphaCalibrationExtension {
+    uint32_t magic, version, sequence, crc32;
+    uint16_t mask1, mask2;
+    uint32_t center1[LIGHT_PROFILE_COUNT], tolerance1[LIGHT_PROFILE_COUNT];
+    uint32_t center2[LIGHT_PROFILE_COUNT], tolerance2[LIGHT_PROFILE_COUNT];
+} AlphaCalibrationExtension;
+_Static_assert(sizeof(AlphaCalibrationExtension)<=FLASH_PAGE_SIZE,
+               "independent sensor extension must fit one page");
+_Static_assert(ALPHA_EXT_OFFSET+FLASH_PAGE_SIZE<=CAL_SLOT_SIZE,
+               "base and extension must fit one flash sector");
 static CalibrationRecord current;
+static AlphaCalibrationExtension independent;
 static uint32_t active_offset;
 
 static uint32_t crc32_bytes(const uint8_t *data, size_t size) {
@@ -340,10 +358,32 @@ static bool legacy_v10_record_valid(const LegacyCalibrationRecordV10 *r,const ui
     memcpy(bytes+sizeof(r->sequence),&r->payload,sizeof(r->payload));
     return r->crc32==crc32_bytes(bytes,sizeof(bytes));
 }
+static uint32_t independent_crc(const AlphaCalibrationExtension *ext) {
+    AlphaCalibrationExtension copy=*ext;
+    copy.crc32=0u;
+    return crc32_bytes((const uint8_t *)&copy,sizeof(copy));
+}
+static bool independent_valid_or_absent(const CalibrationRecord *record) {
+    const uint8_t *bytes=(const uint8_t *)record+ALPHA_EXT_OFFSET;
+    bool erased=true;
+    for(size_t i=0;i<FLASH_PAGE_SIZE;i++)if(bytes[i]!=0xffu){erased=false;break;}
+    if(erased)return true;
+    const AlphaCalibrationExtension *ext=(const AlphaCalibrationExtension *)bytes;
+    if(ext->magic!=ALPHA_EXT_MAGIC||ext->version!=ALPHA_EXT_VERSION||
+       ext->sequence!=record->sequence||(ext->mask1&~0x1ffu)||
+       (ext->mask2&~0x1ffu)||ext->crc32!=independent_crc(ext))return false;
+    for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
+        if((ext->mask1&(1u<<i))&&(!ext->tolerance1[i]||
+           ext->tolerance1[i]>10000000u||ext->center1[i]>10000000u))return false;
+        if((ext->mask2&(1u<<i))&&(!ext->tolerance2[i]||
+           ext->tolerance2[i]>10000000u||ext->center2[i]>10000000u))return false;
+    }
+    return true;
+}
 static bool record_valid(const CalibrationRecord *record, const uint8_t binding[32]) {
     if(record->magic!=CAL_MAGIC||record->version!=CAL_VERSION||
        record->size!=sizeof(CalibrationPayload)||memcmp(record->payload.binding,binding,32u))return false;
-    return record->crc32==record_crc(record);
+    return record->crc32==record_crc(record)&&independent_valid_or_absent(record);
 }
 static bool legacy_record_valid(const LegacyCalibrationRecordV2 *record,
                                 const uint8_t binding[32]) {
@@ -368,8 +408,16 @@ void calibration_store_init(const AbvmVm *vm) {
     const CalibrationRecord *a=flash_record(CAL_OFFSET_A),*b=flash_record(CAL_OFFSET_B);
     bool av=record_valid(a,binding),bv=record_valid(b,binding);
     memset(&current,0,sizeof(current));
+    memset(&independent,0,sizeof(independent));
     if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;}
     else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;}
+    if(av||bv) {
+        const CalibrationRecord *selected=active_offset==CAL_OFFSET_A?a:b;
+        const AlphaCalibrationExtension *ext=(const AlphaCalibrationExtension *)
+            ((const uint8_t *)selected+ALPHA_EXT_OFFSET);
+        if(ext->magic==ALPHA_EXT_MAGIC)memcpy(&independent,ext,sizeof(independent));
+        return;
+    }
     else {
         const LegacyCalibrationRecordV11 *v11a=(const LegacyCalibrationRecordV11 *)a;
         const LegacyCalibrationRecordV11 *v11b=(const LegacyCalibrationRecordV11 *)b;
@@ -536,17 +584,52 @@ void calibration_store_init(const AbvmVm *vm) {
 }
 static bool persist(void) {
     uint32_t target=active_offset==CAL_OFFSET_A?CAL_OFFSET_B:CAL_OFFSET_A;
-    uint8_t page[2u * FLASH_PAGE_SIZE];
+    uint8_t page[3u * FLASH_PAGE_SIZE];
     ++current.sequence;
     current.crc32=record_crc(&current);
+    independent.magic=ALPHA_EXT_MAGIC;independent.version=ALPHA_EXT_VERSION;
+    independent.sequence=current.sequence;independent.crc32=independent_crc(&independent);
     memset(page,0xff,sizeof(page));memcpy(page,&current,sizeof(current));
+    memcpy(page+ALPHA_EXT_OFFSET,&independent,sizeof(independent));
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(target,CAL_SLOT_SIZE);
-    flash_range_program(target,page,sizeof(page));
+    /* Commit the extension first. If power fails before or while writing the
+     * base, the base CRC is invalid and the older A/B slot wins. Writing base
+     * first could leave a valid base with an absent extension after power loss. */
+    flash_range_program(target+ALPHA_EXT_OFFSET,page+ALPHA_EXT_OFFSET,FLASH_PAGE_SIZE);
+    flash_range_program(target,page,ALPHA_EXT_OFFSET);
     restore_interrupts(irq);
     const CalibrationRecord *written=flash_record(target);
     if(!record_valid(written,current.payload.binding)||written->sequence!=current.sequence)return false;
     active_offset=target;return true;
+}
+bool calibration_store_independent_get(uint8_t id,bool second,
+                                       uint32_t *center,uint32_t *tolerance) {
+    if(id<1u||id>LIGHT_PROFILE_COUNT||!center||!tolerance)return false;
+    uint8_t i=(uint8_t)(id-1u);uint16_t mask=second?independent.mask2:independent.mask1;
+    if(!(mask&(1u<<i)))return false;
+    *center=second?independent.center2[i]:independent.center1[i];
+    *tolerance=second?independent.tolerance2[i]:independent.tolerance1[i];
+    return true;
+}
+bool calibration_store_independent_sync(uint16_t mask1,uint16_t mask2,
+        const uint32_t center1[9],const uint32_t tolerance1[9],
+        const uint32_t center2[9],const uint32_t tolerance2[9]) {
+    if(!(mask1|mask2)||((mask1|mask2)&~0x1ffu)||
+       (mask1&&(!center1||!tolerance1))||(mask2&&(!center2||!tolerance2)))return false;
+    for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
+        if((mask1&(1u<<i))&&(center1[i]>10000000u||!tolerance1[i]||tolerance1[i]>10000000u))return false;
+        if((mask2&(1u<<i))&&(center2[i]>10000000u||!tolerance2[i]||tolerance2[i]>10000000u))return false;
+    }
+    CalibrationRecord before=current;AlphaCalibrationExtension saved=independent;
+    uint32_t offset=active_offset;
+    for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
+        if(mask1&(1u<<i)){independent.center1[i]=center1[i];independent.tolerance1[i]=tolerance1[i];}
+        if(mask2&(1u<<i)){independent.center2[i]=center2[i];independent.tolerance2[i]=tolerance2[i];}
+    }
+    independent.mask1|=mask1;independent.mask2|=mask2;
+    if(persist())return true;
+    current=before;independent=saved;active_offset=offset;return false;
 }
 bool calibration_store_light_get(uint8_t id,uint32_t *low,uint32_t *high){
     if(id<1u||id>LIGHT_PROFILE_COUNT||!(current.payload.light_mask&(1u<<(id-1u)))||!low||!high)return false;

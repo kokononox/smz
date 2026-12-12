@@ -139,7 +139,9 @@ class ShiftWakeTests(unittest.TestCase):
         self.assertIn('dual_light_tolerance_mask=0u',store)
         self.assertIn('_Static_assert(sizeof(LegacyCalibrationPayloadV7)==sizeof(LegacyCalibrationPayloadV6),',store)
         self.assertIn('_Static_assert(sizeof(CalibrationRecord) <= 2u * FLASH_PAGE_SIZE',store)
-        self.assertIn('uint8_t page[2u * FLASH_PAGE_SIZE]',store)
+        self.assertIn('uint8_t page[3u * FLASH_PAGE_SIZE]',store)
+        self.assertIn('flash_range_program(target+ALPHA_EXT_OFFSET,page+ALPHA_EXT_OFFSET,FLASH_PAGE_SIZE)',store)
+        self.assertIn('flash_range_program(target,page,ALPHA_EXT_OFFSET)',store)
         # A record that has not changed must never erase a flash sector.
         self.assertIn('current.payload.wake_next_start==state->next_start&&',store)
         self.assertIn('current.payload.host_boot_s==state->host_boot_s)return true;',store)
