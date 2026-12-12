@@ -12,6 +12,7 @@ typedef enum GuardRuntimeEventType {
     GUARD_EVENT_DENIED = 3,
     GUARD_EVENT_FAULT = 4,
     GUARD_EVENT_WATCHDOG_TRIPPED = 5,
+    GUARD_EVENT_SENSOR_INTERLOCK = 6,
 } GuardRuntimeEventType;
 
 typedef struct GuardRuntimeEvent {

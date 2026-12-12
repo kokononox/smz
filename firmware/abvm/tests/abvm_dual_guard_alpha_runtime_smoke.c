@@ -65,7 +65,7 @@ int abvm_replace_interrupt_route(AbvmVm *vm,uint16_t route_id,uint32_t now) {
     (void)vm;(void)route_id;(void)now;return 1;
 }
 int abvm_pause(AbvmVm *vm,uint32_t now) {(void)vm;(void)now;return 1;}
-void abvm_stop(AbvmVm *vm,uint32_t now) {(void)vm;(void)now;}
+void abvm_stop(AbvmVm *vm,uint32_t now) {(void)now;vm->status=ABVM_STATUS_STOPPED;}
 bool light_sensor_latest_pair(LightSensorSnapshot *snapshot,uint32_t now) {
     (void)now;if(!snapshot)return false;*snapshot=pair_snapshot;return true;
 }
@@ -129,6 +129,52 @@ int main(void) {
             &vm,1050u,1150u,true,1100u,true,2100u,10u+i);
     assert(guard_runtime_active_profile()==0u);
 
-    puts("Alpha Guard: independent-axis gating, midpoint split, no legacy fallback passed");
+    /* Active route + persistent unclear pair: abort, including routes normally
+     * exempt from scene changes. An isolated transient must not abort. */
+    guard_runtime_stop();
+    pair_snapshot.primary_lux_tenths=pair_snapshot.secondary_lux_tenths=999999u;
+    pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+    vm.status=ABVM_STATUS_RUNNING;vm.route_id=5u;
+    assert(guard_runtime_start(100u));
+    guard_runtime_service(&vm,100u);
+    guard_runtime_service(&vm,1099u);
+    assert(vm.status==ABVM_STATUS_RUNNING);
+    pair_snapshot.primary_lux_tenths=pair_snapshot.secondary_lux_tenths=1000u;
+    guard_runtime_service(&vm,1100u);
+    assert(vm.status==ABVM_STATUS_RUNNING);
+    pair_snapshot.primary_lux_tenths=pair_snapshot.secondary_lux_tenths=999999u;
+    guard_runtime_service(&vm,1200u);
+    pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=251u;
+    guard_runtime_service(&vm,2200u); /* old pair must not establish a trip */
+    assert(vm.status==ABVM_STATUS_RUNNING);
+    pair_snapshot.primary_age_ms=pair_snapshot.secondary_age_ms=0u;
+    guard_runtime_service(&vm,2201u);
+    GuardRuntimeEvent e;
+    assert(vm.status==ABVM_STATUS_STOPPED&&!guard_runtime_running());
+    assert(guard_runtime_take_event(&e)&&e.type==GUARD_EVENT_SENSOR_INTERLOCK);
+    assert(!strcmp(e.reason,"both-sensors-unclear"));
+
+    /* Contradictory unique profiles trip; one unclear axis alone does not. */
+    pair_snapshot.primary_lux_tenths=1000u;pair_snapshot.secondary_lux_tenths=999999u;
+    vm.status=ABVM_STATUS_RUNNING;vm.route_id=8u;
+    assert(guard_runtime_start(3000u));
+    guard_runtime_service(&vm,3000u);guard_runtime_service(&vm,5000u);
+    assert(vm.status==ABVM_STATUS_RUNNING);
+    pair_snapshot.secondary_lux_tenths=1200u;
+    guard_runtime_service(&vm,5100u);guard_runtime_service(&vm,6100u);
+    assert(vm.status==ABVM_STATUS_STOPPED&&!guard_runtime_running());
+    assert(guard_runtime_take_event(&e)&&e.type==GUARD_EVENT_SENSOR_INTERLOCK);
+    assert(!strcmp(e.reason,"sensor-profile-conflict"));
+
+    /* Cycle-owned routes can execute with Guard stopped: they are not exempt. */
+    guard_runtime_stop();
+    pair_snapshot.primary_lux_tenths=pair_snapshot.secondary_lux_tenths=999999u;
+    vm.status=ABVM_STATUS_RUNNING;vm.route_id=3u;
+    guard_runtime_service(&vm,7000u);guard_runtime_service(&vm,8000u);
+    assert(vm.status==ABVM_STATUS_STOPPED);
+    assert(guard_runtime_take_event(&e)&&e.type==GUARD_EVENT_SENSOR_INTERLOCK);
+    assert(!strcmp(e.reason,"both-sensors-unclear"));
+
+    puts("Alpha Guard: independent-axis gating and sensor interlock passed");
     return 0;
 }

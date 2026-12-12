@@ -240,6 +240,10 @@ static bool board_booted_clockless;
 /* An operator stop is a decision about this session, not a state to be repaired:
  * the boot-time start must never undo it inside the same shift window. */
 static bool operator_stopped_since_boot;
+/* Fail closed on every Alpha boot/reset. No NVM write can race a brownout:
+ * a physical start is always required after power loss, including while a
+ * sensor alarm is being raised. Legacy firmware retains its prior behavior. */
+static bool sensor_interlock_latched = ABVM_ALPHA_MODE != 0;
 static void service_clock_request(uint32_t now);
 static void service_boot_resume(uint32_t now);
 static bool wake_host_up(void);
@@ -407,6 +411,7 @@ static void ambient_mouse_complete(uint32_t now) {
     if(ambient_mouse_available)ambient_mouse_arm_next(now);
 }
 static void service_ambient_mouse(uint32_t now) {
+    if(sensor_interlock_latched)return;
     if(shift_checkpoint)return;
     if(!ambient_mouse_available)return;
     if(ambient_mouse_inflight) {
@@ -469,6 +474,7 @@ static bool start_sound_whisper(GlobalWhisperProfile *selected,
     return true;
 }
 static void service_pending_sound_whisper(uint32_t now) {
+    if(sensor_interlock_latched)return;
     if(!pending_sound_whisper)return;
     if(cycle_runtime_restart_critical()) {
         pending_sound_whisper=false;
@@ -482,6 +488,7 @@ static void service_pending_sound_whisper(uint32_t now) {
         pending_sound_whisper=false;
 }
 static void service_global_sound_listener(uint32_t now) {
+    if(sensor_interlock_latched)return;
     if(!global_sound_enabled||pending_sound_whisper||
        cycle_runtime_restart_critical()||
        calibration_runtime_active()||ui_sound_watch_pending||
@@ -829,7 +836,10 @@ static void release_all_actors(uint32_t now) {
     buzzer_action_pending=false;ui_sound_watch_pending=false;
     ui_buzzer_reply_pending=false;ui_buzzer_sequence_reply=false;
 }
-static void start_control(uint32_t now) {
+static void start_control(uint32_t now,bool manual) {
+    if(sensor_interlock_latched&&!manual) {
+        printf("ERR|GUARD|SENSOR-INTERLOCK|start=manual-required\n");return;
+    }
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;shift_key_inflight=false;
     if(!calibration_store_shift_clear()){printf("ERR|SHIFT|nvm-reset\n");return;}
@@ -859,9 +869,13 @@ static void start_control(uint32_t now) {
                 return;
             }
             mirror_native_suspended=false;
+            sensor_interlock_latched=false;
+            buzzer_sensor_alarm_stop();
             printf("OK|GUARD|ON\n"); buzzer_play(BUZZER_CUE_START, now);
         }
         else printf("ERR|GUARD|START\n");
+    } else if (ABVM_ALPHA_MODE && sensor_interlock_latched) {
+        printf("ERR|GUARD|SENSOR-INTERLOCK|guard=unavailable\n");
     } else if (abvm_start_route(&vm, GAME_ROUTE_ID, now)) {
         mirror_native_suspended=false;
         printf("CONTROL|start|route=Game|guard=unavailable\n");
@@ -933,7 +947,7 @@ static void service_buttons(uint32_t now) {
     if(service_mirror_mode_buttons(now))return;
     if(mirror_receiver_active()||mirror_receiver_cleanup_pending())return;
     if(mirror_native_suspended) {
-        if(blue==BUTTON_SHORT)start_control(now);
+        if(blue==BUTTON_SHORT)start_control(now,true);
         return;
     }
     if(calibration_runtime_active()){
@@ -946,7 +960,7 @@ static void service_buttons(uint32_t now) {
     bool running=guard_runtime_running()||vm.status==ABVM_STATUS_RUNNING||vm.status==ABVM_STATUS_PAUSED;
     if(blue==BUTTON_DOWN&&running){stop_control(now);start_button.consumed=true;}
     else if(blue==BUTTON_LONG&&!running){calibration_runtime_blue_long(now);start_button.consumed=true;}
-    else if(blue==BUTTON_SHORT&&!running)start_control(now);
+    else if(blue==BUTTON_SHORT&&!running)start_control(now,true);
     if(yellow==BUTTON_LONG&&!running){calibration_runtime_yellow_long(now);pause_button.consumed=true;}
     else if(yellow==BUTTON_SHORT)toggle_pause(now);
 }
@@ -1520,7 +1534,7 @@ static void execute_command(char *line, uint32_t now) {
             ui_buzzer_reply_deadline=now+(uint32_t)duration;
         }
     }
-    else if (!strcmp(line, "START") || !strcmp(line, "GUARD|ON")) start_control(now);
+    else if (!strcmp(line, "START") || !strcmp(line, "GUARD|ON")) start_control(now,false);
     else if (!strcmp(line, "PAUSE")) {
         bool vm_ok = vm.status != ABVM_STATUS_RUNNING || abvm_pause(&vm, now);
         bool guard_ok = !guard_runtime_running() || guard_runtime_pause();
@@ -1679,7 +1693,20 @@ static void service_light(uint32_t now) {
             guard_runtime_expected_profile());
         uint32_t elapsed=guard_runtime_stage_elapsed(now);
         uint32_t watchdog=guard_runtime_watchdog_timeout_ms();
-        if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
+        if(guard_event.type==GUARD_EVENT_SENSOR_INTERLOCK) {
+            sensor_interlock_latched=true;
+            operator_stopped_since_boot=true;
+            pending_sound_whisper=false;
+            ui_light_trigger_pending=false;ui_sound_trigger_pending=false;
+            release_all_actors(now);
+            hid_keyboard_discard_completion();arm_uart_mouse_discard_completion();
+            cycle_runtime_manual_stop();
+            wake_phase=WAKE_PHASE_IDLE;wake_pulse_inflight=false;
+            buzzer_sensor_alarm_start(now);
+            printf("ERR|GUARD|SENSOR-INTERLOCK|action=stopped|reason=%s|restart=manual|lux1=%lu|lux2=%lu\n",
+                   guard_event.reason,(unsigned long)guard_event.lux1_tenths,
+                   (unsigned long)guard_event.lux2_tenths);
+        } else if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
             release_all_actors(now);
             cycle_runtime_hold(now);
             buzzer_watchdog_alarm_start(now);
@@ -1957,6 +1984,7 @@ static FinishDecision finish_decision(uint32_t now) {
     return decision;
 }
 static void service_cycle(uint32_t now) {
+    if(sensor_interlock_latched)return;
     service_cycle_events();
     bool arm_seen=arm_uart_host_usb_seen();
     ArmHostUsbState host=arm_seen?arm_uart_host_usb_state():
@@ -2079,6 +2107,7 @@ static void launch_shift_check(uint32_t now) {
     else printf("EVT|SHIFT|state=checking\n");
 }
 static void service_shift_check(uint32_t now) {
+    if(sensor_interlock_latched)return;
     /* A fresh Startup means the OS/round has changed. Temporary optical
      * interrupts do not invalidate the current round's identity. */
     if(vm.route_generation!=shift_generation) {
@@ -2157,6 +2186,7 @@ static void service_shift_check(uint32_t now) {
 }
 
 static void service_game_buffs(uint32_t now) {
+    if(sensor_interlock_latched)return;
     uint32_t delta=now-game_age_at;game_age_at=now;
     if (buff_generation!=vm.route_generation) {
         game_buff_end_game(&game_buffs);buff_checkpoint=false;
@@ -2219,6 +2249,7 @@ static void service_game_buffs(uint32_t now) {
 }
 
 static void service_vm(uint32_t now) {
+    if(sensor_interlock_latched)return;
     if(shift_checkpoint&&!vm.pending_release)return;
     if(buff_checkpoint && vm.route_id==GAME_ROUTE_ID && !vm.pending_release)return;
     /* Keep the foreground VM at its exact PC while Ambient owns the ARM mouse.
@@ -2778,7 +2809,7 @@ static void service_wake_recovery(uint32_t now) {
  * keyboard while the press is built: a round in flight already reaches the bridge
  * through its own check, and a calibration owns both buttons. */
 static bool clock_request_allowed(void) {
-    return wake_scheduler.enabled&&!wake_scheduler.synced&&
+    return !sensor_interlock_latched&&wake_scheduler.enabled&&!wake_scheduler.synced&&
            !clock_request_done&&wake_recovery_phase==WAKE_RECOVERY_IDLE&&
            !shift_checkpoint&&!calibration_runtime_active()&&
            vm.status!=ABVM_STATUS_RUNNING&&vm.status!=ABVM_STATUS_PAUSED&&
@@ -2834,6 +2865,7 @@ static bool shift_window_open(uint16_t *minute_out,ShiftKind *kind_out) {
     return kind!=SHIFT_GLOBAL;
 }
 static void service_boot_resume(uint32_t now) {
+    if(sensor_interlock_latched)return;
     bool clocked=wake_scheduler.synced;
     if(cycle_runtime_session_pending()) {
         uint16_t minute=0u;ShiftKind kind=SHIFT_GLOBAL;
@@ -2871,6 +2903,7 @@ static void service_boot_resume(uint32_t now) {
 }
 
 static void service_wake(uint32_t now) {
+    if(sensor_interlock_latched)return;
     /* Recovery owns the wake path while it runs: the host is asleep and there is
      * no clock sample to re-arm from until the pulse brings the bridge back.  A
      * deadline that expires inside that window fires nothing at all, so say so
@@ -2954,7 +2987,7 @@ static void service_wake(uint32_t now) {
             return;
         }
         printf("EVT|WAKE|state=start|attempt=%u\n",wake_attempts);
-        start_control(now);
+        start_control(now,false);
         if(!guard_runtime_running()&&vm.status!=ABVM_STATUS_RUNNING) {
             wake_retry_at=now+WAKE_RETRY_MS;
             printf("ERR|WAKE|start|retry-ms=%u\n",(unsigned)WAKE_RETRY_MS);
@@ -3237,6 +3270,8 @@ int main(void) {
                wake_scheduler.lead_minutes);
     else
         printf("EVT|WAKE|schedule|source=none|enabled=0\n");
+    if(sensor_interlock_latched)
+        printf("EVT|GUARD|SENSOR-INTERLOCK|boot=manual-start-required\n");
     if (wake_recovery_phase!=WAKE_RECOVERY_IDLE)
         printf("EVT|WAKE|recovery|armed|reason=%s|target=%02u:%02u|attempts=%u\n",
                wake_recovery_reason_text(),

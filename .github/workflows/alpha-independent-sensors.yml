@@ -3,7 +3,7 @@ name: Alpha independent-sensor WIP
 on:
   workflow_dispatch:
   push:
-    branches: [wip/alpha-independent-sensors]
+    branches: [wip/alpha-independent-sensors, wip/alpha-interlock-continuation]
     paths:
       - 'firmware/abvm/**'
       - 'docs/alpha-independent-sensors-WIP.md'

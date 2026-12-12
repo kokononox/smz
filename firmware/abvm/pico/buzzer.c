@@ -60,6 +60,7 @@ static const BuzzerTone transition_3[] = {{770,50,10},{880,50,10},{990,80,0}};
 static const BuzzerTone transition_4[] = {{880,50,10},{990,50,10},{1100,80,0}};
 static const BuzzerTone transition_5[] = {{990,50,10},{1100,50,10},{1210,80,0}};
 static const BuzzerTone transition_6[] = {{1100,50,10},{1210,50,10},{1320,80,0}};
+static const BuzzerTone sensor_interlock_cycle[] = {{450,120,70},{1450,120,70},{450,120,70},{1450,350,500}};
 static const BuzzerTone watchdog_cycle[] = {{620,180,20},{1000,180,20},{1380,180,20},{1000,180,0}};
 static BuzzerTone dynamic_tones[16];
 static BuzzerTone generated_tones[4];
@@ -67,7 +68,7 @@ static BuzzerTone calibration_custom[8];
 static uint8_t calibration_custom_count, calibration_custom_volume=100u, calibration_custom_envelope;
 static BuzzerTone system_cue_tones[23][8];
 static uint8_t system_cue_counts[23],system_cue_volumes[23],system_cue_envelopes[23];
-static bool watchdog_custom;
+static bool watchdog_custom, sensor_alarm;
 
 static const BuzzerPattern patterns[] = {
     [BUZZER_CUE_START] = {guard_start, ARRAY_COUNT(guard_start), 2u},
@@ -283,6 +284,14 @@ static void start_watchdog_sweep(uint32_t now) {
     priority=8u;active=true;gap_phase=false;sweep_active=true;
     tone_on(sweep_start_hz);deadline=now+sweep_duration_ms;
 }
+void buzzer_sensor_alarm_start(uint32_t now) {
+    watchdog_alarm=false; sensor_alarm=true;
+    begin(sensor_interlock_cycle,ARRAY_COUNT(sensor_interlock_cycle),9u,now);
+}
+void buzzer_sensor_alarm_stop(void) {
+    sensor_alarm=false;
+    if(active&&priority==9u) { active=false;sweep_active=false;priority=0u;tone_off(); }
+}
 void buzzer_watchdog_alarm_start(uint32_t now) {
     watchdog_alarm=true;watchdog_rising=true;
     watchdog_custom=begin_system(23u,8u,now);
@@ -370,10 +379,11 @@ void buzzer_service(uint32_t now) {
     if(!reached(now,deadline))return;
     if(!gap_phase){tone_off();uint16_t gap=tones[tone_index].gap_ms;if(gap){gap_phase=true;deadline=now+gap;return;}}
     gap_phase=false;if(++tone_index>=tone_count){
+        if(sensor_alarm){begin(sensor_interlock_cycle,ARRAY_COUNT(sensor_interlock_cycle),9u,now);return;}
         if(watchdog_alarm&&watchdog_custom){begin_system(23u,8u,now);return;}
         active=false;priority=0u;tone_off();return;
     }
     start_current_tone(now);
 }
-void buzzer_silence(void){watchdog_alarm=false;active=false;sweep_active=false;priority=0u;tone_off();}
+void buzzer_silence(void){sensor_alarm=false;watchdog_alarm=false;active=false;sweep_active=false;priority=0u;tone_off();}
 bool buzzer_active(void){return active;}

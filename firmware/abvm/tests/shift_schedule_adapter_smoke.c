@@ -14,6 +14,7 @@ static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_s
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
 static bool connected,guard_on=true,alarm;
+static bool sensor_interlock_latched;
 static unsigned switch_calls,reset_calls,typed,day_cues,night_cues;
 static uint8_t attempt_count,pending_target;
 static uint16_t switched_route;

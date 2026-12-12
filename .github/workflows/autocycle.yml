@@ -3,7 +3,7 @@ name: AutoCycle integration validation
 on:
   workflow_dispatch:
   push:
-    branches: [feat/photocell-status-experiment, wip/alpha-independent-sensors]
+    branches: [feat/photocell-status-experiment, wip/alpha-independent-sensors, wip/alpha-interlock-continuation]
     paths:
       - 'ams-shell/bridge/**'
       - 'firmware/abvm/**'
@@ -262,6 +262,21 @@ jobs:
           arm-none-eabi-g++ -fno-exceptions -fno-rtti -c "$RUNNER_TEMP/arm-toolchain-smoke.cpp" -o "$RUNNER_TEMP/arm-toolchain-smoke.o"
           test -f "$(arm-none-eabi-g++ -print-file-name=libstdc++.a)"
           command -v ninja
+      - name: Test Alpha interlock and physical capture contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python firmware/abvm/tests/test_alpha_interlock_wiring.py
+          cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c \
+            firmware/abvm/pico/guard_runtime.c -o "$RUNNER_TEMP/alpha-guard-interlock"
+          "$RUNNER_TEMP/alpha-guard-interlock"
+          cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+            -Ifirmware/abvm/tests/pico_stub -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/alpha_light_capture_smoke.c \
+            firmware/abvm/pico/light_sensor.c -o "$RUNNER_TEMP/alpha-capture"
+          "$RUNNER_TEMP/alpha-capture"
       - name: Compile ABP and build UF2
         shell: bash
         env:
@@ -335,6 +350,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Upload separate 30-template Alpha package
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-runtime-Alpha
+          path: ${{ runner.temp }}/native-runtime/**
+          retention-days: 14
+          if-no-files-found: error
+
   windows-app:
     name: modern-autocycle / Windows TestRunner
     needs: [abvm-pico]
@@ -404,6 +427,9 @@ jobs:
             'When one sensor uniquely confirms the active profile, the other must be ambiguous or unmatched and non-conflicting.',
             'Alpha collects fresh synchronized pairs for five seconds (at least eight samples, no gap over one second, and spread within twice the saved tolerance) before recentering only the unclear axis in RAM.',
             'The center is saved to flash after Guard stops. Two unclear sensors or conflicting unique readings never trigger recovery.',
+            'On any Pico boot or reset Alpha requires the physical start button before automatic operation.',
+            'Sustained uncertainty or a sensor conflict stops macros with a dedicated alarm; calibration and the one-second debounce require hardware testing.',
+            'Incomplete calibration disables single-axis recovery. Templates contain a smoke program until Studio exports your project.',
             'Temporary test build; hardware behavior still requires validation.'
           ) | Set-Content "$out/LIGHT-STATE-TEST.txt" -Encoding utf8
       - name: Stage and verify corrected CircuitPython runtime

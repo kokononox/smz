@@ -18,8 +18,8 @@ flash or deploy this branch.
   calibrated masks as a warning. While any position is missing, only agreement
   between the two uniquely matching axes identifies a calibrated profile;
   hysteresis single-axis retention and automatic sensor recovery are disabled.
-  An unknown sample launches no new light-triggered route; an already-running
-  route is not automatically paused or cancelled. Missing scenes can still
+  An unknown sample launches no new light-triggered route; a running route is
+  stopped on sustained dual uncertainty or conflicting unique readings. Missing scenes can still
   mimic calibrated scenes on BOTH axes: light readings cannot prove scene
   identity. A missing ordered step is not automatically skipped; it can wait
   and the existing watchdog may pause. Studio has not been updated to display
@@ -58,3 +58,17 @@ This is a WIP build only; no board has been tested.
   including recovery persistence after Guard stops and reset after stale samples.
 - Keep Alpha disabled by default. Never migrate legacy paired-ellipse tolerances
   into independent per-sensor tolerances without a separately validated policy.
+
+## Sensor interlock continuation (experimental)
+
+- One second of sustained dual uncertainty or conflicting unique classifications
+  stops the VM, releases actors, blocks automatic starts and sounds a dedicated
+  repeating buzzer. One unique sensor and one unclear sensor does not trip it.
+- On every Alpha boot or reset, all automatic cycle/wake starts require a
+  physical start button press. This conservative default removes the flash-write
+  brownout race but also disables automatic power-cut recovery until manually
+  started. Even an intentional Pico reset now needs the physical button.
+- Incomplete nine-profile calibration continues to disable one-axis recovery.
+- The one-second debounce and buzzer are provisional; sensor ambiguity during
+  natural transitions may cause false stops. Hardware and end-to-end USB release
+  testing is required. Serial START cannot clear a latched safety interlock.

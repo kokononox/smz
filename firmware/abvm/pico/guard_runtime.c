@@ -26,6 +26,9 @@
 #define GUARD_BUZZER_CUE_COUNT 23u
 #define GUARD_BUZZER_CUE_SIZE 52u
 #define GUARD_PAIR_MAX_AGE_SKEW_MS 250u
+/* Provisional debounce: validate on the actual board and scenes. */
+#define GUARD_ALPHA_UNCERTAIN_MS 1000u
+#define GUARD_ALPHA_INTERLOCK_MAX_AGE_MS 250u
 #define GUARD_RATIO_SCALE 32768u
 #define GUARD_ROUTE_DC 5u
 #define GUARD_ROUTE_RESTART 2u
@@ -103,6 +106,9 @@ typedef struct GuardState {
     bool watchdog_tripped;
     bool manual_game_catchup;
     bool whisper_was_active;
+    bool alpha_uncertain_timing;
+    uint8_t alpha_uncertain_kind;
+    uint32_t alpha_uncertain_since;
     bool last_pair_valid;
     uint32_t last_lux1_tenths;
     uint32_t last_lux2_tenths;
@@ -1306,6 +1312,8 @@ bool guard_runtime_start(uint32_t now) {
     guard.manual_game_catchup=false;
     guard.watchdog_deadline=0u;
     guard.whisper_was_active=false;
+    guard.alpha_uncertain_timing=false;
+    guard.alpha_uncertain_kind=0u;
     guard.stage_started_at=now;
     for(uint8_t i=0;i<GUARD_PROFILE_COUNT;++i)
         guard.profiles[i].next_allowed=0u;
@@ -1360,8 +1368,51 @@ bool guard_runtime_resume(void) {
     }
     return true;
 }
+/* Run before pending routes, including during DC/Targeted/Whisper, which
+ * normally suppress scene classification. Bad evidence must not launch a new
+ * route. A fresh pair is required at the end of the debounce window. */
+static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
+    if(!ABVM_ALPHA_MODE||!guard.dual_sensor||vm->status!=ABVM_STATUS_RUNNING) {
+        guard.alpha_uncertain_timing=false;
+        return false;
+    }
+    LightSensorSnapshot snapshot;
+    if(!paired_snapshot_ready(now,&snapshot)) {
+        guard.alpha_uncertain_timing=false;
+        return false; /* existing sensor-pair timeout handles missing data */
+    }
+    uint32_t age=snapshot.primary_age_ms>snapshot.secondary_age_ms?
+        snapshot.primary_age_ms:snapshot.secondary_age_ms;
+    guard.last_good_sample_at=now-age;
+    uint8_t a=alpha_unique(independent_axis_mask(false,snapshot.primary_lux_tenths));
+    uint8_t b=alpha_unique(independent_axis_mask(true,snapshot.secondary_lux_tenths));
+    uint8_t kind=(!a&&!b)?1u:((a&&b&&a!=b)?2u:0u);
+    if(!kind) { guard.alpha_uncertain_timing=false; return false; }
+    if(!guard.alpha_uncertain_timing||guard.alpha_uncertain_kind!=kind) {
+        guard.alpha_uncertain_timing=true;
+        guard.alpha_uncertain_kind=kind;
+        guard.alpha_uncertain_since=now;
+    } else if(reached(now,guard.alpha_uncertain_since+GUARD_ALPHA_UNCERTAIN_MS)&&
+              snapshot.primary_age_ms<=GUARD_ALPHA_INTERLOCK_MAX_AGE_MS&&
+              snapshot.secondary_age_ms<=GUARD_ALPHA_INTERLOCK_MAX_AGE_MS) {
+        guard.last_pair_valid=true;
+        guard.last_lux1_tenths=snapshot.primary_lux_tenths;
+        guard.last_lux2_tenths=snapshot.secondary_lux_tenths;
+        guard.last_difference_tenths=(int32_t)((int64_t)snapshot.secondary_lux_tenths-
+                                                (int64_t)snapshot.primary_lux_tenths);
+        guard.running=false;
+        abvm_stop(vm,now);
+        emit(GUARD_EVENT_SENSOR_INTERLOCK,guard.active,0u,0u,0u,
+             kind==1u?"both-sensors-unclear":"sensor-profile-conflict");
+    }
+    return true;
+}
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
-    if (!guard.running || guard.paused || !vm || vm->status == ABVM_STATUS_PAUSED) return;
+    if (!vm || vm->status == ABVM_STATUS_PAUSED) return;
+    /* Cycle-owned routes can run while the normal Guard state is stopped.
+     * Sensor interlock must still supervise those routes. */
+    if(alpha_sensor_interlock(vm,now))return;
+    if (!guard.running || guard.paused) return;
     if(guard.watchdog_enabled) {
         if(!guard.watchdog_deadline) {
             guard.stage_started_at=now;
