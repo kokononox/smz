@@ -93,3 +93,32 @@ jobs:
 
       - name: Build experimental Alpha firmware (not a release)
         run: cmake --build "$RUNNER_TEMP/alpha-build" --parallel 2
+
+      - name: Stage WIP UF2 with safety and provenance notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_dir="$RUNNER_TEMP/alpha-independent-sensors-wip"
+          uf2="$RUNNER_TEMP/alpha-build/ams_abvm_pico_alpha.uf2"
+          test -s "$uf2"
+          mkdir -p "$artifact_dir"
+          cp "$uf2" "$artifact_dir/ams_abvm_pico_alpha.uf2"
+          checksum="$(sha256sum "$artifact_dir/ams_abvm_pico_alpha.uf2" | awk '{print $1}')"
+          {
+            echo "EXPERIMENTAL WIP BUILD — NOT A RELEASE"
+            echo
+            echo "Alpha independent-sensor firmware. Not hardware-tested; use only for controlled evaluation."
+            echo "Do not distribute as a release image."
+            echo "Branch: $GITHUB_REF_NAME"
+            echo "Source commit: $GITHUB_SHA"
+            echo "CI run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "UF2 SHA-256: $checksum"
+          } > "$artifact_dir/README.txt"
+
+      - name: Upload downloadable WIP firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-independent-sensors-wip-${{ github.sha }}
+          path: ${{ runner.temp }}/alpha-independent-sensors-wip/*
+          if-no-files-found: error
+          retention-days: 14
