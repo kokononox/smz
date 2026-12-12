@@ -3,6 +3,7 @@
 #include <string.h>
 #include "light_sensor.h"
 #include "photocell_sensor.h"
+#include "alpha_independent_sensor.h"
 
 #define GUARD_VERSION_V1 1u
 #define GUARD_VERSION_V2 2u
@@ -49,6 +50,8 @@ typedef struct GuardProfile {
     int32_t difference_center_tenths;
     uint32_t difference_tolerance_tenths;
     bool dual_calibrated;
+    AlphaAxisProfile independent_primary;
+    AlphaAxisProfile independent_secondary;
     uint16_t photocell_center;
     uint16_t photocell_tolerance;
     uint16_t photocell_low;
@@ -112,6 +115,11 @@ typedef struct GuardState {
 
 static GuardState guard;
 
+static uint16_t independent_axis_mask(bool secondary,uint32_t lux_tenths);
+static bool inside_alpha_dual(const GuardProfile *profile,
+                              uint32_t lux1_tenths,uint32_t lux2_tenths,
+                              bool widened);
+
 static uint16_t read_u16_le(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
 }
@@ -159,6 +167,46 @@ static GuardProfile *profile_by_id(uint8_t id) {
         if (guard.profiles[i].id == id) return &guard.profiles[i];
     return NULL;
 }
+static uint16_t independent_axis_mask(bool secondary,uint32_t lux_tenths) {
+    AlphaAxisProfile axis[ALPHA_PROFILE_COUNT]={{0}};
+    for(uint8_t id=1u;id<=ALPHA_PROFILE_COUNT;++id) {
+        GuardProfile *profile=profile_by_id(id);
+        if(!profile)continue;
+        axis[id-1u]=secondary?profile->independent_secondary:
+                               profile->independent_primary;
+    }
+    return alpha_axis_matches(axis,lux_tenths);
+}
+static bool alpha_axis_inside(const AlphaAxisProfile *axis,uint32_t lux,
+                              uint32_t hysteresis) {
+    if(!axis||!axis->calibrated)return false;
+    uint32_t low=axis->low>hysteresis?axis->low-hysteresis:0u;
+    uint64_t high=(uint64_t)axis->high+hysteresis;
+    return lux>=low&&(uint64_t)lux<=high;
+}
+static bool inside_alpha_dual(const GuardProfile *profile,
+                              uint32_t lux1_tenths,uint32_t lux2_tenths,
+                              bool widened) {
+    if(!profile)return false;
+    uint16_t primary=independent_axis_mask(false,lux1_tenths);
+    uint16_t secondary=independent_axis_mask(true,lux2_tenths);
+    uint8_t id=alpha_decide(primary,secondary);
+    if(id)return id==profile->id;
+    if(!widened)return false;
+
+    /* Hysteresis may keep the current state only when neither sensor uniquely
+     * contradicts it. An ambiguous or out-of-range partner does not veto the
+     * uniquely healthy sensor. */
+    uint8_t primary_id=alpha_unique(primary);
+    uint8_t secondary_id=alpha_unique(secondary);
+    if((primary_id&&primary_id!=profile->id)||
+       (secondary_id&&secondary_id!=profile->id))
+        return false;
+    return alpha_axis_inside(&profile->independent_primary,lux1_tenths,
+                             profile->hysteresis)||
+           alpha_axis_inside(&profile->independent_secondary,lux2_tenths,
+                             profile->hysteresis);
+}
 static bool cooldown_active(const GuardProfile *profile,uint32_t now) {
     return profile&&profile->cooldown_ms&&profile->next_allowed&&
            !reached(now,profile->next_allowed);
@@ -187,6 +235,8 @@ static uint64_t magnitude_i64(int64_t value) {
 }
 static bool inside_dual(const GuardProfile *profile, uint32_t lux1_tenths,
                         uint32_t lux2_tenths, bool widened) {
+    if (ABVM_ALPHA_MODE)
+        return inside_alpha_dual(profile,lux1_tenths,lux2_tenths,widened);
     if (!profile->dual_calibrated) return false;
     uint64_t mean = (uint64_t)lux1_tenths + lux2_tenths;
     int64_t difference = (int64_t)lux2_tenths - (int64_t)lux1_tenths;
@@ -220,6 +270,13 @@ static bool inside(const GuardProfile *profile, uint32_t lux,
 static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
                                   uint32_t lux2_tenths, bool dual,
                                   uint8_t *matches_out) {
+    if (dual && ABVM_ALPHA_MODE) {
+        uint16_t primary=independent_axis_mask(false,lux1_tenths);
+        uint16_t secondary=independent_axis_mask(true,lux2_tenths);
+        uint8_t id=alpha_decide(primary,secondary);
+        if(matches_out)*matches_out=id?1u:((primary|secondary)?2u:0u);
+        return id?profile_by_id(id):NULL;
+    }
     GuardProfile *match = NULL;
     uint8_t matches = 0u;
     for (uint8_t i = 0; i < GUARD_PROFILE_COUNT; ++i)
@@ -343,6 +400,8 @@ static GuardProfile *unique_pair_or_photocell_match(
     bool photocell1_valid,uint16_t photocell1_adc,
     bool photocell2_valid,uint16_t photocell2_adc,uint8_t *matches_out) {
     (void)lux;
+    if(ABVM_ALPHA_MODE)
+        return unique_match(lux,lux1_tenths,lux2_tenths,true,matches_out);
     uint16_t candidates=dual_pair_candidate_mask(lux1_tenths,lux2_tenths);
     uint8_t matches=candidate_count(candidates);
     GuardProfile *match=single_candidate(candidates);
@@ -399,6 +458,8 @@ static bool project_pair_profile(const GuardProfile *profile,bool secondary,
     return true;
 }
 static uint8_t unique_axis_profile(bool secondary,uint32_t lux_tenths) {
+    if(ABVM_ALPHA_MODE)
+        return alpha_unique(independent_axis_mask(secondary,lux_tenths));
     uint8_t matches=0u,match_id=0u;
     for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
         GuardProfile *profile=&guard.profiles[i];
@@ -432,6 +493,92 @@ uint8_t guard_runtime_unique_secondary_profile(uint32_t lux2_tenths) {
 bool guard_runtime_dual_sensor_enabled(void) { return guard.dual_sensor; }
 bool guard_runtime_photocell_enabled(void) {
     return guard.dual_sensor&&guard.photocell_experiment;
+}
+uint16_t guard_runtime_independent_calibration_mask(bool secondary) {
+    uint16_t mask=0u;
+    if(!ABVM_ALPHA_MODE||!guard.dual_sensor)return 0u;
+    for(uint8_t id=1u;id<=GUARD_PROFILE_COUNT;++id) {
+        GuardProfile *profile=profile_by_id(id);
+        if(profile&&(secondary?profile->independent_secondary.calibrated:
+                              profile->independent_primary.calibrated))
+            mask|=(uint16_t)(1u<<(id-1u));
+    }
+    return mask;
+}
+uint16_t guard_runtime_independent_axis_matches(bool secondary,
+                                                uint32_t lux_tenths) {
+    if(!ABVM_ALPHA_MODE||!guard.dual_sensor)return 0u;
+    return independent_axis_mask(secondary,lux_tenths);
+}
+bool guard_runtime_alpha_independent_ready(void) {
+    if(!ABVM_ALPHA_MODE)return true;
+    return guard.dual_sensor&&
+        guard_runtime_independent_calibration_mask(false)==0x01ffu&&
+        guard_runtime_independent_calibration_mask(true)==0x01ffu;
+}
+bool guard_runtime_get_profile_independent_calibration(uint8_t profile_id,
+    bool secondary,uint32_t *center,uint32_t *tolerance,bool *calibrated) {
+    GuardProfile *profile=profile_by_id(profile_id);
+    if(!ABVM_ALPHA_MODE||!guard.dual_sensor||!profile||!center||
+       !tolerance||!calibrated)return false;
+    const AlphaAxisProfile *axis=secondary?&profile->independent_secondary:
+                                             &profile->independent_primary;
+    *center=axis->center;
+    *tolerance=axis->tolerance;
+    *calibrated=axis->calibrated;
+    return true;
+}
+bool guard_runtime_validate_independent_calibrations_mask(
+    uint16_t mask1,const uint32_t centers1[9],const uint32_t tolerances1[9],
+    uint16_t mask2,const uint32_t centers2[9],const uint32_t tolerances2[9]) {
+    if(!ABVM_ALPHA_MODE||!guard.dual_sensor||
+       ((mask1|mask2)&~0x01ffu)||
+       (mask1&&(!centers1||!tolerances1))||
+       (mask2&&(!centers2||!tolerances2))||!(mask1|mask2))
+        return false;
+    for(uint8_t i=0u;i<GUARD_PROFILE_COUNT;++i) {
+        if((mask1&(uint16_t)(1u<<i))&&
+           (centers1[i]>10000000u||!tolerances1[i]||
+            tolerances1[i]>10000000u))return false;
+        if((mask2&(uint16_t)(1u<<i))&&
+           (centers2[i]>10000000u||!tolerances2[i]||
+            tolerances2[i]>10000000u))return false;
+    }
+    return true;
+}
+bool guard_runtime_set_independent_calibrations_mask(
+    uint16_t mask1,const uint32_t centers1[9],const uint32_t tolerances1[9],
+    uint16_t mask2,const uint32_t centers2[9],const uint32_t tolerances2[9]) {
+    if(!guard_runtime_validate_independent_calibrations_mask(
+            mask1,centers1,tolerances1,mask2,centers2,tolerances2))
+        return false;
+    AlphaAxisProfile primary[ALPHA_PROFILE_COUNT]={{0}};
+    AlphaAxisProfile secondary[ALPHA_PROFILE_COUNT]={{0}};
+    for(uint8_t id=1u;id<=GUARD_PROFILE_COUNT;++id) {
+        GuardProfile *profile=profile_by_id(id);
+        if(!profile)return false;
+        primary[id-1u]=profile->independent_primary;
+        secondary[id-1u]=profile->independent_secondary;
+        uint8_t index=(uint8_t)(id-1u);
+        if(mask1&(uint16_t)(1u<<index))
+            primary[index]=(AlphaAxisProfile){
+                .center=centers1[index],.tolerance=tolerances1[index],
+                .calibrated=true
+            };
+        if(mask2&(uint16_t)(1u<<index))
+            secondary[index]=(AlphaAxisProfile){
+                .center=centers2[index],.tolerance=tolerances2[index],
+                .calibrated=true
+            };
+    }
+    alpha_fit_axis(primary);
+    alpha_fit_axis(secondary);
+    for(uint8_t id=1u;id<=GUARD_PROFILE_COUNT;++id) {
+        GuardProfile *profile=profile_by_id(id);
+        profile->independent_primary=primary[id-1u];
+        profile->independent_secondary=secondary[id-1u];
+    }
+    return true;
 }
 uint16_t guard_runtime_dual_calibration_mask(void) {
     uint16_t mask = 0u;
@@ -1130,6 +1277,7 @@ static bool observe_latest_light(AbvmVm *vm,uint32_t now) {
 }
 bool guard_runtime_start(uint32_t now) {
     if (!guard.available) return false;
+    if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready())return false;
     if(guard.dual_sensor) {
         LightSensorSnapshot snapshot;
         if(!paired_snapshot_ready(now,&snapshot))return false;

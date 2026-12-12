@@ -25,7 +25,8 @@ typedef struct LightCalibrationResult {
     /* Extremes of each synchronized sensor sample, in tenths of a lux. */
     uint32_t minimum_primary_tenths, maximum_primary_tenths;
     uint32_t minimum_secondary_tenths, maximum_secondary_tenths;
-    /* Experimental auto-tolerance proposals; not applied to Guard yet. */
+    /* Per-sensor max-deviation proposals (tenths of lux). Alpha uses these
+     * after applying its floor/noise gate; legacy modes ignore them. */
     uint32_t automatic_primary_tolerance_tenths;
     uint32_t automatic_secondary_tolerance_tenths;
     /* The Guard stores M=(L1+L2)/2 as twice-M in tenths, preserving half-tenths. */

@@ -1,6 +1,6 @@
 #ifndef AMS_ALPHA_INDEPENDENT_SENSOR_H
 #define AMS_ALPHA_INDEPENDENT_SENSOR_H
-/* Experimental pure logic, not yet connected to runtime or flash storage.
+/* Pure Alpha classifier/recovery helpers used by Guard and calibration.
  * Values are in tenths of a lux. Split overlapping intervals at the middle of
  * the overlap, clamped if necessary to preserve distinct measured centres. */
 #include <stdbool.h>

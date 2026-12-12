@@ -1,0 +1,95 @@
+name: Alpha independent-sensor WIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wip/alpha-independent-sensors]
+    paths:
+      - 'firmware/abvm/**'
+      - 'docs/alpha-independent-sensors-WIP.md'
+      - '.github/workflows/alpha-independent-sensors.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  alpha-firmware:
+    name: Alpha host contracts and Pico firmware build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y cmake ninja-build
+
+      - name: Install ARM GNU Toolchain 14.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/arm-gnu-toolchain.tar.xz"
+          install_dir="$RUNNER_TEMP/arm-gnu-toolchain-14.2.rel1"
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 30 --max-time 600 \
+            --output "$archive" \
+            'https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz'
+          mkdir -p "$install_dir"
+          tar -xJf "$archive" -C "$install_dir" --strip-components=1
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
+          "$install_dir/bin/arm-none-eabi-gcc" --version
+
+      - name: Check out pinned Pico SDK
+        uses: actions/checkout@v4
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: 2.3.1
+          path: pico-sdk
+          submodules: recursive
+
+      - name: Configure Pico SDK path
+        run: echo "PICO_SDK_PATH=$GITHUB_WORKSPACE/pico-sdk" >> "$GITHUB_ENV"
+
+      - name: Run host-side Alpha and legacy calibration contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror \
+            -Ifirmware/abvm/pico \
+            firmware/abvm/tests/alpha_independent_sensor_smoke.c \
+            -o "$RUNNER_TEMP/alpha-independent-smoke"
+          "$RUNNER_TEMP/alpha-independent-smoke"
+          cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
+            firmware/abvm/pico/calibration_runtime.c \
+            -o "$RUNNER_TEMP/alpha-calibration-smoke"
+          "$RUNNER_TEMP/alpha-calibration-smoke"
+          cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c \
+            firmware/abvm/pico/guard_runtime.c \
+            -o "$RUNNER_TEMP/alpha-guard-smoke"
+          "$RUNNER_TEMP/alpha-guard-smoke"
+          cc -std=c11 -Wall -Wextra -Werror \
+            -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+            firmware/abvm/tests/light_calibration_runtime_smoke.c \
+            firmware/abvm/pico/calibration_runtime.c \
+            -o "$RUNNER_TEMP/legacy-calibration-smoke"
+          "$RUNNER_TEMP/legacy-calibration-smoke"
+
+      - name: Compile Alpha smoke project
+        run: |
+          python tools/abvm.py compile firmware/abvm/tests/abvm_dual_guard_smoke.amsj \
+            "$RUNNER_TEMP/alpha-smoke.abp" \
+            --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
+
+      - name: Configure experimental Alpha firmware
+        run: |
+          cmake -S firmware/abvm/pico -B "$RUNNER_TEMP/alpha-build" -G Ninja \
+            -DABVM_PROGRAM="$RUNNER_TEMP/alpha-smoke.abp" \
+            -DABVM_ALPHA_MODE=ON
+
+      - name: Build experimental Alpha firmware (not a release)
+        run: cmake --build "$RUNNER_TEMP/alpha-build" --parallel 2

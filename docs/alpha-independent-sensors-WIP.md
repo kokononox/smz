@@ -1,37 +1,72 @@
 # Alpha independent sensors — work in progress
 
-This branch is NOT a firmware release. The classifier/recovery prototype in
-`firmware/abvm/pico/alpha_independent_sensor.h` is not called by the runtime.
-Experimental independent-axis storage is present and host-tested, but is not
-connected to runtime calibration or Studio. Synchronized physical calibration
-now measures each sensor’s extrema and proposes separate tolerances (maximum
-deviation from that sensor’s mean with a 2-lux floor matching the existing
-Studio minimum). These are experimental proposals: they are not stored or
-used by Guard, and unstable captures still need a rejection policy. Do not flash or deploy this branch.
+This branch is **not a firmware release**. The Alpha-only classifier and
+recovery are now wired into Guard and physical calibration; the work remains
+experimental until the full Pico build, Studio contract review, and hardware
+checks pass. Do not flash or deploy this branch.
 
-The isolated smoke test can be run with:
+## Implemented on this branch
+
+- Alpha classifies each BH1750 independently using a measured center and its
+  own noise-derived tolerance. Overlapping ranges are split at their midpoint;
+  identical centers remain ambiguous rather than being assigned by profile ID.
+- Synchronized five-second physical calibration stores the two measured centers
+  and separate tolerances. Tolerance has a 2-lux floor and captures above
+  `max(2 lux, 25% of center)` are rejected as noisy. Legacy modes continue using
+  the paired ellipse and ignore these proposals.
+- Guard start is blocked until both independent sensors have all nine saved
+  positions. Missing/corrupt independent records never fall back to the legacy
+  paired ellipse. The startup response reports each sensor's missing mask.
+- If exactly one sensor uniquely confirms the active profile, an ambiguous or
+  unmatched partner may be recentered only after five uninterrupted seconds of
+  fresh synchronized samples (at least eight samples, no gap over one second,
+  and full-window spread within twice that sensor's saved tolerance). Conflicting
+  unique readings or two unclear sensors do not trigger recovery.
+- The recovered center updates the in-memory classifier immediately. Flash
+  writes are deferred until Guard stops to avoid pausing the live sensor loop;
+  a power loss before that commit can lose the pending center.
+- The optional independent-calibration flash extension remains separate from
+  the legacy v12 base record. Older firmware can erase it on a later write;
+  absence then requires recalibration, never inferred tolerances from the old
+  ellipse.
+
+## Host tests run locally
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -Ifirmware/abvm/pico \
   firmware/abvm/tests/alpha_independent_sensor_smoke.c -o /tmp/alpha-independent
 /tmp/alpha-independent
+
+cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+  firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
+  firmware/abvm/pico/calibration_runtime.c -o /tmp/alpha-calibration
+/tmp/alpha-calibration
+
+cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+  firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c \
+  firmware/abvm/pico/guard_runtime.c -o /tmp/alpha-guard
+/tmp/alpha-guard
+
+cc -std=c11 -Wall -Wextra -Werror \
+  -Ifirmware/abvm/include -Ifirmware/abvm/pico \
+  firmware/abvm/tests/light_calibration_runtime_smoke.c \
+  firmware/abvm/pico/calibration_runtime.c -o /tmp/legacy-calibration
+/tmp/legacy-calibration
 ```
 
-Before any release: connect calibrated per-sensor centers/tolerances and fitting
-to all classifier paths, integrate the optional independent flash extension with calibration and boot,
-define a visible recalibration/blocking path for absent independent records,
-implement uninterrupted five-second recovery and persistence,
-review guarding transitions and hysteresis, update Studio/descriptor contracts,
-add persistence/power-loss and end-to-end tests, run actual Alpha CI and hardware
-checks. Legacy paired-ellipse tolerances cannot be recovered as independently
-measured sensor tolerances: do not silently relabel them. Until an explicit
-migration policy is validated, require safe recalibration or safe blocking.
-The experiment needs a deliberate noise/spread policy and loss/staleness reset.
-The prototype checks spread over the entire capture, including samples evicted
-from the bounded median ring; its caller still needs to choose a spread limit.
+An Alpha-only GitHub Actions workflow now runs these host contracts before
+building the Pico target. That workflow and a full Pico build have not yet been
+verified on CI in this update; no board has been tested.
 
-The unchanged v12 base record remains readable by older firmware. The optional
-extension is committed first, then the base, into the alternate sector, and
-validated alongside it. Old firmware can erase this extension on a subsequent
-write: independent calibration must then be considered absent, never inferred
-from the old ellipse. Host simulation is not a power-cut test on real hardware.
+## Still required before release
+
+- Review and update the Studio calibration/event contract for Alpha's independent
+  centers and tolerances; verify the serial UI displays the recalibration block.
+- Run the new branch workflow and a full Alpha-mode Pico build with the pinned
+  SDK/toolchain. Do not publish the resulting WIP image as an installable release.
+- Add flash-extension power-cut/corruption tests and verify behavior on hardware,
+  including recovery persistence after Guard stops and reset after stale samples.
+- Keep Alpha disabled by default. Never migrate legacy paired-ellipse tolerances
+  into independent per-sensor tolerances without a separately validated policy.

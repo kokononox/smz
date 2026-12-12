@@ -2,48 +2,121 @@
 #error "This smoke test must be compiled with ABVM_ALPHA_MODE=1"
 #endif
 
-#define main alpha_legacy_photocell_tests
-#include "abvm_dual_guard_photocell_runtime_smoke.c"
-#undef main
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "guard_runtime.h"
+#include "light_sensor.h"
 
-int main(int argc,char **argv) {
-    if(argc!=2)return 2;
-    FILE *file=fopen(argv[1],"rb");
-    if(!file)return 2;
-    fseek(file,0,SEEK_END);
-    long length=ftell(file);
-    rewind(file);
-    uint8_t *image=malloc((size_t)length);
-    if(!image||fread(image,1,(size_t)length,file)!=(size_t)length)return 2;
-    fclose(file);
+#define PROFILE_COUNT 9u
+#define PROFILE_SIZE_V8 96u
+#define DESCRIPTOR_SIZE (8u+PROFILE_COUNT*PROFILE_SIZE_V8)
 
-    pair_snapshot=(LightSensorSnapshot){
-        .primary_valid=true,.secondary_present=true,.secondary_valid=true,
-        .primary_lux_tenths=957u,.primary_age_ms=0u,
-        .secondary_lux_tenths=1043u,.secondary_age_ms=0u
-    };
-    AbvmVm vm;
-    if(!require(abvm_init(&vm,image,(size_t)length),"ABP image")||
-       !require(guard_runtime_init(&vm),"v8 descriptor")||
-       !require(!guard_runtime_photocell_enabled(),
-                "Alpha disables photocell support"))
-        return 1;
-    if(!require(make_pair_profiles_ambiguous(),
-                "overlapping BH1750 candidates are stored")||
-       !require(guard_runtime_start(0u),"runtime starts with fresh pair"))
-        return 1;
+static uint8_t descriptor[DESCRIPTOR_SIZE];
+static LightSensorSnapshot pair_snapshot={
+    .primary_valid=true,.secondary_present=true,.secondary_valid=true,
+    .primary_lux_tenths=1000u,.primary_age_ms=0u,
+    .secondary_lux_tenths=1000u,.secondary_age_ms=0u
+};
 
-    /* This photocell pair would select P1 in the regular v8 runtime. Alpha
-     * must ignore it and leave an unresolved dual-BH1750 overlap unknown. */
-    guard_runtime_observe_pair_with_photocells(
-        &vm,957u,1043u,true,1100u,true,2100u,10u);
-    GuardRuntimeEvent event;
-    if(!require(!guard_runtime_take_event(&event)&&
-                guard_runtime_active_profile()==0u,
-                "photocells cannot arbitrate in Alpha"))
-        return 1;
+static void put_u16(uint8_t *p,uint16_t value) {
+    p[0]=(uint8_t)value;p[1]=(uint8_t)(value>>8);
+}
+static void put_u32(uint8_t *p,uint32_t value) {
+    p[0]=(uint8_t)value;p[1]=(uint8_t)(value>>8);
+    p[2]=(uint8_t)(value>>16);p[3]=(uint8_t)(value>>24);
+}
+static void make_descriptor(void) {
+    memset(descriptor,0,sizeof(descriptor));
+    descriptor[0]=8u;descriptor[1]=PROFILE_COUNT;
+    descriptor[2]=0u;descriptor[3]=1u;
+    put_u32(descriptor+4u,1000u);
+    for(uint8_t id=1u;id<=PROFILE_COUNT;++id) {
+        uint8_t *item=descriptor+8u+(uint32_t)(id-1u)*PROFILE_SIZE_V8;
+        item[0]=id;item[1]=id;
+        put_u16(item+2u,(uint16_t)(100u+id));
+        put_u32(item+4u,0u);put_u32(item+8u,1000000u);
+        put_u32(item+12u,0u);put_u32(item+16u,0u);
+        put_u32(item+20u,0u);
+        item[24]=0u;item[25]=100u;item[26]=0u;item[27]=0u;
+        uint8_t *axes=item+76u;
+        uint32_t legacy_mean=id==2u?2200u:4000u+(uint32_t)id*100u;
+        int32_t legacy_difference=id==2u?100:0;
+        put_u32(axes,legacy_mean);put_u32(axes+4u,100u);
+        put_u32(axes+8u,(uint32_t)legacy_difference);
+        put_u32(axes+12u,100u);
+        put_u16(axes+16u,0u);put_u16(axes+18u,150u);
+    }
+}
 
-    free(image);
-    puts("Alpha Guard: photocells disabled and candidate arbitration skipped");
+int abvm_find_constant(const AbvmVm *vm,uint8_t kind,uint16_t *constant_id,
+                       const uint8_t **payload,uint32_t *size) {
+    (void)vm;
+    if(kind!=ABVM_CONST_GUARD||!constant_id||!payload||!size)return 0;
+    *constant_id=1u;*payload=descriptor;*size=sizeof(descriptor);return 1;
+}
+int abvm_start_route(AbvmVm *vm,uint16_t route_id,uint32_t now) {
+    (void)vm;(void)route_id;(void)now;return 1;
+}
+int abvm_interrupt_route(AbvmVm *vm,uint16_t route_id,uint32_t now) {
+    (void)vm;(void)route_id;(void)now;return 1;
+}
+int abvm_replace_interrupt_route(AbvmVm *vm,uint16_t route_id,uint32_t now) {
+    (void)vm;(void)route_id;(void)now;return 1;
+}
+int abvm_pause(AbvmVm *vm,uint32_t now) {(void)vm;(void)now;return 1;}
+void abvm_stop(AbvmVm *vm,uint32_t now) {(void)vm;(void)now;}
+bool light_sensor_latest_pair(LightSensorSnapshot *snapshot,uint32_t now) {
+    (void)now;if(!snapshot)return false;*snapshot=pair_snapshot;return true;
+}
+bool light_sensor_latest(uint32_t *lux,uint32_t *age,uint32_t now) {
+    (void)lux;(void)age;(void)now;return false;
+}
+bool photocell_sensor_latest(uint16_t *adc,uint32_t *mv,uint32_t *age,
+                             uint32_t now) {
+    (void)adc;(void)mv;(void)age;(void)now;return false;
+}
+bool photocell_sensor_latest_second(uint16_t *adc,uint32_t *mv,uint32_t *age,
+                                    uint32_t now) {
+    (void)adc;(void)mv;(void)age;(void)now;return false;
+}
+
+int main(void) {
+    make_descriptor();
+    AbvmVm vm={0};
+    assert(guard_runtime_init(&vm));
+    assert(guard_runtime_dual_sensor_enabled());
+    assert(!guard_runtime_photocell_enabled());
+    assert(guard_runtime_dual_sensor_ready(0u));
+
+    /* Valid legacy ellipse rows exist, but cannot satisfy Alpha or start Guard. */
+    assert(!guard_runtime_alpha_independent_ready());
+    assert(guard_runtime_independent_calibration_mask(false)==0u);
+    assert(guard_runtime_independent_axis_matches(false,1000u)==0u);
+    assert(!guard_runtime_start(0u));
+
+    uint32_t centers1[PROFILE_COUNT],tolerances1[PROFILE_COUNT];
+    uint32_t centers2[PROFILE_COUNT],tolerances2[PROFILE_COUNT];
+    for(uint8_t i=0u;i<PROFILE_COUNT;++i) {
+        centers1[i]=centers2[i]=i==0u?1000u:
+            (i==1u?1200u:3000u+(uint32_t)i*1000u);
+        tolerances1[i]=tolerances2[i]=i<2u?200u:100u;
+    }
+    assert(guard_runtime_set_independent_calibrations_mask(0x01ffu,
+        centers1,tolerances1,0x01ffu,centers2,tolerances2));
+    assert(guard_runtime_alpha_independent_ready());
+    assert(guard_runtime_start(1u));
+    assert(guard_runtime_unique_primary_profile(1100u)==1u);
+    assert(guard_runtime_unique_primary_profile(1101u)==2u);
+    assert(guard_runtime_independent_axis_matches(false,1100u)==0x0001u);
+
+    /* The legacy ellipse uniquely recognizes P2 for this pair, while the
+     * independent sensors uniquely disagree (P1 vs P2). Alpha must stay unknown. */
+    for(uint8_t i=0u;i<2u;++i)
+        guard_runtime_observe_pair_with_photocells(
+            &vm,1050u,1150u,true,1100u,true,2100u,10u+i);
+    assert(guard_runtime_active_profile()==0u);
+
+    puts("Alpha Guard: independent-axis gating, midpoint split, no legacy fallback passed");
     return 0;
 }

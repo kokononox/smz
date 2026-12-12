@@ -53,6 +53,23 @@ bool guard_runtime_take_event(GuardRuntimeEvent *event);
 bool guard_runtime_dual_sensor_enabled(void);
 bool guard_runtime_photocell_enabled(void);
 bool guard_runtime_dual_sensor_ready(uint32_t now);
+/* Alpha requires separately measured centers and tolerances for both sensors
+ * at all nine positions; legacy paired calibration is never a fallback. */
+bool guard_runtime_alpha_independent_ready(void);
+uint16_t guard_runtime_independent_calibration_mask(bool secondary);
+uint16_t guard_runtime_independent_axis_matches(bool secondary,
+                                                uint32_t lux_tenths);
+bool guard_runtime_get_profile_independent_calibration(uint8_t profile_id,
+    bool secondary, uint32_t *center_tenths, uint32_t *tolerance_tenths,
+    bool *calibrated);
+bool guard_runtime_validate_independent_calibrations_mask(
+    uint16_t mask1, const uint32_t centers1[9],
+    const uint32_t tolerances1[9], uint16_t mask2,
+    const uint32_t centers2[9], const uint32_t tolerances2[9]);
+bool guard_runtime_set_independent_calibrations_mask(
+    uint16_t mask1, const uint32_t centers1[9],
+    const uint32_t tolerances1[9], uint16_t mask2,
+    const uint32_t centers2[9], const uint32_t tolerances2[9]);
 uint16_t guard_runtime_dual_calibration_mask(void);
 uint16_t guard_runtime_photocell_calibration_mask(void);
 bool guard_runtime_profile_pair_calibrated(uint8_t profile_id);

@@ -5,6 +5,7 @@
 #include "calibration_store.h"
 #include "guard_runtime.h"
 #include "light_sensor.h"
+#include "alpha_independent_sensor.h"
 static uint32_t lo[9]={70,120,170,390,490,590,690,790,890};
 static uint32_t hi[9]={130,180,230,410,510,610,710,810,910};
 static uint32_t base_lo[9],base_hi[9];
@@ -14,6 +15,7 @@ static bool base_available,ready,fail_save,dual_sensor_enabled;
 static bool pair_result;
 static uint32_t pair_sample_mean=2050u;
 static int32_t pair_sample_difference=110;
+static uint32_t sample_auto_primary=20u,sample_auto_secondary=20u;
 static uint32_t pair_mean[9]={2000,4000,6000,8000,10000,12000,14000,16000,18000};
 static uint32_t pair_mean_tolerance[9]={40,40,40,40,40,40,40,40,40};
 static int32_t pair_difference[9]={100,200,300,400,500,600,700,800,900};
@@ -40,10 +42,41 @@ static uint32_t pair_saved_mean[9];
 static uint32_t pair_saved_mean_tolerance[9];
 static int32_t pair_saved_difference[9];
 static uint32_t pair_saved_difference_tolerance[9];
+static uint16_t alpha_runtime_mask1,alpha_runtime_mask2;
+static uint16_t alpha_saved_mask1,alpha_saved_mask2;
+static uint32_t alpha_centers1[9],alpha_tolerances1[9];
+static uint32_t alpha_centers2[9],alpha_tolerances2[9];
+static uint32_t alpha_saved_centers1[9],alpha_saved_tolerances1[9];
+static uint32_t alpha_saved_centers2[9],alpha_saved_tolerances2[9];
 static bool guard_running,guard_paused_state,live_pair_available;
 static uint8_t active_profile;
 static LightSensorSnapshot live_pair;
 void calibration_store_init(const AbvmVm *vm){(void)vm;}
+bool calibration_store_independent_get(uint8_t id,bool second,
+                                       uint32_t *center,uint32_t *tolerance){
+ if(id<1u||id>9u||!center||!tolerance)return false;
+ uint16_t mask=second?alpha_saved_mask2:alpha_saved_mask1;
+ if(!(mask&(uint16_t)(1u<<(id-1u))))return false;
+ *center=second?alpha_saved_centers2[id-1u]:alpha_saved_centers1[id-1u];
+ *tolerance=second?alpha_saved_tolerances2[id-1u]:alpha_saved_tolerances1[id-1u];
+ return true;
+}
+bool calibration_store_independent_sync(uint16_t mask1,uint16_t mask2,
+ const uint32_t centers1[9],const uint32_t tolerances1[9],
+ const uint32_t centers2[9],const uint32_t tolerances2[9]){
+ if(fail_save||!centers1||!tolerances1||!centers2||!tolerances2)return false;
+ for(int i=0;i<9;i++){
+  if(mask1&(uint16_t)(1u<<i)){
+   alpha_saved_centers1[i]=centers1[i];
+   alpha_saved_tolerances1[i]=tolerances1[i];
+  }
+  if(mask2&(uint16_t)(1u<<i)){
+   alpha_saved_centers2[i]=centers2[i];
+   alpha_saved_tolerances2[i]=tolerances2[i];
+  }
+ }
+ alpha_saved_mask1|=mask1;alpha_saved_mask2|=mask2;return true;
+}
 bool calibration_store_light_get(uint8_t id,uint32_t *l,uint32_t *h){
  if(!base_available||id<1u||id>9u||!l||!h)return false;
  *l=base_lo[id-1u];*h=base_hi[id-1u];return true;
@@ -132,6 +165,75 @@ bool guard_runtime_set_profile_range(uint8_t id,uint32_t l,uint32_t h){
 }
 bool guard_runtime_dual_sensor_enabled(void){return dual_sensor_enabled;}
 bool guard_runtime_photocell_enabled(void){return photocell_enabled;}
+uint16_t guard_runtime_independent_calibration_mask(bool secondary){
+ return secondary?alpha_runtime_mask2:alpha_runtime_mask1;
+}
+bool guard_runtime_get_profile_independent_calibration(uint8_t id,
+ bool secondary,uint32_t *center,uint32_t *tolerance,bool *calibrated){
+ if(id<1u||id>9u||!center||!tolerance||!calibrated)return false;
+ uint16_t mask=secondary?alpha_runtime_mask2:alpha_runtime_mask1;
+ *center=secondary?alpha_centers2[id-1u]:alpha_centers1[id-1u];
+ *tolerance=secondary?alpha_tolerances2[id-1u]:alpha_tolerances1[id-1u];
+ *calibrated=(mask&(uint16_t)(1u<<(id-1u)))!=0u;return true;
+}
+bool guard_runtime_validate_independent_calibrations_mask(uint16_t mask1,
+ const uint32_t centers1[9],const uint32_t tolerances1[9],uint16_t mask2,
+ const uint32_t centers2[9],const uint32_t tolerances2[9]){
+ if(!dual_sensor_enabled||((mask1|mask2)&~0x01ffu)||
+    (mask1&&(!centers1||!tolerances1))||
+    (mask2&&(!centers2||!tolerances2))||!(mask1|mask2))return false;
+ for(int i=0;i<9;i++){
+  if((mask1&(uint16_t)(1u<<i))&&
+     (centers1[i]>10000000u||!tolerances1[i]||tolerances1[i]>10000000u))
+   return false;
+  if((mask2&(uint16_t)(1u<<i))&&
+     (centers2[i]>10000000u||!tolerances2[i]||tolerances2[i]>10000000u))
+   return false;
+ }
+ return true;
+}
+bool guard_runtime_set_independent_calibrations_mask(uint16_t mask1,
+ const uint32_t centers1[9],const uint32_t tolerances1[9],uint16_t mask2,
+ const uint32_t centers2[9],const uint32_t tolerances2[9]){
+ if(!guard_runtime_validate_independent_calibrations_mask(mask1,centers1,
+     tolerances1,mask2,centers2,tolerances2))return false;
+ for(int i=0;i<9;i++){
+  if(mask1&(uint16_t)(1u<<i)){
+   alpha_centers1[i]=centers1[i];alpha_tolerances1[i]=tolerances1[i];
+  }
+  if(mask2&(uint16_t)(1u<<i)){
+   alpha_centers2[i]=centers2[i];alpha_tolerances2[i]=tolerances2[i];
+  }
+ }
+ alpha_runtime_mask1|=mask1;alpha_runtime_mask2|=mask2;
+ AlphaAxisProfile axis1[9]={{0}},axis2[9]={{0}};
+ for(int i=0;i<9;i++){
+  axis1[i]=(AlphaAxisProfile){.center=alpha_centers1[i],
+   .tolerance=alpha_tolerances1[i],
+   .calibrated=(alpha_runtime_mask1&(uint16_t)(1u<<i))!=0u};
+  axis2[i]=(AlphaAxisProfile){.center=alpha_centers2[i],
+   .tolerance=alpha_tolerances2[i],
+   .calibrated=(alpha_runtime_mask2&(uint16_t)(1u<<i))!=0u};
+ }
+ alpha_fit_axis(axis1);alpha_fit_axis(axis2);
+ for(int i=0;i<9;i++){
+  if(axis1[i].calibrated){alpha_centers1[i]=axis1[i].center;
+   alpha_tolerances1[i]=axis1[i].tolerance;}
+  if(axis2[i].calibrated){alpha_centers2[i]=axis2[i].center;
+   alpha_tolerances2[i]=axis2[i].tolerance;}
+ }
+ return true;
+}
+uint16_t guard_runtime_independent_axis_matches(bool secondary,uint32_t lux){
+ AlphaAxisProfile axis[9]={{0}};
+ uint16_t mask=secondary?alpha_runtime_mask2:alpha_runtime_mask1;
+ uint32_t *centers=secondary?alpha_centers2:alpha_centers1;
+ uint32_t *tolerances=secondary?alpha_tolerances2:alpha_tolerances1;
+ for(int i=0;i<9;i++)axis[i]=(AlphaAxisProfile){
+  .center=centers[i],.tolerance=tolerances[i],
+  .calibrated=(mask&(uint16_t)(1u<<i))!=0u};
+ alpha_fit_axis(axis);return alpha_axis_matches(axis,lux);
+}
 bool guard_runtime_get_profile_photocell_calibration(uint8_t id,
  uint16_t *center,uint16_t *tolerance,bool *calibrated){
  if(!photocell_enabled||id<1u||id>9u||!center||!tolerance||!calibrated)
@@ -340,7 +442,7 @@ bool photocell_sensor_latest_second(uint16_t *adc,uint32_t *mv,uint32_t *age,
 uint32_t calibration_store_revision(void){return 42;}
 bool light_sensor_calibration_start(uint32_t duration,uint32_t now){(void)duration;(void)now;ready=true;return true;}
 bool light_sensor_pair_calibration_start(uint32_t duration,uint32_t now){(void)duration;(void)now;ready=true;pair_result=true;return true;}
-bool light_sensor_calibration_take(LightCalibrationResult *r){if(!ready)return false;ready=false;memset(r,0,sizeof(*r));r->valid=true;r->samples=5;r->average_tenths=sample_center;r->dual_sensor=pair_result;if(pair_result){r->mean_center_half_tenths=pair_sample_mean;r->difference_center_tenths=pair_sample_difference;r->average_primary_tenths=1200u;r->average_secondary_tenths=1300u;}pair_result=false;return true;}
+bool light_sensor_calibration_take(LightCalibrationResult *r){if(!ready)return false;ready=false;memset(r,0,sizeof(*r));r->valid=true;r->samples=5;r->average_tenths=sample_center;r->dual_sensor=pair_result;if(pair_result){r->mean_center_half_tenths=pair_sample_mean;r->difference_center_tenths=pair_sample_difference;r->average_primary_tenths=1200u;r->average_secondary_tenths=1300u;r->automatic_primary_tolerance_tenths=sample_auto_primary;r->automatic_secondary_tolerance_tenths=sample_auto_secondary;}pair_result=false;return true;}
 void photocell_sensor_capture_start(void){photocell_capture_active=true;}
 void photocell_sensor_capture_cancel(void){photocell_capture_active=false;}
 bool photocell_sensor_capture_finish(uint16_t *center){

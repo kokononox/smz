@@ -22,6 +22,10 @@
 #include "shift_identity_runtime.h"
 #include "wake_scheduler.h"
 
+#ifndef ABVM_ALPHA_MODE
+#define ABVM_ALPHA_MODE 0
+#endif
+
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
 #define BUTTON_PAUSE_PIN 3u
@@ -836,6 +840,12 @@ static void start_control(uint32_t now) {
         return;
     }
     if (guard_runtime_available()) {
+        if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready()) {
+            printf("ERR|GUARD|RECALIBRATE|sensor1=%03X|sensor2=%03X\n",
+                (unsigned)guard_runtime_independent_calibration_mask(false),
+                (unsigned)guard_runtime_independent_calibration_mask(true));
+            return;
+        }
         if (!light_sensor_present()) { printf("ERR|GUARD|NOSENSOR\n"); return; }
         if (guard_runtime_dual_sensor_enabled() &&
             !guard_runtime_dual_sensor_ready(now)) {
@@ -2327,7 +2337,13 @@ static void service_vm(uint32_t now) {
             if(cycle_runtime_route_complete(event.route_id,now)) {
                 printf("EVT|CYCLE|startup-complete|next=login-or-dc|desktop=skip|cycle=%u\n",
                        cycle_runtime_count());
-                if(!guard_runtime_start_after_restart(now))cycle_runtime_fail(3u);
+                if(ABVM_ALPHA_MODE&&!guard_runtime_alpha_independent_ready()) {
+                    printf("ERR|GUARD|RECALIBRATE|sensor1=%03X|sensor2=%03X\n",
+                        (unsigned)guard_runtime_independent_calibration_mask(false),
+                        (unsigned)guard_runtime_independent_calibration_mask(true));
+                    cycle_runtime_fail(3u);
+                }
+                else if(!guard_runtime_start_after_restart(now))cycle_runtime_fail(3u);
                 else printf("EVT|GUARD|watchdog=armed|stage=%u|expected=%s|timeout-ms=%lu|cycle=%u\n",
                             guard_runtime_stage(),
                             guard_runtime_profile_name(
