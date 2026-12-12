@@ -19,6 +19,7 @@ static uint32_t game_fishing_elapsed, game_age_at, buff_status_at, buff_generati
 static unsigned buff_presses, cast_presses, catch_presses, follow_presses;
 static bool follow_mode, expecting_follow;
 static bool overlay, paused, released = true;
+static bool sensor_interlock_latched;
 static uint32_t elapsed_seen;
 bool tud_mounted(void) { return true; }
 bool tud_hid_ready(void) { return true; }
@@ -62,6 +63,10 @@ int main(int argc,char **argv) {
     assert(fread(image,1,(size_t)size,f)==(size_t)size);fclose(f);
     assert(abvm_init(&vm,image,(size_t)size));
     hid_keyboard_init();assert(abvm_start_route(&vm,8u,0u));
+    sensor_interlock_latched=true;buff_generation=UINT32_MAX;
+    service_game_buffs(0u);
+    assert(buff_generation==UINT32_MAX && buff_presses==0u);
+    sensor_interlock_latched=false;buff_generation=0u;
     bool interruption=false, pause_test=false, resumed=false;
     unsigned during_pause=0u;uint32_t pause_at=0u;
     unsigned catches=0u,timeouts=0u;

@@ -14,6 +14,7 @@ static bool shift_checkpoint,shift_key_inflight,shift_launch_pending,shift_cue_s
 static uint8_t shift_lane;
 static uint32_t shift_generation,shift_cue_until;
 static bool connected,guard_paused,alarm;
+static bool sensor_interlock_latched;
 static unsigned attempts,day_cues,night_cues;
 static char typed[8];static unsigned typed_count;
 bool tud_mounted(void){return true;}
@@ -55,6 +56,11 @@ int main(int argc,char **argv) {
     assert(fread(image,1,(size_t)size,f)==(size_t)size);fclose(f);
     assert(abvm_init(&vm,image,(size_t)size));hid_keyboard_init();
     assert(abvm_start_route(&vm,1u,0u));
+    /* A latched sensor interlock must prevent the production adapter from advancing. */
+    sensor_interlock_latched=true;shift_generation=UINT32_MAX;
+    service_shift_check(0u);
+    assert(shift_generation==UINT32_MAX && !shift_checkpoint && attempts==0u);
+    sensor_interlock_latched=false;shift_generation=0u;
     bool sent_unknown=false,resumed=false,reply_sent=false,startup=false,global=false;
     uint32_t old_nonce=0u,reply_at=0u;unsigned completed=0u;
     for(uint32_t now=0u;now<12000u;++now) {
