@@ -278,6 +278,19 @@ _Static_assert(sizeof(AlphaCalibrationExtension)<=FLASH_PAGE_SIZE,
                "independent sensor extension must fit one page");
 _Static_assert(ALPHA_EXT_OFFSET+FLASH_PAGE_SIZE<=CAL_SLOT_SIZE,
                "base and extension must fit one flash sector");
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+#if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
+#error "Anchor storage experiment is host-only"
+#endif
+#define ALPHA_ANCHOR_EXT_VERSION 2u
+typedef struct AlphaAnchorExtension {
+    AlphaCalibrationExtension base;
+    uint16_t anchor_mask1, anchor_mask2;
+    uint32_t anchor1[LIGHT_PROFILE_COUNT], anchor2[LIGHT_PROFILE_COUNT];
+} AlphaAnchorExtension;
+_Static_assert(sizeof(AlphaAnchorExtension)<=FLASH_PAGE_SIZE, "anchor extension fits page");
+static AlphaAnchorExtension anchors;
+#endif
 static CalibrationRecord current;
 static AlphaCalibrationExtension independent;
 static uint32_t active_offset;
@@ -287,6 +300,13 @@ static uint32_t crc32_bytes(const uint8_t *data, size_t size) {
     while(size--){crc^=*data++;for(uint8_t i=0;i<8u;++i)crc=(crc>>1)^(0xedb88320u & (uint32_t)-(int32_t)(crc&1u));}
     return crc^0xffffffffu;
 }
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+static uint32_t anchor_crc(const AlphaAnchorExtension *ext) {
+    AlphaAnchorExtension copy=*ext;
+    copy.base.crc32=0u;
+    return crc32_bytes((const uint8_t *)&copy,sizeof(copy));
+}
+#endif
 static uint32_t record_crc(const CalibrationRecord *record) {
     uint8_t bytes[sizeof(record->sequence)+sizeof(record->payload)];
     memcpy(bytes,&record->sequence,sizeof(record->sequence));
@@ -369,9 +389,20 @@ static bool independent_valid_or_absent(const CalibrationRecord *record) {
     for(size_t i=0;i<FLASH_PAGE_SIZE;i++)if(bytes[i]!=0xffu){erased=false;break;}
     if(erased)return true;
     const AlphaCalibrationExtension *ext=(const AlphaCalibrationExtension *)bytes;
-    if(ext->magic!=ALPHA_EXT_MAGIC||ext->version!=ALPHA_EXT_VERSION||
-       ext->sequence!=record->sequence||(ext->mask1&~0x1ffu)||
-       (ext->mask2&~0x1ffu)||ext->crc32!=independent_crc(ext))return false;
+    if(ext->magic!=ALPHA_EXT_MAGIC||ext->sequence!=record->sequence||
+       (ext->mask1&~0x1ffu)||(ext->mask2&~0x1ffu))return false;
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+    if(ext->version==ALPHA_ANCHOR_EXT_VERSION) {
+        const AlphaAnchorExtension *v2=(const AlphaAnchorExtension *)bytes;
+        if(v2->base.crc32!=anchor_crc(v2)||(v2->anchor_mask1&~ext->mask1)||
+           (v2->anchor_mask2&~ext->mask2))return false;
+        for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
+            if((v2->anchor_mask1&(1u<<i))&&v2->anchor1[i]>10000000u)return false;
+            if((v2->anchor_mask2&(1u<<i))&&v2->anchor2[i]>10000000u)return false;
+        }
+    } else
+#endif
+    if(ext->version!=ALPHA_EXT_VERSION||ext->crc32!=independent_crc(ext))return false;
     for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
         if((ext->mask1&(1u<<i))&&(!ext->tolerance1[i]||
            ext->tolerance1[i]>10000000u||ext->center1[i]>10000000u))return false;
@@ -409,6 +440,9 @@ void calibration_store_init(const AbvmVm *vm) {
     bool av=record_valid(a,binding),bv=record_valid(b,binding);
     memset(&current,0,sizeof(current));
     memset(&independent,0,sizeof(independent));
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+    memset(&anchors,0,sizeof(anchors));
+#endif
     if(av&&(!bv||(int32_t)(a->sequence-b->sequence)>0)){memcpy(&current,a,sizeof(current));active_offset=CAL_OFFSET_A;}
     else if(bv){memcpy(&current,b,sizeof(current));active_offset=CAL_OFFSET_B;}
     if(av||bv) {
@@ -416,6 +450,10 @@ void calibration_store_init(const AbvmVm *vm) {
         const AlphaCalibrationExtension *ext=(const AlphaCalibrationExtension *)
             ((const uint8_t *)selected+ALPHA_EXT_OFFSET);
         if(ext->magic==ALPHA_EXT_MAGIC)memcpy(&independent,ext,sizeof(independent));
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+        if(ext->magic==ALPHA_EXT_MAGIC&&ext->version==ALPHA_ANCHOR_EXT_VERSION)
+            memcpy(&anchors,ext,sizeof(anchors));
+#endif
         return;
     }
     else {
@@ -590,7 +628,14 @@ static bool persist(void) {
     independent.magic=ALPHA_EXT_MAGIC;independent.version=ALPHA_EXT_VERSION;
     independent.sequence=current.sequence;independent.crc32=independent_crc(&independent);
     memset(page,0xff,sizeof(page));memcpy(page,&current,sizeof(current));
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+    AlphaAnchorExtension next=anchors;
+    next.base=independent;next.base.version=ALPHA_ANCHOR_EXT_VERSION;
+    next.base.crc32=anchor_crc(&next);
+    memcpy(page+ALPHA_EXT_OFFSET,&next,sizeof(next));
+#else
     memcpy(page+ALPHA_EXT_OFFSET,&independent,sizeof(independent));
+#endif
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(target,CAL_SLOT_SIZE);
     /* Commit the extension first. If power fails before or while writing the
@@ -631,6 +676,30 @@ bool calibration_store_independent_sync(uint16_t mask1,uint16_t mask2,
     if(persist())return true;
     current=before;independent=saved;active_offset=offset;return false;
 }
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+/* Only a validated manual measurement may call this transactional API. */
+bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,uint32_t t2) {
+    if(id<1u||id>LIGHT_PROFILE_COUNT||c1>10000000u||c2>10000000u||
+       !t1||!t2||t1>10000000u||t2>10000000u)return false;
+    CalibrationRecord old=current;AlphaCalibrationExtension old_independent=independent;
+    AlphaAnchorExtension old_anchors=anchors;uint32_t offset=active_offset;
+    uint8_t i=(uint8_t)(id-1u);uint16_t bit=(uint16_t)(1u<<i);
+    independent.center1[i]=c1;independent.center2[i]=c2;
+    independent.tolerance1[i]=t1;independent.tolerance2[i]=t2;
+    independent.mask1|=bit;independent.mask2|=bit;
+    anchors.anchor1[i]=c1;anchors.anchor2[i]=c2;
+    anchors.anchor_mask1|=bit;anchors.anchor_mask2|=bit;
+    if(persist())return true;
+    current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
+    return false;
+}
+bool alpha_anchor_store_get(uint8_t id,bool second,uint32_t *anchor) {
+    if(!anchor||id<1u||id>LIGHT_PROFILE_COUNT)return false;
+    unsigned i=id-1u;uint16_t mask=second?anchors.anchor_mask2:anchors.anchor_mask1;
+    if(!(mask&(1u<<i)))return false;
+    *anchor=second?anchors.anchor2[i]:anchors.anchor1[i];return true;
+}
+#endif
 bool calibration_store_light_get(uint8_t id,uint32_t *low,uint32_t *high){
     if(id<1u||id>LIGHT_PROFILE_COUNT||!(current.payload.light_mask&(1u<<(id-1u)))||!low||!high)return false;
     *low=current.payload.light_low[id-1u];*high=current.payload.light_high[id-1u];return true;
