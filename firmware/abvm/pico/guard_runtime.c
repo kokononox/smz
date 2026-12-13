@@ -1373,7 +1373,7 @@ bool guard_runtime_start(uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     if(guard.lab_recal_required||guard.lab_anchor_stop_pending)return false;
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
-    if(alpha_anchor_recal_mask())return false;
+    if(alpha_anchor_recal_mask()||alpha_anchor_recovery_mask())return false;
 #endif
 #endif
     if (!guard.available) return false;

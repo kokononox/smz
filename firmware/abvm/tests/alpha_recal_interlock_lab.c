@@ -83,9 +83,75 @@ static void test_erased_extension_write_rejected(void) {
  assert(alpha_anchor_recal_mask()&1u);
  printf("erased extension is not accepted as a successful fault write; retry succeeds\n");
 }
+static void test_recovery_transaction(void) {
+ for(unsigned second=0;second<2;second++) {
+  fixture(); manual(false);
+  uint32_t orig=second?200u:100u;
+  assert(!alpha_anchor_recovery_commit(1,second,orig+45u));
+  assert(alpha_anchor_recovery_begin(1,second));
+  assert(!alpha_anchor_recovery_begin(1,second));
+  boot();assert(alpha_anchor_recovery_mask()&1u);
+  assert(!guard_runtime_start(20000));
+  assert(!alpha_anchor_recovery_commit(1,!second,orig+45u));
+  assert(!alpha_anchor_recovery_commit(1,second,orig+101u));
+  assert(alpha_anchor_recovery_mask()&1u);
+  bad_extension=true;assert(!alpha_anchor_recovery_commit(1,second,orig+45u));bad_extension=false;
+  assert(alpha_anchor_recovery_mask()&1u);assert(stored(second)==orig);
+  assert(alpha_anchor_recovery_commit(1,second,orig+45u));
+  boot();assert(!alpha_anchor_recovery_mask());assert(stored(second)==orig+45u);
+  uint32_t anchor=0;assert(alpha_anchor_store_get(1,second,&anchor)&&anchor==orig);
+  assert(alpha_anchor_recovery_begin(1,second));
+  assert(alpha_anchor_store_manual(1,100u,20u,200u,20u));
+  boot();assert(!alpha_anchor_recovery_mask());
+ }
+ puts("pending recovery survives restart; atomic commit or manual calibration clears it");
+}
+static void test_cut_during_recovery_commit(void) {
+ static const long cuts[]={0,1000,4095,4096,4200,4351,4352,4500,4863,4864};
+ fixture();manual(false);assert(alpha_anchor_recovery_begin(1,false));
+ uint8_t *image=malloc(PICO_FLASH_SIZE_BYTES);assert(image);
+ memcpy(image,test_flash,PICO_FLASH_SIZE_BYTES);
+ for(unsigned i=0;i<sizeof(cuts)/sizeof(cuts[0]);i++) {
+  memcpy(test_flash,image,PICO_FLASH_SIZE_BYTES);cut_at=-1;boot();
+  assert(alpha_anchor_recovery_mask()&1u);assert(stored(false)==100u);
+  flash_step=0;cut_at=cuts[i];
+  if(setjmp(reset_jump)==0)(void)alpha_anchor_recovery_commit(1,false,145u);
+  cut_at=-1;boot();
+  uint32_t c=stored(false);uint16_t pending=alpha_anchor_recovery_mask();
+  assert((c==100u&&(pending&1u))||(c==145u&&!(pending&1u)));
+  if(pending)assert(!guard_runtime_start(20000));
+  assert(stored(true)==200u);
+ }
+ free(image);puts("modeled commit cuts return old+pending or new+clear");
+}
+static uint32_t lab_crc32(const uint8_t *data,size_t n) {
+ uint32_t crc=0xffffffffu;
+ while(n--){crc^=*data++;for(unsigned j=0;j<8;j++)crc=(crc>>1)^(0xedb88320u & (uint32_t)-(int32_t)(crc&1u));}
+ return crc^0xffffffffu;
+}
+static void test_legacy_v3_migration(void) {
+ fixture();manual(false);assert(alpha_anchor_recal_require(1));
+ /* Reproduce the previous 244-byte v3 extension and CRC in both slots. */
+ unsigned converted=0;
+ for(uint32_t off=0;off<PICO_FLASH_SIZE_BYTES;off+=FLASH_SECTOR_SIZE) {
+  uint8_t *ext=test_flash+off+2u*FLASH_PAGE_SIZE;uint32_t magic,version;
+  memcpy(&magic,ext,4);memcpy(&version,ext+4,4);
+  if(magic!=0x31415849u||version!=4u)continue;
+  version=3u;memcpy(ext+4,&version,4);memset(ext+12,0,4);
+  ext[242]=0;ext[243]=0;uint32_t crc=lab_crc32(ext,244);memcpy(ext+12,&crc,4);converted++;
+ }
+ assert(converted>0);boot();uint32_t anchor=0;
+ assert(alpha_anchor_store_get(1,false,&anchor)&&anchor==100u);
+ assert(alpha_anchor_recal_mask()&1u);assert(!alpha_anchor_recovery_mask());
+ assert(!guard_runtime_start(20000));
+ assert(alpha_anchor_store_manual(1,100u,20u,200u,20u));
+ boot();assert(!alpha_anchor_recal_mask());assert(!alpha_anchor_recovery_mask());
+ puts("synthetic v3 fault and anchor survive migration to v4");
+}
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
  test_axis(false);test_axis(true);test_missing();test_reboot_gap();test_failed_fault_write_retry();
  test_erased_extension_write_rejected();
+ test_recovery_transaction();test_cut_during_recovery_commit();test_legacy_v3_migration();
  free(test_flash);return 0;
 }

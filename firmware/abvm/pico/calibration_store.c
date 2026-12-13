@@ -284,7 +284,8 @@ _Static_assert(ALPHA_EXT_OFFSET+FLASH_PAGE_SIZE<=CAL_SLOT_SIZE,
 #endif
 #define ALPHA_ANCHOR_V2 2u
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
-#define ALPHA_ANCHOR_EXT_VERSION 3u
+#define ALPHA_ANCHOR_V3 3u
+#define ALPHA_ANCHOR_EXT_VERSION 4u
 #else
 #define ALPHA_ANCHOR_EXT_VERSION ALPHA_ANCHOR_V2
 #endif
@@ -294,6 +295,7 @@ typedef struct AlphaAnchorExtension {
     uint32_t anchor1[LIGHT_PROFILE_COUNT], anchor2[LIGHT_PROFILE_COUNT];
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
     uint16_t recal_mask;
+    uint16_t recovery_mask1, recovery_mask2;
 #endif
 } AlphaAnchorExtension;
 _Static_assert(sizeof(AlphaAnchorExtension)<=FLASH_PAGE_SIZE, "anchor extension fits page");
@@ -314,7 +316,9 @@ static uint32_t anchor_crc(const AlphaAnchorExtension *ext) {
     copy.base.crc32=0u;
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
     size_t bytes=copy.base.version==ALPHA_ANCHOR_V2 ?
-        offsetof(AlphaAnchorExtension,recal_mask) : sizeof(copy);
+        offsetof(AlphaAnchorExtension,recal_mask) :
+        (copy.base.version==ALPHA_ANCHOR_V3 ?
+         (offsetof(AlphaAnchorExtension,recovery_mask1)+3u)&~3u : sizeof(copy));
     return crc32_bytes((const uint8_t *)&copy,bytes);
 #else
     return crc32_bytes((const uint8_t *)&copy,sizeof(copy));
@@ -406,12 +410,19 @@ static bool independent_valid_or_absent(const CalibrationRecord *record) {
     if(ext->magic!=ALPHA_EXT_MAGIC||ext->sequence!=record->sequence||
        (ext->mask1&~0x1ffu)||(ext->mask2&~0x1ffu))return false;
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
-    if(ext->version==ALPHA_ANCHOR_EXT_VERSION || ext->version==ALPHA_ANCHOR_V2) {
+    if(ext->version==ALPHA_ANCHOR_EXT_VERSION || ext->version==ALPHA_ANCHOR_V2
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+       || ext->version==ALPHA_ANCHOR_V3
+#endif
+    ) {
         const AlphaAnchorExtension *v2=(const AlphaAnchorExtension *)bytes;
         if(v2->base.crc32!=anchor_crc(v2)||(v2->anchor_mask1&~ext->mask1)||
            (v2->anchor_mask2&~ext->mask2))return false;
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
-        if(ext->version==ALPHA_ANCHOR_EXT_VERSION && (v2->recal_mask&~0x1ffu))return false;
+        if(ext->version!=ALPHA_ANCHOR_V2 && (v2->recal_mask&~0x1ffu))return false;
+        if(ext->version==ALPHA_ANCHOR_EXT_VERSION &&
+           (((v2->recovery_mask1|v2->recovery_mask2)&~0x1ffu)||
+            (v2->recovery_mask1 & v2->recovery_mask2)))return false;
 #endif
         for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;i++) {
             if((v2->anchor_mask1&(1u<<i))&&v2->anchor1[i]>10000000u)return false;
@@ -468,9 +479,14 @@ void calibration_store_init(const AbvmVm *vm) {
             ((const uint8_t *)selected+ALPHA_EXT_OFFSET);
         if(ext->magic==ALPHA_EXT_MAGIC)memcpy(&independent,ext,sizeof(independent));
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
-        if(ext->magic==ALPHA_EXT_MAGIC && (ext->version==ALPHA_ANCHOR_EXT_VERSION || ext->version==ALPHA_ANCHOR_V2)) {
+        if(ext->magic==ALPHA_EXT_MAGIC && (ext->version==ALPHA_ANCHOR_EXT_VERSION || ext->version==ALPHA_ANCHOR_V2
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
-            size_t size=ext->version==ALPHA_ANCHOR_V2 ? offsetof(AlphaAnchorExtension,recal_mask) : sizeof(anchors);
+           || ext->version==ALPHA_ANCHOR_V3
+#endif
+        )) {
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+            size_t size=ext->version==ALPHA_ANCHOR_V2 ? offsetof(AlphaAnchorExtension,recal_mask) :
+                (ext->version==ALPHA_ANCHOR_V3 ? offsetof(AlphaAnchorExtension,recovery_mask1) : sizeof(anchors));
             memcpy(&anchors,ext,size);
 #else
             memcpy(&anchors,ext,sizeof(anchors));
@@ -721,6 +737,8 @@ bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,ui
     anchors.anchor_mask1|=bit;anchors.anchor_mask2|=bit;
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
     anchors.recal_mask &= (uint16_t)~bit;
+    anchors.recovery_mask1 &= (uint16_t)~bit;
+    anchors.recovery_mask2 &= (uint16_t)~bit;
 #endif
     if(persist())return true;
     current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
@@ -728,6 +746,38 @@ bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,ui
 }
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
 uint16_t alpha_anchor_recal_mask(void) { return anchors.recal_mask; }
+uint16_t alpha_anchor_recovery_mask(void) {
+    return (uint16_t)(anchors.recovery_mask1|anchors.recovery_mask2);
+}
+bool alpha_anchor_recovery_begin(uint8_t id,bool second) {
+    if(id<1u||id>LIGHT_PROFILE_COUNT)return false;
+    uint16_t bit=(uint16_t)(1u<<(id-1u));
+    if((anchors.recal_mask|alpha_anchor_recovery_mask())&bit)return false;
+    if(!((second?anchors.anchor_mask2:anchors.anchor_mask1)&bit))return false;
+    CalibrationRecord old=current;AlphaCalibrationExtension old_independent=independent;
+    AlphaAnchorExtension old_anchors=anchors;uint32_t offset=active_offset;
+    if(second)anchors.recovery_mask2|=bit;else anchors.recovery_mask1|=bit;
+    if(persist())return true;
+    current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
+    return false;
+}
+bool alpha_anchor_recovery_commit(uint8_t id,bool second,uint32_t center) {
+    if(id<1u||id>LIGHT_PROFILE_COUNT||center>10000000u)return false;
+    uint8_t i=(uint8_t)(id-1u);uint16_t bit=(uint16_t)(1u<<i);
+    if((anchors.recal_mask&bit)||
+       !((second?anchors.recovery_mask2:anchors.recovery_mask1)&bit)||
+       !((second?anchors.anchor_mask2:anchors.anchor_mask1)&bit)||
+       !((second?independent.mask2:independent.mask1)&bit))return false;
+    uint32_t origin=second?anchors.anchor2[i]:anchors.anchor1[i];
+    if((center>origin?center-origin:origin-center)>100u)return false;
+    CalibrationRecord old=current;AlphaCalibrationExtension old_independent=independent;
+    AlphaAnchorExtension old_anchors=anchors;uint32_t offset=active_offset;
+    if(second){independent.center2[i]=center;anchors.recovery_mask2 &= (uint16_t)~bit;}
+    else {independent.center1[i]=center;anchors.recovery_mask1 &= (uint16_t)~bit;}
+    if(persist())return true;
+    current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
+    return false;
+}
 bool alpha_anchor_recal_require(uint8_t id) {
     if(id<1u||id>LIGHT_PROFILE_COUNT)return false;
     uint16_t bit=(uint16_t)(1u<<(id-1u));

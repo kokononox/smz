@@ -18,6 +18,9 @@ bool alpha_anchor_store_get(uint8_t id,bool second,uint32_t *anchor);
 bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,uint32_t t2);
 #if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
 uint16_t alpha_anchor_recal_mask(void);
+uint16_t alpha_anchor_recovery_mask(void);
+bool alpha_anchor_recovery_begin(uint8_t id,bool second);
+bool alpha_anchor_recovery_commit(uint8_t id,bool second,uint32_t center);
 bool alpha_anchor_recal_require(uint8_t id);
 #endif
 #endif
