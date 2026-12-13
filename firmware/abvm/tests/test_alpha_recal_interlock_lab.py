@@ -40,7 +40,7 @@ void restore_interrupts(uint32_t);
             assert original.count('int main(void){') == 1
             (d/'alpha_real_store_fixture_generated.h').write_text(original.replace('int main(void){', 'int prior_real_store_main(void){'))
             base=['cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
-                  '-DABVM_ALPHA_MODE=1','-DABVM_ALPHA_RECAL_INTERLOCK_LAB=1','-DABVM_ALPHA_ANCHOR_STORE_LAB=1','-DABVM_HOST_ONLY_TEST=1','-I'+str(d),'-I'+str(ROOT/'firmware/abvm/include'),
+                  '-DABVM_ALPHA_MODE=1','-DABVM_ALPHA_PERSISTENT_RECAL_LAB=1','-DABVM_ALPHA_RECAL_INTERLOCK_LAB=1','-DABVM_ALPHA_ANCHOR_STORE_LAB=1','-DABVM_HOST_ONLY_TEST=1','-I'+str(d),'-I'+str(ROOT/'firmware/abvm/include'),
                   '-I'+str(PICO),'-I'+str(TESTS)]
             sources=[('guard_runtime.c',['-DABVM_ALPHA_JOINT_EXPERIMENT=1']),
                      ('calibration_runtime.c',['-DABVM_ALPHA_JOINT_RECOVERY_LAB=1','-DABVM_HOST_ONLY_TEST=1','-DABVM_ALPHA_ANCHOR_POLICY_LAB=1','-DABVM_ALPHA_PERSISTED_ANCHOR_LAB=1']),

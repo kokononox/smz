@@ -1,4 +1,7 @@
 #include "guard_runtime.h"
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+#include "calibration_store.h"
+#endif
 
 #include <string.h>
 #include "light_sensor.h"
@@ -1336,6 +1339,10 @@ void guard_runtime_lab_anchor_rejected(uint8_t profile) {
     if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
     guard.lab_recal_required|=(uint16_t)(1u<<(profile-1u));
     guard.lab_anchor_stop_pending=true;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    /* Failure leaves the RAM latch set. A cut before commit remains unresolved. */
+    (void)alpha_anchor_recal_require(profile);
+#endif
 }
 void guard_runtime_lab_anchor_recalibrated(uint8_t profile) {
     if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
@@ -1365,6 +1372,9 @@ bool guard_runtime_alpha_lab_scene_ready(uint32_t now) {
 bool guard_runtime_start(uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     if(guard.lab_recal_required||guard.lab_anchor_stop_pending)return false;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    if(alpha_anchor_recal_mask())return false;
+#endif
 #endif
     if (!guard.available) return false;
     if(guard.dual_sensor) {

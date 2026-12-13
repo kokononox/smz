@@ -48,9 +48,15 @@ static void test_reboot_gap(void) {
  fixture(); manual(false); boot(); start();
  sample(false,145,1000); step(6250); sample(false,190,7000); step(12250);
  sample(false,235,13000);check_stop();
- boot(); live_pair.primary_lux_tenths=100;live_pair.secondary_lux_tenths=200;
- assert(guard_runtime_start(20000));
- printf("KNOWN UNSAFE: reboot clears RAM interlock without recalibration\n");
+ calibration_store_init(&vm); boot(); live_pair.primary_lux_tenths=100;live_pair.secondary_lux_tenths=200;
+ assert(!guard_runtime_start(20000));
+ assert(!guard_runtime_start_after_restart(20000));
+ assert(alpha_anchor_store_manual(2,500u,20u,600u,20u));
+ assert(!guard_runtime_start(20000)); /* unrelated profile cannot clear fault */
+ manual(true); assert(!guard_runtime_start(20000));
+ calibration_store_init(&vm); boot(); assert(!guard_runtime_start(20000));
+ manual(false); assert(guard_runtime_start(20000));
+ printf("committed recalibration fault survives reboot and clears after successful matching manual calibration\n");
 }
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
