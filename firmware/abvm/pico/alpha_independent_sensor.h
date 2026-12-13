@@ -1,8 +1,8 @@
 #ifndef AMS_ALPHA_INDEPENDENT_SENSOR_H
 #define AMS_ALPHA_INDEPENDENT_SENSOR_H
 /* Pure Alpha classifier/recovery helpers used by Guard and calibration.
- * Values are in tenths of a lux. Split overlapping intervals at the middle of
- * the overlap, clamped if necessary to preserve distinct measured centres. */
+ * Values are in tenths of a lux. Each side extends toward the midpoint of
+ * neighboring measured centers; equal centers remain ambiguous. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -17,30 +17,68 @@ typedef struct AlphaAxisProfile {
     bool calibrated;
 } AlphaAxisProfile;
 
-/* Equal centres remain ambiguous: never assign their shared region by index. */
+/* Center spacing sets asymmetric recognition bounds; raw noise tolerance is
+ * retained for quality checks and recovery. Equal centers share identical
+ * bounds even with different measured noise, so neither wins by index.
+ * For a solitary distinct center, use the largest raw tolerance in its group.
+ * Midpoints are left unassigned where resolution permits, while preserving
+ * every distinct center even for adjacent quantized readings. */
 static inline void alpha_fit_axis(AlphaAxisProfile p[ALPHA_PROFILE_COUNT]) {
-    uint8_t order[ALPHA_PROFILE_COUNT],n=0u;
-    for(uint8_t i=0;i<ALPHA_PROFILE_COUNT;i++) {
+    for(uint8_t i=0u;i<ALPHA_PROFILE_COUNT;i++) {
         if(!p[i].calibrated)continue;
-        p[i].low=p[i].center>p[i].tolerance?p[i].center-p[i].tolerance:0u;
-        uint64_t h=(uint64_t)p[i].center+p[i].tolerance;
-        p[i].high=h>UINT32_MAX?UINT32_MAX:(uint32_t)h;
-        uint8_t j=n++;
-        while(j&&p[order[j-1u]].center>p[i].center){order[j]=order[j-1u];--j;}
-        order[j]=i;
+        uint32_t center=p[i].center, below=0u, above=UINT32_MAX;
+        uint32_t group_tolerance=p[i].tolerance;
+        bool has_below=false,has_above=false;
+        for(uint8_t j=0u;j<ALPHA_PROFILE_COUNT;j++) {
+            if(!p[j].calibrated)continue;
+            uint32_t other=p[j].center;
+            if(other==center && p[j].tolerance>group_tolerance)
+                group_tolerance=p[j].tolerance;
+            if(other<center && (!has_below || other>below))
+                { below=other;has_below=true; }
+            if(other>center && (!has_above || other<above))
+                { above=other;has_above=true; }
+        }
+        if(!has_below && !has_above) {
+            p[i].low=center>group_tolerance?center-group_tolerance:0u;
+            uint64_t high=(uint64_t)center+group_tolerance;
+            p[i].high=high>UINT32_MAX?UINT32_MAX:(uint32_t)high;
+            continue;
+        }
+        if(has_below) {
+            uint32_t midpoint=below+(center-below)/2u;
+            p[i].low=midpoint<center?midpoint+1u:center;
+        } else {
+            uint32_t half=(above-center)/2u;
+            uint32_t radius=half?half-1u:0u;
+            p[i].low=center>radius?center-radius:0u;
+        }
+        if(has_above) {
+            uint32_t midpoint=center+(above-center)/2u;
+            p[i].high=midpoint>center?midpoint-1u:center;
+        } else {
+            uint32_t half=(center-below)/2u;
+            uint32_t radius=half?half-1u:0u;
+            uint64_t high=(uint64_t)center+radius;
+            p[i].high=high>UINT32_MAX?UINT32_MAX:(uint32_t)high;
+        }
     }
-    for(uint8_t i=1;i<n;i++) {
-        AlphaAxisProfile *a=&p[order[i-1u]],*b=&p[order[i]];
-        if(a->center==b->center||a->high<b->low)continue;
-        uint32_t overlap_low=b->low>a->low?b->low:a->low;
-        uint32_t overlap_high=a->high<b->high?a->high:b->high;
-        if(overlap_low>overlap_high)continue;
-        uint32_t boundary=overlap_low+(overlap_high-overlap_low)/2u;
-        if(boundary<a->center)boundary=a->center;
-        if(boundary>=b->center)boundary=b->center-1u;
-        if(a->high>boundary)a->high=boundary;
-        if(b->low<=boundary)b->low=boundary+1u;
+}
+/* Warn when a fitted side is narrower than the observed/floor noise, or
+ * when equal centers make unique classification impossible. Zero lux is a
+ * physical lower limit, not a calibration-separation failure. */
+static inline uint16_t alpha_axis_constrained_mask(const AlphaAxisProfile p[ALPHA_PROFILE_COUNT]) {
+    uint16_t mask=0u;
+    for(uint8_t i=0u;i<ALPHA_PROFILE_COUNT;i++) {
+        if(!p[i].calibrated)continue;
+        bool constrained=(p[i].low>0u && p[i].center-p[i].low<p[i].tolerance)||
+                         (p[i].high-p[i].center<p[i].tolerance);
+        for(uint8_t j=0u;j<ALPHA_PROFILE_COUNT;j++)
+            if(i!=j && p[j].calibrated && p[j].center==p[i].center)
+                constrained=true;
+        if(constrained)mask|=(uint16_t)(1u<<i);
     }
+    return mask;
 }
 /* Return 0 for no match OR ambiguity. Use mask for distinction. */
 static inline uint16_t alpha_axis_matches(const AlphaAxisProfile p[ALPHA_PROFILE_COUNT],uint32_t value) {

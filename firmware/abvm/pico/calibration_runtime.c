@@ -907,15 +907,26 @@ static bool save_alpha_independent_light(const LightCalibrationResult *result) {
              guard_runtime_profile_name(cal.profile));
         return false;
     }
+    AlphaAxisProfile fit1[LIGHT_PROFILE_COUNT]={{0}},fit2[LIGHT_PROFILE_COUNT]={{0}};
+    for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;i++) {
+        fit1[i]=(AlphaAxisProfile){.center=centers1[i],.tolerance=tolerances1[i],
+                                  .calibrated=(update1&(1u<<i))!=0u};
+        fit2[i]=(AlphaAxisProfile){.center=centers2[i],.tolerance=tolerances2[i],
+                                  .calibrated=(update2&(1u<<i))!=0u};
+    }
+    alpha_fit_axis(fit1);alpha_fit_axis(fit2);
+    uint16_t constrained1=alpha_axis_constrained_mask(fit1);
+    uint16_t constrained2=alpha_axis_constrained_mask(fit2);
     cal.phase=PHASE_READY;
-    emit("EVT|CAL|mode=saved|kind=light|dual=1|alpha=independent|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|tol1=%lu|lux2=%lu.%lu|tol2=%lu|samples=%lu|revision=%lu",
+    emit("EVT|CAL|mode=saved|kind=light|dual=1|alpha=independent|stage=%u|count=%u|profile=%u|id=%s|lux1=%lu.%lu|tol1=%lu|lux2=%lu.%lu|tol2=%lu|samples=%lu|revision=%lu|separation-warning1=%03X|separation-warning2=%03X",
          light_stage(),LIGHT_PROFILE_COUNT,cal.profile,
          guard_runtime_profile_name(cal.profile),
          (unsigned long)(center1/10u),(unsigned long)(center1%10u),
          (unsigned long)tolerance1,
          (unsigned long)(center2/10u),(unsigned long)(center2%10u),
          (unsigned long)tolerance2,(unsigned long)result->samples,
-         (unsigned long)calibration_store_revision());
+         (unsigned long)calibration_store_revision(),
+         (unsigned)constrained1,(unsigned)constrained2);
     return true;
 }
 

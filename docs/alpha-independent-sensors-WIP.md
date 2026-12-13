@@ -7,9 +7,22 @@ flash or deploy this branch.
 
 ## Implemented on this branch
 
-- Alpha classifies each BH1750 independently using a measured center and its
-  own noise-derived tolerance. Overlapping ranges are split at their midpoint;
-  identical centers remain ambiguous rather than being assigned by profile ID.
+- Alpha classifies each BH1750 independently using asymmetric recognition
+  bounds based on midpoints to the nearest distinct calibrated centers. A
+  representable midpoint is left unassigned when possible; distinct centers
+  are always preserved. On an outer edge, half the nearest spacing (less one
+  tenth of a lux where possible) is used. A single distinct center uses its
+  noise-derived tolerance; equal centers share identical ambiguous bounds.
+- Stored noise tolerances remain unchanged and continue to govern the five-second
+  recovery spread check. The CAL saved serial event includes hexadecimal
+  `separation-warning1` and `separation-warning2` profile masks when the fitted
+  range is narrower than raw noise/floor or centers coincide. The Studio UI has
+  not been updated or verified to surface these masks; this is not a visible UI
+  warning guarantee.
+- This wider classification can turn drift into a unique conflicting neighbor
+  rather than an unclear reading, preventing automatic recovery. Two matching
+  sensors can still falsely agree on an uncalibrated scene. Hardware tests and
+  an end-to-end Studio/serial contract review are essential before deployment.
 - Synchronized five-second physical calibration stores the two measured centers
   and separate tolerances. Tolerance has a 2-lux floor and captures above
   `max(2 lux, 25% of center)` are rejected as noisy. Legacy modes continue using

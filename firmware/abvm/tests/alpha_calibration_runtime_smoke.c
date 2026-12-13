@@ -122,6 +122,17 @@ int main(void) {
            alpha_saved_tolerances1[0]==20u);
     sample_auto_primary=20u;
 
+    /* A duplicate center is retained but warns in the same saved event. The
+     * per-axis masks identify all affected profiles, not just the new one. */
+    uint32_t near1[9]={0},near2[9]={0},nt1[9]={0},nt2[9]={0};
+    near1[1]=1200u;near2[1]=1600u;nt1[1]=nt2[1]=20u;
+    assert(guard_runtime_set_independent_calibrations_mask(2u,near1,nt1,2u,near2,nt2));
+    assert(calibration_runtime_yellow_short(12001u));
+    calibration_runtime_service(17001u);
+    assert(calibration_runtime_take_event(event,sizeof(event)));
+    assert(strstr(event,"separation-warning1=003")!=NULL);
+    assert(strstr(event,"separation-warning2=000")!=NULL);
+
     /* Legacy ellipse rows never satisfy Alpha readiness when the independent
      * extension is absent. */
     alpha_saved_mask1=alpha_saved_mask2=0u;

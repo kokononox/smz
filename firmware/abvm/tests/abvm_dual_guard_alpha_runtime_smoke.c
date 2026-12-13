@@ -118,9 +118,10 @@ int main(void) {
         centers1,tolerances1,0x01ffu,centers2,tolerances2));
     assert(guard_runtime_alpha_independent_ready());
     assert(guard_runtime_start(1u));
-    assert(guard_runtime_unique_primary_profile(1100u)==1u);
+    assert(guard_runtime_unique_primary_profile(1099u)==1u);
+    assert(guard_runtime_unique_primary_profile(1100u)==0u);
     assert(guard_runtime_unique_primary_profile(1101u)==2u);
-    assert(guard_runtime_independent_axis_matches(false,1100u)==0x0001u);
+    assert(guard_runtime_independent_axis_matches(false,1100u)==0u);
 
     /* The legacy ellipse uniquely recognizes P2 for this pair, while the
      * independent sensors uniquely disagree (P1 vs P2). Alpha must stay unknown. */
