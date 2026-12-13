@@ -475,10 +475,29 @@ static bool read_alpha_calibration_arrays(
     return true;
 }
 
+#if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
+#if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
+#error "Anchor lab is host-only"
+#endif
+static uint32_t lab_original[2][LIGHT_PROFILE_COUNT];
+static uint16_t lab_mask[2];
+void alpha_anchor_lab_set(uint8_t p,bool secondary,uint32_t c) {
+ if(p<1u||p>LIGHT_PROFILE_COUNT||c>10000000u)return;
+ unsigned a=secondary?1u:0u, i=p-1u; lab_original[a][i]=c; lab_mask[a]|=(uint16_t)(1u<<i);
+}
+static bool alpha_anchor_lab_allow(uint8_t p,bool secondary,uint32_t c) {
+ unsigned a=secondary?1u:0u, i=p-1u;
+ if(!(lab_mask[a]&(1u<<i)))return false;
+ uint32_t o=lab_original[a][i];return (c>o?c-o:o-c)<=100u;
+}
+#endif
 static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
                                     uint32_t center) {
     if(profile<1u||profile>LIGHT_PROFILE_COUNT||center>10000000u)
         return false;
+#if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
+    if(!alpha_anchor_lab_allow(profile,secondary,center))return false;
+#endif
     uint16_t mask1,mask2;
     uint32_t centers1[LIGHT_PROFILE_COUNT],tolerances1[LIGHT_PROFILE_COUNT];
     uint32_t centers2[LIGHT_PROFILE_COUNT],tolerances2[LIGHT_PROFILE_COUNT];
@@ -1153,7 +1172,11 @@ static void apply_saved_light(void){
     for(uint8_t i=0;i<LIGHT_PROFILE_COUNT;++i)
         (void)guard_runtime_set_profile_range((uint8_t)(i+1u),fitted_low[i],fitted_high[i]);
 }
-void calibration_runtime_init(const AbvmVm *vm){memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;alpha_primary_recovery_latch=0u;alpha_secondary_recovery_latch=0u;alpha_pending_primary_mask=0u;alpha_pending_secondary_mask=0u;alpha_persist_attempted=false;alpha_last_persist_at=0u;alpha_last_pair_valid=false;alpha_last_primary_at=0u;alpha_last_secondary_at=0u;alpha_recovery_reset(&alpha_primary_recovery);alpha_recovery_reset(&alpha_secondary_recovery);calibration_store_init(vm);apply_saved_light();}
+void calibration_runtime_init(const AbvmVm *vm){
+#if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
+    memset(lab_original,0,sizeof(lab_original));memset(lab_mask,0,sizeof(lab_mask));
+#endif
+memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;alpha_primary_recovery_latch=0u;alpha_secondary_recovery_latch=0u;alpha_pending_primary_mask=0u;alpha_pending_secondary_mask=0u;alpha_persist_attempted=false;alpha_last_persist_at=0u;alpha_last_pair_valid=false;alpha_last_primary_at=0u;alpha_last_secondary_at=0u;alpha_recovery_reset(&alpha_primary_recovery);alpha_recovery_reset(&alpha_secondary_recovery);calibration_store_init(vm);apply_saved_light();}
 bool calibration_runtime_active(void){return cal.mode!=CAL_MODE_NONE;}
 CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}
