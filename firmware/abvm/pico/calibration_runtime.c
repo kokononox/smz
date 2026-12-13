@@ -475,6 +475,11 @@ static bool read_alpha_calibration_arrays(
     return true;
 }
 
+#if defined(ABVM_ALPHA_PERSISTED_ANCHOR_LAB) && ABVM_ALPHA_PERSISTED_ANCHOR_LAB
+#if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST || !defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) || !ABVM_ALPHA_ANCHOR_POLICY_LAB || !defined(ABVM_ALPHA_ANCHOR_STORE_LAB) || !ABVM_ALPHA_ANCHOR_STORE_LAB
+#error "Persisted anchor integration requires all host-only lab flags"
+#endif
+#endif
 #if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
 #if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
 #error "Anchor lab is host-only"
@@ -486,9 +491,15 @@ void alpha_anchor_lab_set(uint8_t p,bool secondary,uint32_t c) {
  unsigned a=secondary?1u:0u, i=p-1u; lab_original[a][i]=c; lab_mask[a]|=(uint16_t)(1u<<i);
 }
 static bool alpha_anchor_lab_allow(uint8_t p,bool secondary,uint32_t c) {
+#if defined(ABVM_ALPHA_PERSISTED_ANCHOR_LAB) && ABVM_ALPHA_PERSISTED_ANCHOR_LAB
+ uint32_t o;
+ if(!alpha_anchor_store_get(p,secondary,&o))return false;
+#else
  unsigned a=secondary?1u:0u, i=p-1u;
  if(!(lab_mask[a]&(1u<<i)))return false;
- uint32_t o=lab_original[a][i];return (c>o?c-o:o-c)<=100u;
+ uint32_t o=lab_original[a][i];
+#endif
+ return (c>o?c-o:o-c)<=100u;
 }
 #endif
 static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
@@ -994,8 +1005,12 @@ static bool save_alpha_independent_light(const LightCalibrationResult *result) {
              guard_runtime_profile_name(cal.profile));
         return false;
     }
+#if defined(ABVM_ALPHA_PERSISTED_ANCHOR_LAB) && ABVM_ALPHA_PERSISTED_ANCHOR_LAB
+    if(!alpha_anchor_store_manual(cal.profile,center1,tolerance1,center2,tolerance2)) {
+#else
     if(!calibration_store_independent_sync(bit,bit,centers1,tolerances1,
                                             centers2,tolerances2)) {
+#endif
         emit("ERR|CAL|SAVE|kind=alpha-independent|id=%s",
              guard_runtime_profile_name(cal.profile));
         return false;

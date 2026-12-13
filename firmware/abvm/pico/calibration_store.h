@@ -4,6 +4,13 @@
 #include <stdint.h>
 #include "abvm_vm.h"
 void calibration_store_init(const AbvmVm *vm);
+#if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
+#if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
+#error "Anchor storage experiment is host-only"
+#endif
+bool alpha_anchor_store_get(uint8_t id,bool second,uint32_t *anchor);
+bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,uint32_t t2);
+#endif
 /* Independent sensor data is optional and separate from legacy pair axes. */
 bool calibration_store_independent_get(uint8_t id,bool second,
                                        uint32_t *center,uint32_t *tolerance);
