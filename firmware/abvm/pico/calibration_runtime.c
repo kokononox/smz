@@ -6,6 +6,16 @@
     defined(ABVM_ALPHA_JOINT_EXPERIMENT) && ABVM_ALPHA_JOINT_EXPERIMENT
 #error "Joint Alpha experimental recovery is not integrated; firmware build blocked"
 #endif
+/* Deliberately separate host-only recovery experiments from firmware builds.
+ * Never define these lab switches in a device build. The existing joint-build
+ * gate above remains active even if ABVM_HOST_ONLY_TEST is defined. */
+#if defined(ABVM_ALPHA_JOINT_RECOVERY_LAB) && ABVM_ALPHA_JOINT_RECOVERY_LAB && \
+    (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST)
+#error "Joint recovery lab is restricted to host tests"
+#endif
+#ifndef ABVM_ALPHA_JOINT_RECOVERY_LAB
+#define ABVM_ALPHA_JOINT_RECOVERY_LAB 0
+#endif
 #include "calibration_runtime.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -542,9 +552,18 @@ static void collect_alpha_axis_recovery(uint32_t now) {
 
     uint32_t primary_at=now-light.primary_age_ms;
     uint32_t secondary_at=now-light.secondary_age_ms;
+#if ABVM_ALPHA_JOINT_RECOVERY_LAB
+    /* A repeated single-axis reading is not a new pair. In a fast service
+     * loop, wait until BOTH sensor timestamps advance; stale-age checks above
+     * still reset the window if a sensor actually stops updating. */
+    if(alpha_last_pair_valid&&(primary_at==alpha_last_primary_at||
+       secondary_at==alpha_last_secondary_at))
+        return;
+#else
     if(alpha_last_pair_valid&&primary_at==alpha_last_primary_at&&
        secondary_at==alpha_last_secondary_at)
         return;
+#endif
     alpha_last_pair_valid=true;
     alpha_last_primary_at=primary_at;
     alpha_last_secondary_at=secondary_at;
@@ -556,6 +575,7 @@ static void collect_alpha_axis_recovery(uint32_t now) {
     uint8_t primary=alpha_unique(primary_mask);
     uint8_t secondary=alpha_unique(secondary_mask);
     uint16_t profile_bit=(uint16_t)(1u<<(profile-1u));
+#if !ABVM_ALPHA_JOINT_RECOVERY_LAB
     if(primary==profile) {
         alpha_primary_recovery_latch&=(uint16_t)~profile_bit;
         alpha_recovery_reset(&alpha_primary_recovery);
@@ -564,8 +584,59 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         alpha_secondary_recovery_latch&=(uint16_t)~profile_bit;
         alpha_recovery_reset(&alpha_secondary_recovery);
     }
+#endif
 
     uint32_t sample_at=primary_at>secondary_at?primary_at:secondary_at;
+#if ABVM_ALPHA_JOINT_RECOVERY_LAB
+    /* HOST-ONLY experiment: keep the existing 1 s interlock unchanged.
+     * Recovery is considered only while the joint classifier still confirms
+     * the active scene. An unchanged, uniquely identifying axis is the anchor.
+     * This remains an optical assumption, not proof of scene identity. */
+    uint32_t c1=0u,c2=0u,t1=0u,t2=0u,new_center=0u;
+    bool valid1=false,valid2=false;
+    if(guard_runtime_alpha_joint_probe(light.primary_lux_tenths,
+                                     light.secondary_lux_tenths)!=profile ||
+       !guard_runtime_get_profile_independent_calibration(profile,false,&c1,&t1,&valid1) ||
+       !guard_runtime_get_profile_independent_calibration(profile,true,&c2,&t2,&valid2) ||
+       !valid1||!valid2) {
+        alpha_recovery_reset(&alpha_primary_recovery);
+        alpha_recovery_reset(&alpha_secondary_recovery);
+        return;
+    }
+    uint64_t d1=light.primary_lux_tenths>c1?
+        (uint64_t)light.primary_lux_tenths-c1:(uint64_t)c1-light.primary_lux_tenths;
+    uint64_t d2=light.secondary_lux_tenths>c2?
+        (uint64_t)light.secondary_lux_tenths-c2:(uint64_t)c2-light.secondary_lux_tenths;
+    if(d1<=t1)alpha_primary_recovery_latch&=(uint16_t)~profile_bit;
+    if(d2<=t2)alpha_secondary_recovery_latch&=(uint16_t)~profile_bit;
+    if(d1>t1 && d2<=t2 && secondary==profile &&
+       (!primary||primary==profile) && !(alpha_primary_recovery_latch&profile_bit)) {
+        uint32_t spread=t1>UINT32_MAX/ALPHA_RECOVERY_SPREAD_MULTIPLIER?
+            UINT32_MAX:t1*ALPHA_RECOVERY_SPREAD_MULTIPLIER;
+        /* The helper's old damaged-mask check is deliberately replaced by the
+         * joint and conflict checks above; its timing/spread checks remain. */
+        if(alpha_recovery_sample(&alpha_primary_recovery,sample_at,profile,
+              secondary_mask,0u,light.primary_lux_tenths,true,spread,&new_center)) {
+            if(set_alpha_sensor_center(profile,false,new_center))
+                alpha_primary_recovery_latch|=profile_bit;
+        }
+        alpha_recovery_reset(&alpha_secondary_recovery);
+    } else if(d2>t2 && d1<=t1 && primary==profile &&
+              (!secondary||secondary==profile) && !(alpha_secondary_recovery_latch&profile_bit)) {
+        uint32_t spread=t2>UINT32_MAX/ALPHA_RECOVERY_SPREAD_MULTIPLIER?
+            UINT32_MAX:t2*ALPHA_RECOVERY_SPREAD_MULTIPLIER;
+        if(alpha_recovery_sample(&alpha_secondary_recovery,sample_at,profile,
+              primary_mask,0u,light.secondary_lux_tenths,true,spread,&new_center)) {
+            if(set_alpha_sensor_center(profile,true,new_center))
+                alpha_secondary_recovery_latch|=profile_bit;
+        }
+        alpha_recovery_reset(&alpha_primary_recovery);
+    } else {
+        alpha_recovery_reset(&alpha_primary_recovery);
+        alpha_recovery_reset(&alpha_secondary_recovery);
+    }
+    return;
+#else
     uint32_t center=0u,tolerance=0u,new_center=0u;
     bool calibrated=false;
     if(primary==0u&&secondary==profile&&
@@ -606,6 +677,7 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         alpha_recovery_reset(&alpha_primary_recovery);
         alpha_recovery_reset(&alpha_secondary_recovery);
     }
+#endif
 }
 
 static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,

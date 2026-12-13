@@ -28,3 +28,24 @@ gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/abvm/pico firmware/abvm/tests/alph
 ```
 
 No interlock relaxation, production integration, persistence logic, alarm wiring, or device firmware build was added. Do not install the prototype.
+
+## Host-only Guard + calibration integration
+
+`ABVM_ALPHA_JOINT_RECOVERY_LAB=1` adds an experimental branch to the actual calibration service; it is inactive by default and requires `ABVM_HOST_ONLY_TEST=1`. The original global joint firmware build block is unchanged, even with the host test flag. Never selectively compile flags into a device firmware: the separate object flags below are exclusively a test harness. The real Guard and calibration modules execute together, with mocked sensor, VM and nonvolatile-storage functions. This is not a complete main-loop, real flash, real alarm, or device test.
+
+The candidate only learns while the joint probe returns the already-active scene and the other axis independently and closely confirms that scene. The 1 s uncertain interlock is untouched, so there is no recovery while the joint result is unknown. Full calibration, fresh paired samples, the existing 5 s/8 sample/gap/spread rules, conflict checks and deferred save remain. The host-only path waits for both sensor timestamps to advance before accepting the next pair; a reused single-axis timestamp is not another sample. A plausible unknown scene can imitate an active scene, and repeated updates can drift; this remains a major open safety issue. The policy can also reject genuine two-axis drift. No claim is made that these tests make the policy safe to deploy.
+
+Run the host integration test from the repository root:
+
+```
+C='gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -Ifirmware/abvm/include -Ifirmware/abvm/pico -Ifirmware/abvm/tests'
+$C -DABVM_ALPHA_JOINT_EXPERIMENT=1 -c firmware/abvm/pico/guard_runtime.c -o /tmp/alpha-int-guard.o
+$C -DABVM_ALPHA_JOINT_RECOVERY_LAB=1 -DABVM_HOST_ONLY_TEST=1 -c firmware/abvm/pico/calibration_runtime.c -o /tmp/alpha-int-cal.o
+$C -c firmware/abvm/tests/alpha_joint_recovery_integration_smoke.c -o /tmp/alpha-int-test.o
+$C /tmp/alpha-int-guard.o /tmp/alpha-int-cal.o /tmp/alpha-int-test.o -o /tmp/alpha-int-test
+/tmp/alpha-int-test
+```
+
+Host cases include both directions, no early center update, stale and changed-scene interruptions, incomplete calibration, simultaneous drift, unknown scene interlock, deferred persistence, failed save and retry, and reload from mocked storage. The stop event is verified; actual buzzer, input release and physical restart wiring are not covered by this test. Still required: integration with the real main loop and storage implementation, systematic adversarial scene tests, alarm/manual restart behavior, full regression, embedded toolchain build, and board validation.
+
+UBSan executable startup failed in this environment because `libubsan.so.1` is unavailable; the ordinary host tests passed without it.
