@@ -72,8 +72,20 @@ static void test_failed_fault_write_retry(void) {
  assert(guard_runtime_start(25000));
  printf("failed fault write keeps RAM lock; bounded retry commits after stop\n");
 }
+static void test_erased_extension_write_rejected(void) {
+ fixture(); manual(false);
+ assert(alpha_anchor_recal_mask()==0u);
+ drop_extension=true;
+ assert(!alpha_anchor_recal_require(1));
+ drop_extension=false;
+ assert(alpha_anchor_recal_mask()==0u); /* RAM rolls back after failed write */
+ assert(alpha_anchor_recal_require(1));
+ assert(alpha_anchor_recal_mask()&1u);
+ printf("erased extension is not accepted as a successful fault write; retry succeeds\n");
+}
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
  test_axis(false);test_axis(true);test_missing();test_reboot_gap();test_failed_fault_write_retry();
+ test_erased_extension_write_rejected();
  free(test_flash);return 0;
 }

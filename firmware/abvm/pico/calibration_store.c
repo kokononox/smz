@@ -669,6 +669,13 @@ static bool persist(void) {
     restore_interrupts(irq);
     const CalibrationRecord *written=flash_record(target);
     if(!record_valid(written,current.payload.binding)||written->sequence!=current.sequence)return false;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    /* Legacy records may legitimately lack an extension, but a newly written
+     * transaction must contain exactly the extension we attempted to write.
+     * This check is host-only and does not solve reboot fallback after a cut. */
+    if(memcmp((const uint8_t *)written+ALPHA_EXT_OFFSET,
+              page+ALPHA_EXT_OFFSET,FLASH_PAGE_SIZE)!=0)return false;
+#endif
     active_offset=target;return true;
 }
 bool calibration_store_independent_get(uint8_t id,bool second,
