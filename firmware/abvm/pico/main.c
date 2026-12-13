@@ -26,6 +26,14 @@
 #define ABVM_ALPHA_MODE 0
 #endif
 
+/* Experiment only: no target firmware build may enable this incomplete gate. */
+#ifndef ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+#define ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB 0
+#endif
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB && (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST || !defined(ABVM_ALPHA_START_PREFLIGHT_LAB) || !ABVM_ALPHA_START_PREFLIGHT_LAB)
+#error "First-action runtime experiment requires host-only start-preflight lab"
+#endif
+
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
 #define BUTTON_PAUSE_PIN 3u
@@ -244,6 +252,9 @@ static bool operator_stopped_since_boot;
  * a physical start is always required after power loss, including while a
  * sensor alarm is being raised. Legacy firmware retains its prior behavior. */
 static bool sensor_interlock_latched = ABVM_ALPHA_MODE != 0;
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+static bool alpha_first_action_pending;
+#endif
 static void service_clock_request(uint32_t now);
 static void service_boot_resume(uint32_t now);
 static bool wake_host_up(void);
@@ -836,6 +847,24 @@ static void release_all_actors(uint32_t now) {
     buzzer_action_pending=false;ui_sound_watch_pending=false;
     ui_buzzer_reply_pending=false;ui_buzzer_sequence_reply=false;
 }
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+/* Partial integration; other automatic and queued outputs are NOT covered. */
+static bool alpha_first_action_lab_check(uint32_t now) {
+    if(!alpha_first_action_pending || guard_runtime_alpha_lab_scene_ready(now))return true;
+    guard_runtime_stop(); abvm_stop(&vm,now); sensor_interlock_latched=true;
+    alpha_first_action_pending=false;
+    operator_stopped_since_boot=true;
+    pending_sound_whisper=false;
+    ui_light_trigger_pending=false;ui_sound_trigger_pending=false;
+    release_all_actors(now);
+    hid_keyboard_discard_completion();arm_uart_mouse_discard_completion();
+    cycle_runtime_manual_stop();
+    wake_phase=WAKE_PHASE_IDLE;wake_pulse_inflight=false;
+    buzzer_sensor_alarm_start(now);
+    printf("ERR|GUARD|SENSOR-INTERLOCK|reason=first-action-lab\n");
+    return false;
+}
+#endif
 static void start_control(uint32_t now,bool manual) {
     if(sensor_interlock_latched&&!manual) {
         printf("ERR|GUARD|SENSOR-INTERLOCK|start=manual-required\n");return;
@@ -870,6 +899,9 @@ static void start_control(uint32_t now,bool manual) {
             }
             mirror_native_suspended=false;
             sensor_interlock_latched=false;
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+            alpha_first_action_pending=true;
+#endif
             buzzer_sensor_alarm_stop();
             printf("OK|GUARD|ON\n"); buzzer_play(BUZZER_CUE_START, now);
         }
@@ -882,6 +914,9 @@ static void start_control(uint32_t now,bool manual) {
     } else printf("ERR|CONTROL|start\n");
 }
 static void stop_control(uint32_t now) {
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+    alpha_first_action_pending=false;
+#endif
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;
     operator_stopped_since_boot=true;
@@ -2259,6 +2294,9 @@ static void service_vm(uint32_t now) {
     if (arm_uart_mouse_releasing()) {
         return;
     }
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+    if(!alpha_first_action_lab_check(now))return;
+#endif
     AbvmEvent event = abvm_tick(&vm, now);
     switch (event.type) {
         case ABVM_EVENT_ACTION: {
@@ -2315,10 +2353,20 @@ static void service_vm(uint32_t now) {
                        volume,envelope);
                 break;
             }
-            if (mouse == ARM_MOUSE_ACCEPTED) { printf("ARM|mouse|accepted|lane=%u\n", event.lane); break; }
+            if (mouse == ARM_MOUSE_ACCEPTED) {
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+                alpha_first_action_pending=false;
+#endif
+                printf("ARM|mouse|accepted|lane=%u\n", event.lane); break;
+            }
             if (mouse != ARM_MOUSE_UNSUPPORTED) { printf("ERR|ARM|submit|lane=%u|reason=%u\n", event.lane, mouse); buzzer_play(BUZZER_CUE_ERROR, now); abvm_stop(&vm, now); break; }
             HidKeyboardSubmit result = hid_keyboard_submit(&vm, &event, now);
-            if (result == HID_KEYBOARD_ACCEPTED) printf("HID|keyboard|accepted|lane=%u|op=%u\n", event.lane, event.opcode);
+            if (result == HID_KEYBOARD_ACCEPTED) {
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+                alpha_first_action_pending=false;
+#endif
+                printf("HID|keyboard|accepted|lane=%u|op=%u\n", event.lane, event.opcode);
+            }
             else if (result == HID_KEYBOARD_UNSUPPORTED) { printf("ACTION|stub|lane=%u|op=%u|a=%u|b=%lu|c=%lu|d=%lu\n", event.lane, event.opcode, event.operand_a, (unsigned long)event.operand_b, (unsigned long)event.operand_c, (unsigned long)event.operand_d); if (!abvm_complete_action(&vm, event.lane, now)) printf("ERR|ACTION|complete\n"); }
             else { printf("ERR|HID|submit|lane=%u|op=%u|reason=%u\n", event.lane, event.opcode, result); abvm_stop(&vm, now); } break;
         }
@@ -2833,6 +2881,9 @@ static void service_clock_request(uint32_t now) {
     key.flags=shift_identity.key_count;
     key.operand_c=shift_identity.hold_min;key.operand_d=shift_identity.hold_max;
     for(uint8_t i=0u;i<key.flags;++i)key.operand_b|=(uint32_t)shift_identity.keys[i]<<(8u*i);
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+    if(!alpha_first_action_lab_check(now))return;
+#endif
     HidKeyboardSubmit result=hid_keyboard_submit(&vm,&key,now);
     if(result==HID_KEYBOARD_BUSY)return;
     ++clock_request_attempts;
