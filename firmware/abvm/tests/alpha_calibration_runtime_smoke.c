@@ -198,6 +198,27 @@ int main(void) {
     assert_independent(1u,false,1100u,100u);
     assert_independent(1u,true,1200u,100u);
     assert(alpha_saved_mask1==0u&&alpha_saved_mask2==0u);
+    /* Characterization: with broad neighbor ranges a 4.5-lux drift exceeds
+     * the 2-lux raw noise but is still independently classified as profile 1.
+     * The CURRENT recovery never starts even after a fresh five-second run.
+     * This is a known gap, not a test of the experimental joint lab fix. */
+    {
+        uint32_t dc1[9]={100u}, dc2[9]={200u}, dt1[9]={20u}, dt2[9]={20u};
+        reset_alpha_records();
+        dual_sensor_enabled=true;photocell_enabled=false;
+        photocell_live_available=false;guard_running=true;
+        guard_paused_state=false;active_profile=1u;live_pair_available=true;
+        live_pair=(LightSensorSnapshot){.primary_valid=true,.secondary_present=true,
+            .secondary_valid=true,.primary_lux_tenths=145u,
+            .secondary_lux_tenths=200u,.primary_age_ms=0u,.secondary_age_ms=0u};
+        calibration_runtime_init(NULL);
+        install_axes(1u,dc1,dt1,1u,dc2,dt2);
+        assert(alpha_unique(guard_runtime_independent_axis_matches(false,145u))==1u);
+        assert(alpha_unique(guard_runtime_independent_axis_matches(true,200u))==1u);
+        run_five_second_capture(20000u);
+        assert_independent(1u,false,100u,20u);
+        assert(alpha_saved_mask1==0u);
+    }
     puts("Alpha calibration: independent five-second recovery and deferred persistence passed");
     return 0;
 }

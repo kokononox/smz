@@ -16,3 +16,15 @@ gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -Ifirmware/abvm/include -
 ```
 
 Not yet integrated or tested end-to-end: joint-compatible five-second recovery and persistence, stale sample and transaction faults across the whole stack, alarm and manual restart, full software regression, device builds and board tests. With the present 1-second unknown interlock and five-second independent recovery, merely turning on the joint classifier is not a working solution. A wider joint recognition region can also prevent independent recovery from triggering. Preserve all safety gates when reconciling these paths.
+
+## Joint-compatible recovery: host-only exploration
+
+`alpha_joint_recovery_lab.c` is an isolated candidate, not compiled or used by firmware. It tests one possible policy: while a complete calibration and a unique joint decision still identify the active scene, allow a five-second window for one drifting axis if the other stays within its raw calibration noise and uniquely identifies the same scene independently. The drifting axis must exceed its stored noise and must not uniquely identify a different scene. The existing sample window helper is used through a lab adapter only. The 1-second unknown interlock is unchanged; unknown or stale evidence resets the proposed window. When both axes drift beyond their noise, no learning occurs. This conservative idea may reject real drift or learn from an unknown scene that happens to mimic a known one; unique optical readings do not prove identity. It needs real capture data, threat review and full integration tests before any firmware use.
+
+`alpha_calibration_runtime_smoke.c` now characterizes a 4.5-lux drift (with 2-lux raw noise) that stays independently recognizable and therefore produces no recovery under the current firmware. This confirms the trigger gap; it is not a firmware fix.
+
+```
+gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/abvm/pico firmware/abvm/tests/alpha_joint_recovery_lab.c -o /tmp/alpha-joint-recovery-lab && /tmp/alpha-joint-recovery-lab
+```
+
+No interlock relaxation, production integration, persistence logic, alarm wiring, or device firmware build was added. Do not install the prototype.
