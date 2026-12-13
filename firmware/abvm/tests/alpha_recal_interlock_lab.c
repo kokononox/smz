@@ -58,8 +58,22 @@ static void test_reboot_gap(void) {
  manual(false); assert(guard_runtime_start(20000));
  printf("committed recalibration fault survives reboot and clears after successful matching manual calibration\n");
 }
+static void test_failed_fault_write_retry(void) {
+ fixture(); manual(false); boot(); start();
+ sample(false,145,1000); step(6250); sample(false,190,7000); step(12250);
+ bad_extension=true; sample(false,235,13000); check_stop();
+ assert(alpha_anchor_recal_mask()==0u);
+ unsigned before=erase_calls;
+ guard_runtime_service(&vm,20000); assert(erase_calls==before);
+ bad_extension=false; guard_runtime_service(&vm,23000);
+ assert(alpha_anchor_recal_mask()&1u);
+ calibration_store_init(&vm); boot(); assert(!guard_runtime_start(24000));
+ manual(false); live_pair.primary_lux_tenths=100; live_pair.secondary_lux_tenths=200;
+ assert(guard_runtime_start(25000));
+ printf("failed fault write keeps RAM lock; bounded retry commits after stop\n");
+}
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
- test_axis(false);test_axis(true);test_missing();test_reboot_gap();
+ test_axis(false);test_axis(true);test_missing();test_reboot_gap();test_failed_fault_write_retry();
  free(test_flash);return 0;
 }

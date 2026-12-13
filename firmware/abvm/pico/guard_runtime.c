@@ -137,6 +137,10 @@ typedef struct GuardState {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     uint16_t lab_recal_required;
     bool lab_anchor_stop_pending;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    bool lab_recal_write_attempted;
+    uint32_t lab_recal_last_write_at;
+#endif
 #endif
 } GuardState;
 
@@ -1339,10 +1343,6 @@ void guard_runtime_lab_anchor_rejected(uint8_t profile) {
     if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
     guard.lab_recal_required|=(uint16_t)(1u<<(profile-1u));
     guard.lab_anchor_stop_pending=true;
-#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
-    /* Failure leaves the RAM latch set. A cut before commit remains unresolved. */
-    (void)alpha_anchor_recal_require(profile);
-#endif
 }
 void guard_runtime_lab_anchor_recalibrated(uint8_t profile) {
     if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
@@ -1505,6 +1505,23 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     return true;
 }
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+/* Retry only after stopping; a failed write must not release the RAM latch.
+ * This cannot persist anything if power disappears before a successful write. */
+static void lab_anchor_persist_service(uint32_t now) {
+    uint16_t missing=(uint16_t)(guard.lab_recal_required & ~alpha_anchor_recal_mask());
+    if(!missing)return;
+    if(guard.lab_recal_write_attempted &&
+       !reached(now,guard.lab_recal_last_write_at+5000u))return;
+    guard.lab_recal_write_attempted=true;
+    guard.lab_recal_last_write_at=now;
+    for(uint8_t id=1u;id<=GUARD_PROFILE_COUNT;++id)
+        if(missing&(1u<<(id-1u))) {
+            (void)alpha_anchor_recal_require(id);
+            return;
+        }
+}
+#endif
 static bool lab_anchor_fault_service(AbvmVm *vm,uint32_t now) {
     if(!vm||!guard.lab_anchor_stop_pending)return false;
     guard.lab_anchor_stop_pending=false;
@@ -1516,7 +1533,15 @@ static bool lab_anchor_fault_service(AbvmVm *vm,uint32_t now) {
 #endif
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
-    if(lab_anchor_fault_service(vm,now))return;
+    if(lab_anchor_fault_service(vm,now)) {
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+        lab_anchor_persist_service(now);
+#endif
+        return;
+    }
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    lab_anchor_persist_service(now);
+#endif
 #endif
     if (!vm || vm->status == ABVM_STATUS_PAUSED) return;
     /* Cycle-owned routes can run while the normal Guard state is stopped.
