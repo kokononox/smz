@@ -8,6 +8,14 @@
 #include "hardware/uart.h"
 #include "calibration_store.h"
 
+/* Host-only experiment; this is not enabled in target firmware. */
+#ifndef ABVM_ALPHA_UART_CANCEL_UNSENT_LAB
+#define ABVM_ALPHA_UART_CANCEL_UNSENT_LAB 0
+#endif
+#if ABVM_ALPHA_UART_CANCEL_UNSENT_LAB && (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST)
+#error "UART cancel-unsent experiment requires host-only test"
+#endif
+
 #define ARM_UART uart0
 #define ARM_UART_BAUD 57600u
 #define ARM_UART_TX_PIN 16u
@@ -1534,6 +1542,15 @@ void arm_uart_mouse_release_all(uint32_t now) {
     }
     deferred_mouse_pending=false; sound_pending=sound_active=false;
     sound_result_latched=false;
+#if ABVM_ALPHA_UART_CANCEL_UNSENT_LAB
+    /* Only an initial frame with zero bytes handed to UART is known unsent.
+     * A retry may follow a delivered frame even when its new tx_pos is zero. */
+    if (state==ARM_MOVE && tx_len>0u && tx_pos==0u && retry_count==0u) {
+        tx_len=tx_pos=0u;
+        pending_payload[0]=0;
+        state=ARM_IDLE;
+    }
+#endif
     if (state==ARM_IDLE) {
         if (!queue_payload("HALT",now,ARM_HALT)) set_fault("halt-frame");
     } else halt_pending=true;
