@@ -34,6 +34,14 @@
 #error "First-action runtime experiment requires host-only start-preflight lab"
 #endif
 
+/* Limited wake/interlock experiment. Never enabled in target builds. */
+#ifndef ABVM_ALPHA_WAKE_INTERLOCK_LAB
+#define ABVM_ALPHA_WAKE_INTERLOCK_LAB 0
+#endif
+#if ABVM_ALPHA_WAKE_INTERLOCK_LAB && (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST || !ABVM_ALPHA_MODE)
+#error "Wake interlock experiment requires host-only Alpha mode"
+#endif
+
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
 #define BUTTON_PAUSE_PIN 3u
@@ -2954,7 +2962,16 @@ static void service_boot_resume(uint32_t now) {
 }
 
 static void service_wake(uint32_t now) {
+#if !ABVM_ALPHA_WAKE_INTERLOCK_LAB
     if(sensor_interlock_latched)return;
+#else
+    /* Wake-only boot exception; never release the sensor latch. Do not open
+     * recovery (which can operate the power button), override a stop/trip or
+     * continue a wake sequence while calibration owns the controls. */
+    if(sensor_interlock_latched && (operator_stopped_since_boot ||
+       wake_recovery_phase!=WAKE_RECOVERY_IDLE || calibration_runtime_active() ||
+       (wake_phase==WAKE_PHASE_IDLE && arm_uart_host_usb_state()!=ARM_HOST_USB_SUSPEND))) return;
+#endif
     /* Recovery owns the wake path while it runs: the host is asleep and there is
      * no clock sample to re-arm from until the pulse brings the bridge back.  A
      * deadline that expires inside that window fires nothing at all, so say so
