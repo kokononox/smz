@@ -28,6 +28,9 @@
 #define GUARD_BUZZER_CUE_SIZE 52u
 #define GUARD_PAIR_MAX_AGE_SKEW_MS 250u
 /* Provisional debounce: validate on the actual board and scenes. */
+#ifndef ABVM_ALPHA_JOINT_EXPERIMENT
+#define ABVM_ALPHA_JOINT_EXPERIMENT 0
+#endif
 #define GUARD_ALPHA_UNCERTAIN_MS 1000u
 #define GUARD_ALPHA_INTERLOCK_MAX_AGE_MS 250u
 #define GUARD_RATIO_SCALE 32768u
@@ -210,6 +213,10 @@ static bool inside_alpha_dual(const GuardProfile *profile,
                               uint32_t lux1_tenths,uint32_t lux2_tenths,
                               bool widened) {
     if(!profile)return false;
+    /* Lab only. No old widened one-axis fallback in joint mode: an
+     * uncertain pair must not preserve a previously active scene. */
+    if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready())
+        return guard_runtime_alpha_joint_probe(lux1_tenths,lux2_tenths)==profile->id;
     uint16_t primary=independent_axis_mask(false,lux1_tenths);
     uint16_t secondary=independent_axis_mask(true,lux2_tenths);
     /* Partial datasets have unknown scenes. Require both independent axes to
@@ -298,6 +305,12 @@ static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
                                   uint32_t lux2_tenths, bool dual,
                                   uint8_t *matches_out) {
     if (dual && ABVM_ALPHA_MODE) {
+        if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready()) {
+            uint8_t id=guard_runtime_alpha_joint_probe(lux1_tenths,lux2_tenths);
+            /* Zero means unknown OR ambiguous; either is fail-closed. */
+            if(matches_out)*matches_out=id?1u:2u;
+            return id?profile_by_id(id):NULL;
+        }
         uint16_t primary=independent_axis_mask(false,lux1_tenths);
         uint16_t secondary=independent_axis_mask(true,lux2_tenths);
         uint8_t a=alpha_unique(primary),b=alpha_unique(secondary);
@@ -1403,6 +1416,9 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     uint8_t a=alpha_unique(independent_axis_mask(false,snapshot.primary_lux_tenths));
     uint8_t b=alpha_unique(independent_axis_mask(true,snapshot.secondary_lux_tenths));
     uint8_t kind=(!a&&!b)?1u:((a&&b&&a!=b)?2u:0u);
+    if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready())
+        kind=guard_runtime_alpha_joint_probe(snapshot.primary_lux_tenths,
+                                             snapshot.secondary_lux_tenths)?0u:3u;
     if(!kind) { guard.alpha_uncertain_timing=false; return false; }
     if(!guard.alpha_uncertain_timing||guard.alpha_uncertain_kind!=kind) {
         guard.alpha_uncertain_timing=true;
@@ -1419,7 +1435,8 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
         guard.running=false;
         abvm_stop(vm,now);
         emit(GUARD_EVENT_SENSOR_INTERLOCK,guard.active,0u,0u,0u,
-             kind==1u?"both-sensors-unclear":"sensor-profile-conflict");
+             kind==1u?"both-sensors-unclear":
+             (kind==2u?"sensor-profile-conflict":"joint-sensors-unclear"));
     }
     return true;
 }

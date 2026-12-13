@@ -1,3 +1,11 @@
+/* The joint classifier is host-test-only until the five-second recovery and
+ * persistence paths have been reconciled with its decision semantics. Block a
+ * full Alpha firmware build with the experimental flag rather than ship an
+ * unsafe hybrid of joint classification and independent auto-recovery. */
+#if defined(ABVM_ALPHA_MODE) && ABVM_ALPHA_MODE && \
+    defined(ABVM_ALPHA_JOINT_EXPERIMENT) && ABVM_ALPHA_JOINT_EXPERIMENT
+#error "Joint Alpha experimental recovery is not integrated; firmware build blocked"
+#endif
 #include "calibration_runtime.h"
 #include <stdarg.h>
 #include <stdio.h>

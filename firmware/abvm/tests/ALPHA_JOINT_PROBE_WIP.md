@@ -1,17 +1,18 @@
-# Alpha joint probe — diagnostic only
+# Alpha joint Guard experiment — not firmware ready
 
-Based on `wip/alpha-smart-neighbor-tolerance` commit `5702b639545bd677b93e3c8e7e72b2d6f6c1bbbe`. This work is **not firmware ready for use**.
+Based on `wip/alpha-smart-neighbor-tolerance` commit `5702b639545bd677b93e3c8e7e72b2d6f6c1bbbe`. Default builds still use the old independent classifier and interlock. No hardware deployment or release is authorized by this experiment.
 
-`guard_runtime_alpha_joint_probe()` reads real Guard calibration state; it is not called by the runtime's classifier, interlock, recovery or routes. It returns zero if Alpha is not enabled, if calibration is incomplete, or if no unique robust candidate exists. Results are diagnostic and MUST NOT authorize routes or sensor recovery. Existing independently classified interlock and recovery remain unchanged.
+`guard_runtime_alpha_joint_probe()` reads Guard calibration state and returns 0 for incomplete calibration or uncertain pairs. Its preliminary assumptions: +/-10 lux per axis from the latest centers, L-infinity distance and calibration tolerances interpreted as error bounds. These require design and hardware validation; unknown scenes can imitate known signatures.
 
-Experimental assumptions: +/-10 lux per axis from the latest centers, L-infinity distance, measured calibration tolerances treated as bounds for error comparisons. These assumptions and tolerance quality require design and hardware validation. Unknown scenes cannot be reliably excluded by two sensors alone. Center updates are not provided by this probe.
+For host-only Guard experiments, `-DABVM_ALPHA_JOINT_EXPERIMENT=1` routes fully calibrated Alpha Guard classification and interlock through the joint probe. A no-result pair is fail-closed; it does not inherit the old widened one-axis hysteresis. Partial calibration retains the old behavior. The flag defaults to 0. To avoid shipping an unsafe hybrid with the existing independent five-second recovery, `calibration_runtime.c` deliberately prevents a full Alpha build if the experiment flag is globally enabled. Do not selectively enable the flag for Guard in a firmware build.
 
-Host checks from repository root:
+Host tests from repository root:
 
 ```
 gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -Ifirmware/abvm/include -Ifirmware/abvm/pico firmware/abvm/pico/guard_runtime.c firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c -o /tmp/alpha-base && /tmp/alpha-base
 gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -Ifirmware/abvm/include -Ifirmware/abvm/pico firmware/abvm/pico/guard_runtime.c firmware/abvm/tests/alpha_joint_guard_probe_smoke.c -o /tmp/alpha-probe && /tmp/alpha-probe
-gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=0 -Ifirmware/abvm/include -Ifirmware/abvm/pico -c firmware/abvm/pico/guard_runtime.c -o /tmp/guard-nonalpha.o
+gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -DABVM_ALPHA_JOINT_EXPERIMENT=1 -Ifirmware/abvm/include -Ifirmware/abvm/pico firmware/abvm/pico/guard_runtime.c firmware/abvm/tests/alpha_joint_guard_active_smoke.c -o /tmp/alpha-active && /tmp/alpha-active
+gcc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 -Ifirmware/abvm/include -Ifirmware/abvm/pico -Ifirmware/abvm/tests firmware/abvm/pico/calibration_runtime.c firmware/abvm/tests/alpha_calibration_runtime_smoke.c -o /tmp/alpha-cal && /tmp/alpha-cal
 ```
 
-Remaining before activation: coordinated actual classifier, hysteresis, interlock, partial-calibration policy and five-second one-sensor recovery; stale pairs, alarm/manual restart, safe transactional persistence, full software regression, board tests. Larger recognition ranges can suppress the existing independent recovery trigger, so never just swap in the probe.
+Not yet integrated or tested end-to-end: joint-compatible five-second recovery and persistence, stale sample and transaction faults across the whole stack, alarm and manual restart, full software regression, device builds and board tests. With the present 1-second unknown interlock and five-second independent recovery, merely turning on the joint classifier is not a working solution. A wider joint recognition region can also prevent independent recovery from triggering. Preserve all safety gates when reconciling these paths.
