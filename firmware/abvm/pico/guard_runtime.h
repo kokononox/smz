@@ -57,6 +57,9 @@ bool guard_runtime_dual_sensor_ready(uint32_t now);
 /* True only when all nine independent positions are calibrated on both axes.
  * Partial calibration can start; this function is a completeness indicator. */
 bool guard_runtime_alpha_independent_ready(void);
+/* Experimental diagnostic only; never use as a safety authorization. */
+uint8_t guard_runtime_alpha_joint_probe(uint32_t primary_tenths,
+                                        uint32_t secondary_tenths);
 uint16_t guard_runtime_independent_calibration_mask(bool secondary);
 uint16_t guard_runtime_independent_axis_matches(bool secondary,
                                                 uint32_t lux_tenths);

@@ -4,6 +4,7 @@
 #include "light_sensor.h"
 #include "photocell_sensor.h"
 #include "alpha_independent_sensor.h"
+#include "alpha_joint_probe.h"
 
 #define GUARD_VERSION_V1 1u
 #define GUARD_VERSION_V2 2u
@@ -182,6 +183,21 @@ static uint16_t independent_axis_mask(bool secondary,uint32_t lux_tenths) {
                                profile->independent_primary;
     }
     return alpha_axis_matches(axis,lux_tenths);
+}
+/* Diagnostic-only probe: does not change the running classifier, interlock,
+ * recovery or calibration. Incomplete calibration is never certified. */
+uint8_t guard_runtime_alpha_joint_probe(uint32_t first,uint32_t second) {
+    if(!ABVM_ALPHA_MODE||!guard_runtime_alpha_independent_ready())return 0u;
+    AlphaJointProbeProfile profiles[ALPHA_JOINT_COUNT]={{0}};
+    for(uint8_t id=1u;id<=ALPHA_JOINT_COUNT;++id) {
+        GuardProfile *p=profile_by_id(id);
+        if(!p)return 0u;
+        AlphaAxisProfile *a=&p->independent_primary,*b=&p->independent_secondary;
+        profiles[id-1u]=(AlphaJointProbeProfile){
+            a->center,b->center,a->tolerance,b->tolerance,
+            a->calibrated&&b->calibrated};
+    }
+    return alpha_joint_probe(profiles,first,second);
 }
 static bool alpha_axis_inside(const AlphaAxisProfile *axis,uint32_t lux,
                               uint32_t hysteresis) {
