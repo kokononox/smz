@@ -507,7 +507,12 @@ static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
     if(profile<1u||profile>LIGHT_PROFILE_COUNT||center>10000000u)
         return false;
 #if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
-    if(!alpha_anchor_lab_allow(profile,secondary,center))return false;
+    if(!alpha_anchor_lab_allow(profile,secondary,center)) {
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+        guard_runtime_lab_anchor_rejected(profile);
+#endif
+        return false;
+    }
 #endif
     uint16_t mask1,mask2;
     uint32_t centers1[LIGHT_PROFILE_COUNT],tolerances1[LIGHT_PROFILE_COUNT];
@@ -1021,6 +1026,9 @@ static bool save_alpha_independent_light(const LightCalibrationResult *result) {
              guard_runtime_profile_name(cal.profile));
         return false;
     }
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+    guard_runtime_lab_anchor_recalibrated(cal.profile);
+#endif
     AlphaAxisProfile fit1[LIGHT_PROFILE_COUNT]={{0}},fit2[LIGHT_PROFILE_COUNT]={{0}};
     for(uint8_t i=0u;i<LIGHT_PROFILE_COUNT;i++) {
         fit1[i]=(AlphaAxisProfile){.center=centers1[i],.tolerance=tolerances1[i],

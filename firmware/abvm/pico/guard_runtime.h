@@ -31,6 +31,13 @@ typedef struct GuardRuntimeEvent {
 
 bool guard_runtime_init(const AbvmVm *vm);
 bool guard_runtime_available(void);
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+#if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
+#error "Recalibration interlock experiment is host-only"
+#endif
+void guard_runtime_lab_anchor_rejected(uint8_t profile);
+void guard_runtime_lab_anchor_recalibrated(uint8_t profile);
+#endif
 bool guard_runtime_start(uint32_t now);
 bool guard_runtime_start_after_restart(uint32_t now);
 void guard_runtime_stop(void);

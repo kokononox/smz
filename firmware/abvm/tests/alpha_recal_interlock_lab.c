@@ -1,0 +1,59 @@
+/* HOST-ONLY lab. An in-RAM prototype, not firmware and not reboot-safe. */
+#include "alpha_real_store_fixture_generated.h"
+static void manual(bool corrupt) {
+ guard_runtime_stop(); vm.status=ABVM_STATUS_STOPPED;
+ assert(calibration_runtime_blue_long(7000)); assert(calibration_runtime_yellow_short(7001));
+ bad_extension=corrupt; calibration_runtime_service(12001); bad_extension=false;
+ char event[512]; assert(calibration_runtime_take_event(event,sizeof(event)));
+ assert(strstr(event,corrupt?"ERR|CAL|SAVE|kind=alpha-independent":"alpha=independent"));
+ assert(calibration_runtime_blue_long(12002));
+}
+static void start(void) {
+ live_pair.primary_lux_tenths=100; live_pair.secondary_lux_tenths=200;
+ assert(guard_runtime_start(0)); guard_runtime_observe_pair(&vm,100,200,0);
+ guard_runtime_observe_pair(&vm,100,200,1); assert(guard_runtime_active_profile()==1);
+ vm.status=ABVM_STATUS_RUNNING; vm.route_id=5;
+ GuardRuntimeEvent event; while(guard_runtime_take_event(&event)){}
+}
+static void sample(bool second,uint32_t value,uint32_t start_time) {
+ if(second) live_pair.secondary_lux_tenths=value; else live_pair.primary_lux_tenths=value;
+ for(uint32_t t=start_time;t<=start_time+5000;t+=250)step(t);
+}
+static void check_stop(void) {
+ assert(vm.status==ABVM_STATUS_STOPPED); assert(!guard_runtime_running());
+ GuardRuntimeEvent e; assert(guard_runtime_take_event(&e));
+ assert(e.type==GUARD_EVENT_SENSOR_INTERLOCK);
+ assert(!strcmp(e.reason,"anchor-recalibration-required"));
+ assert(!guard_runtime_start(20000));
+ assert(!guard_runtime_start_after_restart(20000));
+}
+static void test_axis(bool second) {
+ fixture(); manual(false); boot(); start();
+ uint32_t base=second?200:100;
+ sample(second,base+45,1000); assert(center(second)==base+45); step(6250);
+ sample(second,base+90,7000); assert(center(second)==base+90); step(12250);
+ sample(second,base+135,13000); assert(center(second)==base+90); check_stop();
+ guard_runtime_lab_anchor_recalibrated(2); assert(!guard_runtime_start(20000));
+ manual(true); assert(!guard_runtime_start(20000));
+ manual(false); live_pair.primary_lux_tenths=100;live_pair.secondary_lux_tenths=200;
+ assert(guard_runtime_start(20000));
+ printf("%s: fault stops VM; failed calibration blocks, successful matching calibration permits start\n",second?"secondary":"primary");
+}
+static void test_missing(void) {
+ fixture(); sample(false,145,1000); assert(center(false)==100); check_stop();
+ manual(true); assert(!guard_runtime_start(20000));
+ printf("missing anchor trips the RAM interlock upon attempted recovery\n");
+}
+static void test_reboot_gap(void) {
+ fixture(); manual(false); boot(); start();
+ sample(false,145,1000); step(6250); sample(false,190,7000); step(12250);
+ sample(false,235,13000);check_stop();
+ boot(); live_pair.primary_lux_tenths=100;live_pair.secondary_lux_tenths=200;
+ assert(guard_runtime_start(20000));
+ printf("KNOWN UNSAFE: reboot clears RAM interlock without recalibration\n");
+}
+int main(void) {
+ test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
+ test_axis(false);test_axis(true);test_missing();test_reboot_gap();
+ free(test_flash);return 0;
+}

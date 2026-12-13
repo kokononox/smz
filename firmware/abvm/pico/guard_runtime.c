@@ -121,6 +121,10 @@ typedef struct GuardState {
     GuardBuzzerCue buzzer_cues[GUARD_BUZZER_CUE_COUNT];
     GuardRuntimeEvent pending;
     bool event_pending;
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+    uint16_t lab_recal_required;
+    bool lab_anchor_stop_pending;
+#endif
 } GuardState;
 
 static GuardState guard;
@@ -1317,7 +1321,21 @@ static bool observe_latest_light(AbvmVm *vm,uint32_t now) {
     guard_runtime_observe(vm,lux,now);
     return true;
 }
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+void guard_runtime_lab_anchor_rejected(uint8_t profile) {
+    if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
+    guard.lab_recal_required|=(uint16_t)(1u<<(profile-1u));
+    guard.lab_anchor_stop_pending=true;
+}
+void guard_runtime_lab_anchor_recalibrated(uint8_t profile) {
+    if(profile<1u||profile>GUARD_PROFILE_COUNT)return;
+    guard.lab_recal_required&=(uint16_t)~(1u<<(profile-1u));
+}
+#endif
 bool guard_runtime_start(uint32_t now) {
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+    if(guard.lab_recal_required||guard.lab_anchor_stop_pending)return false;
+#endif
     if (!guard.available) return false;
     if(guard.dual_sensor) {
         LightSensorSnapshot snapshot;
@@ -1440,7 +1458,20 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     }
     return true;
 }
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+static bool lab_anchor_fault_service(AbvmVm *vm,uint32_t now) {
+    if(!vm||!guard.lab_anchor_stop_pending)return false;
+    guard.lab_anchor_stop_pending=false;
+    guard.running=false;
+    abvm_stop(vm,now);
+    emit(GUARD_EVENT_SENSOR_INTERLOCK,guard.active,0u,0u,0u,"anchor-recalibration-required");
+    return true;
+}
+#endif
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
+#if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+    if(lab_anchor_fault_service(vm,now))return;
+#endif
     if (!vm || vm->status == ABVM_STATUS_PAUSED) return;
     /* Cycle-owned routes can run while the normal Guard state is stopped.
      * Sensor interlock must still supervise those routes. */
