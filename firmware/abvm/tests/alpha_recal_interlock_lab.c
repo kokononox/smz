@@ -148,10 +148,57 @@ static void test_legacy_v3_migration(void) {
  boot();assert(!alpha_anchor_recal_mask());assert(!alpha_anchor_recovery_mask());
  puts("synthetic v3 fault and anchor survive migration to v4");
 }
+static void test_connected_runtime_recovery(void) {
+ for(unsigned secondary=0;secondary<2;secondary++) {
+  fixture();manual(false);boot();start();
+  uint32_t initial=secondary?200u:100u;
+  if(secondary)live_pair.secondary_lux_tenths=initial+45u;
+  else live_pair.primary_lux_tenths=initial+45u;
+  step(1000);assert(alpha_anchor_recovery_mask()&1u);assert(stored(secondary)==initial);
+  for(uint32_t t=1250;t<6000;t+=250) {step(t);assert(stored(secondary)==initial);}
+  step(6000);assert(vm.status==ABVM_STATUS_RUNNING);
+  assert(!alpha_anchor_recovery_mask());assert(center(secondary)==initial+45u);
+  assert(stored(secondary)==initial+45u);
+  boot();assert(center(secondary)==initial+45u);
+ }
+ puts("connected runtime persists marker before sampling and atomically commits both axes");
+}
+static void test_connected_interrupted_window(void) {
+ fixture();manual(false);boot();start();live_pair.primary_lux_tenths=145;
+ step(1000);assert(alpha_anchor_recovery_mask()&1u);
+ live_pair.primary_lux_tenths=100;step(1250);
+ assert(!alpha_anchor_recovery_mask());assert(stored(false)==100u);
+ assert(vm.status==ABVM_STATUS_RUNNING);
+ live_pair.primary_lux_tenths=145;step(1500);assert(alpha_anchor_recovery_mask()&1u);
+ boot();assert(alpha_anchor_recovery_mask()&1u);assert(!guard_runtime_start(20000));
+ manual(false);assert(!alpha_anchor_recovery_mask());
+ puts("interrupted window clears marker; reset mid-window blocks restart");
+}
+static void test_connected_commit_write_failure(void) {
+ fixture();manual(false);boot();start();live_pair.primary_lux_tenths=145;
+ for(uint32_t t=1000;t<6000;t+=250)step(t);
+ assert(alpha_anchor_recovery_mask()&1u);bad_extension=true;step(6000);bad_extension=false;
+ assert(vm.status==ABVM_STATUS_STOPPED);assert(alpha_anchor_recovery_mask()&1u);
+ assert(stored(false)==100u);boot();assert(!guard_runtime_start(20000));
+ puts("failed connected commit stops and retains marker across restart");
+}
+static void test_connected_begin_and_abort_failures(void) {
+ fixture();manual(false);boot();start();live_pair.primary_lux_tenths=145;
+ bad_extension=true;step(1000);bad_extension=false;
+ assert(vm.status==ABVM_STATUS_STOPPED);assert(stored(false)==100u);
+ assert(!guard_runtime_start(20000));
+ fixture();manual(false);boot();start();live_pair.primary_lux_tenths=145;
+ step(1000);assert(alpha_anchor_recovery_mask()&1u);
+ live_pair.primary_lux_tenths=100;bad_extension=true;step(1250);bad_extension=false;
+ assert(vm.status==ABVM_STATUS_STOPPED);assert(alpha_anchor_recovery_mask()&1u);
+ assert(stored(false)==100u);boot();assert(!guard_runtime_start(20000));
+ puts("begin or abort write failure stops; failed abort retains marker");
+}
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
  test_axis(false);test_axis(true);test_missing();test_reboot_gap();test_failed_fault_write_retry();
  test_erased_extension_write_rejected();
  test_recovery_transaction();test_cut_during_recovery_commit();test_legacy_v3_migration();
+ test_connected_runtime_recovery();test_connected_interrupted_window();test_connected_commit_write_failure();test_connected_begin_and_abort_failures();
  free(test_flash);return 0;
 }
