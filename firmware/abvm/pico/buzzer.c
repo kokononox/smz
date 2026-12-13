@@ -386,4 +386,5 @@ void buzzer_service(uint32_t now) {
     start_current_tone(now);
 }
 void buzzer_silence(void){sensor_alarm=false;watchdog_alarm=false;active=false;sweep_active=false;priority=0u;tone_off();}
+void buzzer_silence_except_sensor_alarm(void){if(!sensor_alarm)buzzer_silence();}
 bool buzzer_active(void){return active;}

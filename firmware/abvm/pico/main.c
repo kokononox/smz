@@ -832,7 +832,7 @@ static void release_all_actors(uint32_t now) {
      * short Guard/calibration feedback that was started immediately before
      * the VM emits its route-entry release.  Only a project/direct BEEP owns
      * an action that must be cancelled at this boundary. */
-    if (buzzer_action_pending || ui_buzzer_reply_pending) buzzer_silence();
+    if (buzzer_action_pending || ui_buzzer_reply_pending) buzzer_silence_except_sensor_alarm();
     buzzer_action_pending=false;ui_sound_watch_pending=false;
     ui_buzzer_reply_pending=false;ui_buzzer_sequence_reply=false;
 }
@@ -3129,11 +3129,11 @@ static void service_wake(uint32_t now) {
 }
 void tud_umount_cb(void) {
     pico_usb_suspended=false;pico_remote_wakeup_en=false;
-    shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u); release_all_actors(now_ms()); buzzer_silence();
+    shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u); release_all_actors(now_ms()); buzzer_silence_except_sensor_alarm();
 }
 void tud_suspend_cb(bool remote_wakeup_en) {
     pico_usb_suspended=true;pico_remote_wakeup_en=remote_wakeup_en;
-    release_all_actors(now_ms()); buzzer_silence();
+    release_all_actors(now_ms()); buzzer_silence_except_sensor_alarm();
     /* `remote_wakeup_en` is the host's answer to SET_FEATURE(DEVICE_REMOTE_WAKEUP)
      * and it survives the resume, so STATUS reports the verdict an operator needs
      * before trusting the Pico-side wake path on this machine. */

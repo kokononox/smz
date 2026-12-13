@@ -178,7 +178,7 @@ class AbvmBuzzerContractTests(unittest.TestCase):
         )[1].split("\n}", 1)[0]
         self.assertIn(
             "if (buzzer_action_pending || ui_buzzer_reply_pending) "
-            "buzzer_silence();",
+            "buzzer_silence_except_sensor_alarm();",
             release,
         )
         self.assertNotIn(
@@ -189,7 +189,7 @@ class AbvmBuzzerContractTests(unittest.TestCase):
             self.main,
         )
         self.assertIn(
-            "release_all_actors(now_ms()); buzzer_silence();", self.main
+            "release_all_actors(now_ms()); buzzer_silence_except_sensor_alarm();", self.main
         )
 
 
