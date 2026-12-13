@@ -1342,6 +1342,26 @@ void guard_runtime_lab_anchor_recalibrated(uint8_t profile) {
     guard.lab_recal_required&=(uint16_t)~(1u<<(profile-1u));
 }
 #endif
+#if ABVM_ALPHA_START_PREFLIGHT_LAB
+/* Host-only experiment: same classifier and age rule as start, with no state
+ * changes. Rechecking a sample does not prove physical scene identity. */
+static bool alpha_lab_snapshot_matches(const LightSensorSnapshot *snapshot) {
+    if(!snapshot || !snapshot->secondary_present ||
+       snapshot->primary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS ||
+       snapshot->secondary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS)return false;
+    uint8_t matches=0u;
+    uint32_t mean=(uint32_t)(((uint64_t)snapshot->primary_lux_tenths+
+                              snapshot->secondary_lux_tenths+1u)/2u);
+    GuardProfile *scene=unique_match(mean,snapshot->primary_lux_tenths,
+                                     snapshot->secondary_lux_tenths,true,&matches);
+    return scene && matches==1u;
+}
+bool guard_runtime_alpha_lab_scene_ready(uint32_t now) {
+    LightSensorSnapshot snapshot;
+    return guard.available && guard.dual_sensor &&
+           paired_snapshot_ready(now,&snapshot) && alpha_lab_snapshot_matches(&snapshot);
+}
+#endif
 bool guard_runtime_start(uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     if(guard.lab_recal_required||guard.lab_anchor_stop_pending)return false;
@@ -1351,17 +1371,7 @@ bool guard_runtime_start(uint32_t now) {
         LightSensorSnapshot snapshot;
         if(!paired_snapshot_ready(now,&snapshot))return false;
 #if ABVM_ALPHA_START_PREFLIGHT_LAB
-        /* This is a host-only start gate, not identity proof or an actuator
-         * boundary. Match the current classifier, including partial profiles. */
-        if(!snapshot.secondary_present ||
-           snapshot.primary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS ||
-           snapshot.secondary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS)return false;
-        uint8_t matches=0u;
-        uint32_t mean=(uint32_t)(((uint64_t)snapshot.primary_lux_tenths+
-                                  snapshot.secondary_lux_tenths+1u)/2u);
-        GuardProfile *scene=unique_match(mean,snapshot.primary_lux_tenths,
-                                         snapshot.secondary_lux_tenths,true,&matches);
-        if(!scene||matches!=1u)return false;
+        if(!alpha_lab_snapshot_matches(&snapshot))return false;
 #endif
     }
 #if ABVM_ALPHA_START_PREFLIGHT_LAB

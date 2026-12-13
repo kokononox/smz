@@ -38,6 +38,10 @@ bool guard_runtime_available(void);
 void guard_runtime_lab_anchor_rejected(uint8_t profile);
 void guard_runtime_lab_anchor_recalibrated(uint8_t profile);
 #endif
+#if defined(ABVM_ALPHA_START_PREFLIGHT_LAB) && ABVM_ALPHA_START_PREFLIGHT_LAB && defined(ABVM_HOST_ONLY_TEST) && ABVM_HOST_ONLY_TEST
+/* Host-only decision probe; not an actuator lock. */
+bool guard_runtime_alpha_lab_scene_ready(uint32_t now);
+#endif
 bool guard_runtime_start(uint32_t now);
 bool guard_runtime_start_after_restart(uint32_t now);
 void guard_runtime_stop(void);

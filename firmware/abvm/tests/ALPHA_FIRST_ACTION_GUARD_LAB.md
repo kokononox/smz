@@ -1,0 +1,11 @@
+# Host-only first-action recheck experiment — not firmware
+
+Base commit: 22c852f1bc87578658bacc62dbdfd14cce244129.
+
+`guard_runtime_alpha_lab_scene_ready` exposes the same pair-validation, age limit and unique-classifier rule used by the host-only start preflight. It is built only with the existing host-only preflight flag. This refactor does not enable experimental firmware and does not prove that similar optical scenes can be distinguished. The existing joint-classifier firmware build prohibition remains in `calibration_runtime.c`.
+
+`python3 firmware/abvm/tests/test_alpha_first_action_guard_lab.py -v`
+
+The test uses real experimental Guard code, an extracted `start_control` and the prefix of `service_vm`, with a **candidate guard inserted only into the extracted test copy**. In that harness, a flag set by the test keeps rechecking before the first mock VM action. An unknown, ambiguous, missing, invalid, or >250 ms-old pair stops the mocked VM, sets the mocked latch and invokes mocked release and alarm callbacks. A recognized pair permits the mocked action. A non-action mock tick does not clear the flag. One test profile is deliberately uncalibrated; a separate simulated per-profile array update leaves another profile unchanged. The actual capture, flash persistence and physical buttons are not tested here. Disabling the candidate guard causes the same test to fail at the first unknown pair, providing a negative control. Other related prior tests also pass.
+
+**Important limitations:** The candidate is not integrated in `main.c`, the first-action flag is controlled by the fixture, and the VM, HID/mouse, release/alarm, sensor ages and transport are mocks. Pre-tick gating is not a complete solution for queued reports, release-only events, later actions, real wake and other automatic actuator paths. The sample can change between checking and physical output; a fresh optical match can still identify a lookalike scene incorrectly. Calibration-mode behavior and release delivery need full integration testing. The original one-second runtime interlock was not weakened. No changes to production start or movement are enabled by this test. Do not build or flash the experimental Alpha configuration.
