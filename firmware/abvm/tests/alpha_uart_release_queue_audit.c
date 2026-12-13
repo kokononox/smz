@@ -27,4 +27,4 @@ int main(void){uint8_t lane=0; arm_uart_mouse_init(); assert(arm_uart_mouse_prob
  arm_uart_mouse_release_all(11);arm_uart_mouse_discard_completion();
  for(unsigned i=11;i<20;i++)arm_uart_mouse_service(i,&lane);
  printf("move_frames_after_release=%d halt_frames=%d\n",moves,halts);
- assert(moves==1 && halts==1);return 0;}
+ assert(moves==0 && halts==1);return 0;}

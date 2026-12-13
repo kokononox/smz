@@ -52,7 +52,7 @@ int main(void){
     service(1511,0); /* timeout has queued an unsent retry of an already-sent frame */
     arm_uart_mouse_release_all(1512);arm_uart_mouse_discard_completion();
     ack_moves=true;drain(1513);
-    assert(moves==2 && halts==1 && !arm_uart_mouse_faulted());
-    puts("PASS unsent retry is not misidentified as never-sent");
+    assert(moves==1 && halts==1 && !arm_uart_mouse_faulted());
+    puts("PASS unsent retry cancelled after prior transmission");
     return 0;
 }

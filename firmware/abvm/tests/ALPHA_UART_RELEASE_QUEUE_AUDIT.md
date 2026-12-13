@@ -1,3 +1,5 @@
+> Historical baseline: superseded on the mouse-stop-priority WIP branch. See `ALPHA_UART_STOP_PRIORITY_WIP.md` for current behavior.
+
 # UART release queue characterization — host-only, not a fix
 
 Base: 902559c2facc54ea1114c3029f2f03ea0fa676e8. Target firmware remains prohibited; do not flash. User permits a small mouse movement solely to wake a sleeping computer before the scene can be recognized; this does not permit other automated work in an unknown scene.

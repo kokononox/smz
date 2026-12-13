@@ -1,3 +1,5 @@
+> Historical baseline: superseded on the mouse-stop-priority WIP branch. See `ALPHA_UART_STOP_PRIORITY_WIP.md` for current behavior.
+
 # Unsent UART frame cancellation — host-only experiment
 
 Based on 4617fefca1f3029b83c02bdb753c821811d3b9f0. Not a build, release, or device firmware: do not flash. The target-build prohibitions remain in place. This experiment is disabled by default and requires `ABVM_HOST_ONLY_TEST=1` to enable.

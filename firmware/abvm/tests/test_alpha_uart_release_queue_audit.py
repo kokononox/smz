@@ -1,4 +1,4 @@
-"""Characterize queued UART motion after release; not a safety fix."""
+"""Regression: release cancels an entirely unsent queued motion."""
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +17,7 @@ class UartReleaseQueueAudit(unittest.TestCase):
                 'firmware/abvm/tests/alpha_uart_release_queue_audit.c',
                 '-o', exe], cwd=ROOT, check=True)
             result = subprocess.run([exe], cwd=ROOT, check=True, capture_output=True, text=True)
-            self.assertIn('move_frames_after_release=1 halt_frames=1', result.stdout)
+            self.assertIn('move_frames_after_release=0 halt_frames=1', result.stdout)
 
 if __name__ == '__main__':
     unittest.main()

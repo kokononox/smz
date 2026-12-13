@@ -8,7 +8,8 @@
 #include "hardware/uart.h"
 #include "calibration_store.h"
 
-/* Host-only experiment; this is not enabled in target firmware. */
+/* Historical host-only flag retained for compatibility; cancellation is now
+ * implemented directly in release_all on this experimental branch. */
 #ifndef ABVM_ALPHA_UART_CANCEL_UNSENT_LAB
 #define ABVM_ALPHA_UART_CANCEL_UNSENT_LAB 0
 #endif
@@ -95,6 +96,8 @@ static uint8_t tx_len, tx_pos, retry_count;
 static char rx[ARM_LINE_MAX];
 static uint8_t rx_len, lane, completion_lane, deferred_lane;
 static bool completion_pending, deferred_mouse_pending, halt_pending;
+/* A stop superseded a motion transaction; its late reply is not HALT. */
+static bool halt_supersedes_move;
 static char deferred_mouse[ARM_FRAME_MAX];
 static bool live_reply_pending;
 static char live_reply[ARM_LINE_MAX];
@@ -1084,7 +1087,7 @@ void arm_uart_mouse_init(void) {
     uart_set_fifo_enabled(ARM_UART, true); state = ARM_IDLE;
     arm_ready = false; fault_text[0] = 0; pending_payload[0] = 0;
     live_reply_pending=false;live_reply[0]=0;
-    sound_result_latched=false;
+    sound_result_latched=false; halt_supersedes_move=false;
     host_usb_seen=false;host_usb_state=ARM_HOST_USB_UNKNOWN;
     memset(&human_path,0,sizeof(human_path));
     human_screen_w=HUMAN_SCREEN_DEFAULT_W;
@@ -1332,6 +1335,15 @@ static void handle_line(uint32_t now) {
         sound_result_latched=false; return;
     }
     if (!strncmp(rx,"EVT|",4)) return;
+    /* During stop, a prior motion reply must not complete or retry motion.
+     * Once HALT is queued, only OK|HALT acknowledges that transaction. */
+    if (halt_supersedes_move && state==ARM_MOVE && halt_pending) return;
+    /* A stale HALT reply cannot confirm a frame still in our TX buffer. */
+    if (halt_supersedes_move && state==ARM_HALT && tx_len &&
+        !strcmp(rx,"OK|HALT")) return;
+    if (halt_supersedes_move && state==ARM_HALT &&
+        ((!strncmp(rx,"OK|",3) && strcmp(rx,"OK|HALT")) ||
+         !strncmp(rx,"ERR|ABORTED|",12))) return;
     if (state==ARM_PROBE&&!strncmp(rx,"OK|HVER|",8)) {
         const char *value=rx+8; const char *separator=strchr(value,'|');
         size_t length=separator?(size_t)(separator-value):strlen(value);
@@ -1424,7 +1436,7 @@ static void handle_line(uint32_t now) {
         pending_payload[0]=0;state=ARM_IDLE;return;
     }
     if (state==ARM_HALT&&!strcmp(rx,"OK|HALT")) {
-        pending_payload[0]=0; state=ARM_IDLE; return;
+        pending_payload[0]=0; halt_supersedes_move=false; state=ARM_IDLE; return;
     }
     if (state==ARM_IDLE&&!strcmp(rx,"OK|HALT")) return;
     if (state==ARM_HALT&&!strncmp(rx,"ERR|ABORTED|",12)) {
@@ -1448,6 +1460,13 @@ static void handle_line(uint32_t now) {
 bool arm_uart_mouse_service(uint32_t now, uint8_t *completed_lane_out) {
     while (tx_pos<tx_len&&uart_is_writable(ARM_UART)) uart_putc_raw(ARM_UART,tx[tx_pos++]);
     if (tx_pos==tx_len) tx_len=tx_pos=0;
+    /* Never truncate a frame already handed to UART. Once its remaining
+     * bytes are queued, send HALT without waiting for a motion ACK/retry. */
+    if (halt_supersedes_move && halt_pending && state==ARM_MOVE && !tx_len) {
+        halt_pending=false;
+        pending_payload[0]=0;
+        if (!queue_payload("HALT",now,ARM_HALT)) set_fault("halt-frame");
+    }
     while (uart_is_readable(ARM_UART)) {
         char c=(char)uart_getc(ARM_UART);
         if (c=='\r') continue;
@@ -1456,7 +1475,9 @@ bool arm_uart_mouse_service(uint32_t now, uint8_t *completed_lane_out) {
         rx[rx_len++]=c;
     }
     if (state!=ARM_IDLE&&state!=ARM_FAULT&&reached(now,deadline)) {
-        if (!retry_pending(now)) set_fault("ack-timeout");
+        if (halt_supersedes_move && halt_pending && state==ARM_MOVE)
+            set_fault("stop-tx-timeout");
+        else if (!retry_pending(now)) set_fault("ack-timeout");
     }
     if (state==ARM_IDLE&&halt_pending) {
         halt_pending=false; sound_pending=sound_active=false;
@@ -1542,15 +1563,19 @@ void arm_uart_mouse_release_all(uint32_t now) {
     }
     deferred_mouse_pending=false; sound_pending=sound_active=false;
     sound_result_latched=false;
-#if ABVM_ALPHA_UART_CANCEL_UNSENT_LAB
-    /* Only an initial frame with zero bytes handed to UART is known unsent.
-     * A retry may follow a delivered frame even when its new tx_pos is zero. */
-    if (state==ARM_MOVE && tx_len>0u && tx_pos==0u && retry_count==0u) {
-        tx_len=tx_pos=0u;
+    if (state==ARM_MOVE) {
+        halt_supersedes_move=true;
+        /* A frame not yet handed to the UART can be dropped, even when it is
+         * a retry. A previously delivered original may still have executed. */
+        if (tx_len>0u && tx_pos==0u) tx_len=tx_pos=0u;
+        if (tx_len>0u) {
+            halt_pending=true; /* finish the partial frame before HALT */
+            return;
+        }
         pending_payload[0]=0;
-        state=ARM_IDLE;
+        if (!queue_payload("HALT",now,ARM_HALT)) set_fault("halt-frame");
+        return;
     }
-#endif
     if (state==ARM_IDLE) {
         if (!queue_payload("HALT",now,ARM_HALT)) set_fault("halt-frame");
     } else halt_pending=true;
@@ -1560,7 +1585,7 @@ bool arm_uart_mouse_busy(void) {
     return state!=ARM_IDLE||completion_pending||
            human_path.phase!=HUMAN_PATH_IDLE;
 }
-bool arm_uart_mouse_releasing(void) { return state==ARM_HALT; }
+bool arm_uart_mouse_releasing(void) { return state==ARM_HALT || (halt_supersedes_move && halt_pending); }
 bool arm_uart_sound_active(void) { return sound_pending||sound_active||state==ARM_SOUND_ARM||state==ARM_SOUND_CAL; }
 bool arm_uart_mouse_faulted(void) { return state==ARM_FAULT; }
 const char *arm_uart_mouse_fault(void) { return fault_text[0] ? fault_text : "none"; }
