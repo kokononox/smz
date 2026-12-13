@@ -31,6 +31,16 @@
 #ifndef ABVM_ALPHA_JOINT_EXPERIMENT
 #define ABVM_ALPHA_JOINT_EXPERIMENT 0
 #endif
+/* Host-only experiment: never enable this in a device build. */
+#ifndef ABVM_ALPHA_START_PREFLIGHT_LAB
+#define ABVM_ALPHA_START_PREFLIGHT_LAB 0
+#endif
+#if ABVM_ALPHA_START_PREFLIGHT_LAB && (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST)
+#error "Alpha start preflight lab is restricted to host tests"
+#endif
+#if ABVM_ALPHA_START_PREFLIGHT_LAB && (!ABVM_ALPHA_MODE || !ABVM_ALPHA_JOINT_EXPERIMENT)
+#error "Alpha start preflight lab requires experimental Alpha joint mode"
+#endif
 #define GUARD_ALPHA_UNCERTAIN_MS 1000u
 #define GUARD_ALPHA_INTERLOCK_MAX_AGE_MS 250u
 #define GUARD_RATIO_SCALE 32768u
@@ -1340,7 +1350,23 @@ bool guard_runtime_start(uint32_t now) {
     if(guard.dual_sensor) {
         LightSensorSnapshot snapshot;
         if(!paired_snapshot_ready(now,&snapshot))return false;
+#if ABVM_ALPHA_START_PREFLIGHT_LAB
+        /* This is a host-only start gate, not identity proof or an actuator
+         * boundary. Match the current classifier, including partial profiles. */
+        if(!snapshot.secondary_present ||
+           snapshot.primary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS ||
+           snapshot.secondary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS)return false;
+        uint8_t matches=0u;
+        uint32_t mean=(uint32_t)(((uint64_t)snapshot.primary_lux_tenths+
+                                  snapshot.secondary_lux_tenths+1u)/2u);
+        GuardProfile *scene=unique_match(mean,snapshot.primary_lux_tenths,
+                                         snapshot.secondary_lux_tenths,true,&matches);
+        if(!scene||matches!=1u)return false;
+#endif
     }
+#if ABVM_ALPHA_START_PREFLIGHT_LAB
+    else return false;
+#endif
     guard.running = true;
     guard.paused = false;
     guard.active = guard.candidate = guard.last_stable = guard.stage = 0u;
