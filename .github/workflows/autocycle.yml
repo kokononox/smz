@@ -3,7 +3,7 @@ name: Alpha WIP packaging audit - NOT FOR FLASH
 on:
   workflow_dispatch:
   push:
-    branches: [wip/alpha-package-audit-20261214]
+    branches: [wip/alpha-package-audit-20261214, wip/alpha-focus-build-20261214]
     paths:
       - 'ams-shell/bridge/**'
       - 'firmware/abvm/**'
