@@ -1480,9 +1480,16 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     uint8_t a=alpha_unique(independent_axis_mask(false,snapshot.primary_lux_tenths));
     uint8_t b=alpha_unique(independent_axis_mask(true,snapshot.secondary_lux_tenths));
     uint8_t kind=(!a&&!b)?1u:((a&&b&&a!=b)?2u:0u);
-    if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready())
-        kind=guard_runtime_alpha_joint_probe(snapshot.primary_lux_tenths,
-                                             snapshot.secondary_lux_tenths)?0u:3u;
+    if(ABVM_ALPHA_JOINT_EXPERIMENT) {
+        if(guard_runtime_alpha_independent_ready())
+            kind=guard_runtime_alpha_joint_probe(snapshot.primary_lux_tenths,
+                                                 snapshot.secondary_lux_tenths)?0u:3u;
+        else
+            /* Match the partial-calibration classifier: both axes must
+             * independently and uniquely agree. A match on just one axis
+             * must not suppress the uncertainty interlock. */
+            kind=(a&&b&&a==b)?0u:3u;
+    }
     if(!kind) { guard.alpha_uncertain_timing=false; return false; }
     if(!guard.alpha_uncertain_timing||guard.alpha_uncertain_kind!=kind) {
         guard.alpha_uncertain_timing=true;

@@ -90,6 +90,33 @@ int main(void) {
  assert(guard_runtime_set_independent_calibrations_mask(7u,x,n,7u,y,n));
  assert(!guard_runtime_alpha_independent_ready());
  assert(!guard_runtime_profile_matches_pair(1u,270u,500u));
+ /* Partial calibration must never let a one-axis-only match bypass the
+    uncertainty interlock while the classifier itself rejects the pair. */
+ pair_snapshot.primary_lux_tenths=250u;
+ pair_snapshot.secondary_lux_tenths=99999u;
+ assert(guard_runtime_start(0u));vm.status=ABVM_STATUS_RUNNING;vm.route_id=5u;
+ guard_runtime_service(&vm,1u);guard_runtime_service(&vm,1001u);
+ assert(vm.status==ABVM_STATUS_STOPPED&&!guard_runtime_running());
+ GuardRuntimeEvent partial_event;
+ assert(guard_runtime_take_event(&partial_event));
+ assert(partial_event.type==GUARD_EVENT_SENSOR_INTERLOCK);
+ assert(!strcmp(partial_event.reason,"joint-sensors-unclear"));
+ pair_snapshot.primary_lux_tenths=99999u;
+ pair_snapshot.secondary_lux_tenths=500u;
+ assert(guard_runtime_start(2000u));vm.status=ABVM_STATUS_RUNNING;
+ guard_runtime_service(&vm,2001u);guard_runtime_service(&vm,3001u);
+ assert(vm.status==ABVM_STATUS_STOPPED&&!guard_runtime_running());
+ assert(guard_runtime_take_event(&partial_event));
+ assert(partial_event.type==GUARD_EVENT_SENSOR_INTERLOCK);
+ pair_snapshot.primary_lux_tenths=250u;
+ pair_snapshot.secondary_lux_tenths=500u;
+ assert(guard_runtime_start(4000u));vm.status=ABVM_STATUS_RUNNING;
+ guard_runtime_service(&vm,4001u);guard_runtime_service(&vm,5001u);
+ assert(vm.status==ABVM_STATUS_RUNNING&&guard_runtime_running());
+ guard_runtime_stop();vm.status=ABVM_STATUS_STOPPED;
+ while(guard_runtime_take_event(&partial_event)){}
+ pair_snapshot.primary_lux_tenths=1000u;
+ pair_snapshot.secondary_lux_tenths=1000u;
  assert(guard_runtime_set_independent_calibrations_mask(0x1ffu,x,n,0x1ffu,y,n));
  assert(guard_runtime_alpha_independent_ready());
  /* Joint decision wins over spurious per-axis conflict. */
