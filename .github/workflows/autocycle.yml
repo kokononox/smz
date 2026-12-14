@@ -148,7 +148,7 @@ jobs:
               firmware/abvm/tests/abvm_dual_guard_alpha_runtime_smoke.c \
               -o /tmp/abvm-dual-guard-alpha-runtime-smoke
             /tmp/abvm-dual-guard-alpha-runtime-smoke /tmp/abvm-dual-guard-alpha-smoke.abp
-            cc -std=c11 -Wall -Wextra -Werror \
+            cc -std=c11 -Wall -Wextra -Werror -DALPHA_RECALIBRATION_STORE_STUB=1 \
               -Ifirmware/abvm/include -Ifirmware/abvm/pico \
               firmware/abvm/pico/calibration_runtime.c \
               firmware/abvm/tests/light_calibration_runtime_smoke.c \
@@ -156,22 +156,9 @@ jobs:
             /tmp/light-calibration-runtime-smoke
             cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
               -Ifirmware/abvm/include -Ifirmware/abvm/pico \
-              -c firmware/abvm/pico/calibration_runtime.c \
-              -o /tmp/alpha-calibration-runtime.o
-            cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
-              -Ifirmware/abvm/include -Ifirmware/abvm/pico \
-              -c firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
-              -o /tmp/alpha-calibration-smoke.o
-            cc -std=c11 -Wall -Wextra -Werror \
-              -c firmware/abvm/tests/alpha_recalibration_store_stub.c \
-              -o /tmp/alpha-recalibration-store-stub.o
-            echo 'Alpha store stub object:'
-            nm -g --defined-only /tmp/alpha-recalibration-store-stub.o
-            echo 'Calibration runtime unresolved store references:'
-            nm -u /tmp/alpha-calibration-runtime.o | grep calibration_store_recal_required_clear
-            cc -Wall -Wextra -Werror \
-              /tmp/alpha-calibration-runtime.o /tmp/alpha-calibration-smoke.o \
-              /tmp/alpha-recalibration-store-stub.o \
+              firmware/abvm/pico/calibration_runtime.c \
+              firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
+              firmware/abvm/tests/alpha_recalibration_store_stub.c \
               -o /tmp/alpha-calibration-runtime-smoke
             /tmp/alpha-calibration-runtime-smoke
             python firmware/abvm/tests/test_abvm_shift_wake.py
