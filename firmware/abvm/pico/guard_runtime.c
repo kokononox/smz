@@ -1375,12 +1375,13 @@ static bool alpha_lab_snapshot_matches(const LightSensorSnapshot *snapshot) {
     if(!snapshot || !snapshot->secondary_present ||
        snapshot->primary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS ||
        snapshot->secondary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS)return false;
-    uint8_t primary=alpha_unique(independent_axis_mask(
-        false,snapshot->primary_lux_tenths));
-    uint8_t secondary=alpha_unique(independent_axis_mask(
-        true,snapshot->secondary_lux_tenths));
-    if(!primary||primary!=secondary)return false;
-    GuardProfile *profile=profile_by_id(primary);
+    /* Use the Guard's lab pair decision, but retain the tighter raw-noise
+     * boundary before start and first action. A known pair is not proof of
+     * physical identity, particularly with uncalibrated scenes. */
+    uint8_t joint=alpha_joint_known_pairs_lab(
+        snapshot->primary_lux_tenths,snapshot->secondary_lux_tenths);
+    if(!joint)return false;
+    GuardProfile *profile=profile_by_id(joint);
     if(!profile||!profile->independent_primary.calibrated||
        !profile->independent_secondary.calibrated)return false;
     uint32_t d1=snapshot->primary_lux_tenths>

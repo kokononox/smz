@@ -113,10 +113,30 @@ int main(void) {
  snapshot(100u,200u);assert(guard_runtime_start_after_restart(0u));guard_runtime_stop();
  snapshot(500u,600u);assert(guard_runtime_start(0u));guard_runtime_stop();
  /* Missing unrelated profile does not itself force all-nine calibration.
-    On the existing partial-classifier rule both axes must independently agree. */
+    Both axes must be within the selected pair's raw tolerances. */
  setup(&vm,0x0ffu);snapshot(100u,200u);assert(guard_runtime_start(0u));guard_runtime_stop();
  snapshot(99999u,99999u);denied_both();
  setup(&vm,0u);snapshot(100u,200u);denied_both();
- puts("PASS: host-only preflight blocks unknown, invalid and stale pairs; calibrated scenes start");
+ /* Primary matches another known profile, but the complete pair and raw
+    tolerances uniquely identify profile 1. Both start APIs and the scene
+    recheck must use the same guarded pair decision. */
+ setup(&vm,0u);
+ uint32_t x[9]={100u,110u},y[9]={200u,400u},n[9]={20u,20u};
+ assert(guard_runtime_set_independent_calibrations_mask(3u,x,n,3u,y,n));
+ snapshot(110u,200u);
+ assert(guard_runtime_unique_primary_profile(110u)==2u);
+ assert(guard_runtime_profile_matches_pair(1u,110u,200u));
+ assert(guard_runtime_alpha_lab_scene_ready(0u));
+ assert(guard_runtime_start(0u));guard_runtime_stop();
+ assert(guard_runtime_start_after_restart(0u));guard_runtime_stop();
+ /* Joint decision alone does not override the tight raw tolerance. */
+ snapshot(125u,200u);assert(guard_runtime_profile_matches_pair(1u,125u,200u));
+ assert(!guard_runtime_alpha_lab_scene_ready(0u));denied_both();
+ snapshot(110u,200u);pair_snapshot.secondary_age_ms=251u;denied_both();
+ /* The partial setter merges; reset before creating unequal masks. */
+ setup(&vm,0u);
+ assert(guard_runtime_set_independent_calibrations_mask(3u,x,n,1u,y,n));
+ snapshot(100u,200u);denied_both();
+ puts("PASS: host-only preflight uses joint pair plus raw tolerance and freshness");
  return 0;
 }
