@@ -32,4 +32,10 @@ class WakeLab(unittest.TestCase):
     self.assertEqual(wake.count(condition),1)
     result=run(wake.replace(condition,'if(false) {',1))
     self.assertNotEqual(result.returncode,0,'calibration-abort test did not detect removed gate')
+ def test_normal_calibration_abort_negative_control(self):
+    wake=get_wake()
+    condition='if(calibration_runtime_active()) {\n        if(wake_phase!=WAKE_PHASE_IDLE) {'
+    self.assertEqual(wake.count(condition),1)
+    result=run(wake.replace(condition,'if(false) {\n        if(wake_phase!=WAKE_PHASE_IDLE) {',1))
+    self.assertNotEqual(result.returncode,0,'normal calibration-abort test did not detect removed gate')
 if __name__=='__main__': unittest.main()

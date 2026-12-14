@@ -127,6 +127,24 @@ static void test_calibration_aborts_inflight(void){
  }
  puts("PASS: calibration aborts each in-flight interlocked wake phase without new mock output");
 }
+static void test_normal_calibration_aborts_inflight(void){
+ const int phases[]={WAKE_PHASE_PULSE,WAKE_PHASE_RESUME,WAKE_PHASE_SETTLE,WAKE_PHASE_DISMISS};
+ for(unsigned i=0;i<sizeof(phases)/sizeof(phases[0]);++i) {
+  reset();sensor_interlock_latched=false;wake_phase=phases[i];
+  wake_pulse_inflight=true;wake_woke_host=true;wake_dismiss_done=true;
+  wake_dismiss_step=2;wake_dismiss_started=10;wake_host_awake_at=7;
+  calibration_active=true;service_wake(20);
+  assert(wake_phase==WAKE_PHASE_IDLE&&!wake_pulse_inflight&&!wake_woke_host);
+  assert(!wake_dismiss_done&&wake_dismiss_step==0&&wake_dismiss_started==0);
+  assert(wake_host_awake_at==0&&wake_retry_at==120);
+  assert(!arm_pulses&&!pico_pulses&&!enter_presses&&!start_calls);
+  calibration_active=false;service_wake(21);
+  assert(wake_phase==WAKE_PHASE_IDLE&&!arm_pulses&&!enter_presses&&!start_calls);
+ }
+ reset();sensor_interlock_latched=false;wake_recovery_phase=WAKE_RECOVERY_PULSE;
+ calibration_active=true;service_wake(20);assert(!recovery_calls&&!enter_presses&&!start_calls);
+ puts("PASS: normal wake is held during calibration and aborts active phases");
+}
 static void test_recovery_budget(void){
  reset();wake_scheduler.armed=false;wake_recovery_phase=WAKE_RECOVERY_PULSE;
  service_wake(1);assert(arm_pulses==1&&wake_store_last.recovery_attempts==1);
@@ -136,4 +154,4 @@ static void test_recovery_budget(void){
  service_wake(1);assert(arm_pulses==0&&wake_recovery_phase==WAKE_RECOVERY_IDLE);
  puts("PASS: interlocked recovery uses store and respects failed store and attempt limit");
 }
-int main(void){test_interlocked_suspend();test_blocking_and_dismiss();test_normal_dismiss_is_preserved();test_mid_dismiss_interlock();test_calibration_aborts_inflight();test_recovery_budget();return 0;}
+int main(void){test_interlocked_suspend();test_blocking_and_dismiss();test_normal_dismiss_is_preserved();test_mid_dismiss_interlock();test_calibration_aborts_inflight();test_normal_calibration_aborts_inflight();test_recovery_budget();return 0;}

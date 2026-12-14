@@ -3189,6 +3189,26 @@ static void service_wake(uint32_t now) {
         service_wake_interlocked(now);
         return;
     }
+#if ABVM_ALPHA_MODE
+    /* Calibration owns the controls even if it starts mid-wake.  Abort local
+     * wake progress, but do not claim to cancel previously queued I/O.  Hold
+     * recovery while calibrating; its existing state is not rewritten here. */
+    if(calibration_runtime_active()) {
+        if(wake_phase!=WAKE_PHASE_IDLE) {
+            wake_phase=WAKE_PHASE_IDLE;
+            wake_pulse_inflight=false;
+            wake_woke_host=false;
+            wake_dismiss_done=false;
+            wake_dismiss_step=0u;
+            wake_dismiss_started=0u;
+            wake_retry_at=now+WAKE_RETRY_MS;
+            printf("EVT|WAKE|state=aborted|reason=calibration\n");
+        }
+        wake_host_awake_at=0u;
+        wake_report_blocked("calibration",now);
+        return;
+    }
+#endif
     /* Recovery owns the wake path while it runs: the host is asleep and there is
      * no clock sample to re-arm from until the pulse brings the bridge back.  A
      * deadline that expires inside that window fires nothing at all, so say so
