@@ -795,7 +795,8 @@ bool alpha_anchor_recovery_save(uint8_t id,bool second,uint32_t center) {
     uint8_t i=(uint8_t)(id-1u);uint16_t bit=(uint16_t)(1u<<i);
     uint16_t anchor_mask=second?anchors.anchor_mask2:anchors.anchor_mask1;
     uint16_t calibration_mask=second?independent.mask2:independent.mask1;
-    if((anchors.recal_mask&bit)||!(anchor_mask&bit)||
+    uint16_t recovery_mask=second?anchors.recovery_mask2:anchors.recovery_mask1;
+    if((anchors.recal_mask&bit)||(recovery_mask&bit)||!(anchor_mask&bit)||
        !(calibration_mask&bit))return false;
     uint32_t origin=second?anchors.anchor2[i]:anchors.anchor1[i];
     if((center>origin?center-origin:origin-center)>100u)return false;
