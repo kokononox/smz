@@ -111,8 +111,8 @@ static inline void alpha_recovery_reset(AlphaRecovery *r){memset(r,0,sizeof(*r))
  * Invalid, stale or contradictory input resets the capture. The caller chooses
  * max_spread using its noise policy. Spread covers every sample in the full
  * capture; the median uses the most recent bounded sample ring. A completed
- * capture returns a median only;
- * caller must validate and persist it transactionally before use. */
+ * capture returns a median only; the caller must validate it and choose an
+ * appropriate persistence/activation transaction before applying it. */
 static inline bool alpha_recovery_sample(AlphaRecovery *r,uint32_t now,uint8_t profile,
         uint16_t healthy_mask,uint16_t damaged_mask,uint32_t value,
         bool fresh,uint32_t max_spread,uint32_t *new_center) {

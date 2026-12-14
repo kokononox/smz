@@ -22,6 +22,9 @@ uint16_t alpha_anchor_recovery_mask(void);
 bool alpha_anchor_recovery_begin(uint8_t id,bool second);
 bool alpha_anchor_recovery_commit(uint8_t id,bool second,uint32_t center);
 bool alpha_anchor_recovery_abort(uint8_t id,bool second);
+/* Host-only runtime path: commit a bounded center after Guard has stopped.
+ * Unlike begin/commit, this does not write flash before sampling starts. */
+bool alpha_anchor_recovery_save(uint8_t id,bool second,uint32_t center);
 bool alpha_anchor_recal_require(uint8_t id);
 #endif
 #endif

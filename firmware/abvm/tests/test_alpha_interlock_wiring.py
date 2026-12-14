@@ -23,6 +23,7 @@ class Wiring(unittest.TestCase):
   self.assertIn('if(sensor_alarm){begin(sensor_interlock_cycle',B)
  def test_monitor_precedes_running_check(self):
   start=G.index('void guard_runtime_service(AbvmVm *vm, uint32_t now) {')
-  body=G[start:start+600]
+  end=G.index('if (!guard.running || guard.paused)',start)
+  body=G[start:end+len('if (!guard.running || guard.paused)')]
   self.assertLess(body.index('alpha_sensor_interlock(vm,now)'),body.index('if (!guard.running || guard.paused)'))
 if __name__=='__main__':unittest.main()

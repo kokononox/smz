@@ -2,6 +2,8 @@
  * Sensors, VM actions and nonvolatile storage are mocks. NOT device firmware. */
 #include "guard_runtime.h"
 #include "calibration_runtime.h"
+#include "arm_uart_mouse.h"
+#include "hid_keyboard.h"
 #define guard_runtime_active_profile mock_guard_runtime_active_profile
 #define guard_runtime_dual_calibration_mask mock_guard_runtime_dual_calibration_mask
 #define guard_runtime_dual_sensor_enabled mock_guard_runtime_dual_sensor_enabled
@@ -129,6 +131,10 @@ int abvm_replace_interrupt_route(AbvmVm *vm,uint16_t route_id,uint32_t now) {
 }
 int abvm_pause(AbvmVm *vm,uint32_t now) {(void)vm;(void)now;return 1;}
 void abvm_stop(AbvmVm *vm,uint32_t now) {(void)now;vm->status=ABVM_STATUS_STOPPED;}
+bool mock_keyboard_busy,mock_mouse_busy,mock_mouse_releasing;
+bool hid_keyboard_busy(void) { return mock_keyboard_busy; }
+bool arm_uart_mouse_busy(void) { return mock_mouse_busy; }
+bool arm_uart_mouse_releasing(void) { return mock_mouse_releasing; }
 bool light_sensor_latest(uint32_t *lux,uint32_t *age,uint32_t now) {
     (void)lux;(void)age;(void)now;return false;
 }

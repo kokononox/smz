@@ -790,6 +790,23 @@ bool alpha_anchor_recovery_commit(uint8_t id,bool second,uint32_t center) {
     current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
     return false;
 }
+bool alpha_anchor_recovery_save(uint8_t id,bool second,uint32_t center) {
+    if(id<1u||id>LIGHT_PROFILE_COUNT||center>10000000u)return false;
+    uint8_t i=(uint8_t)(id-1u);uint16_t bit=(uint16_t)(1u<<i);
+    uint16_t anchor_mask=second?anchors.anchor_mask2:anchors.anchor_mask1;
+    uint16_t calibration_mask=second?independent.mask2:independent.mask1;
+    if((anchors.recal_mask&bit)||!(anchor_mask&bit)||
+       !(calibration_mask&bit))return false;
+    uint32_t origin=second?anchors.anchor2[i]:anchors.anchor1[i];
+    if((center>origin?center-origin:origin-center)>100u)return false;
+    CalibrationRecord old=current;AlphaCalibrationExtension old_independent=independent;
+    AlphaAnchorExtension old_anchors=anchors;uint32_t offset=active_offset;
+    if(second)independent.center2[i]=center;
+    else independent.center1[i]=center;
+    if(persist())return true;
+    current=old;independent=old_independent;anchors=old_anchors;active_offset=offset;
+    return false;
+}
 bool alpha_anchor_recal_require(uint8_t id) {
     if(id<1u||id>LIGHT_PROFILE_COUNT)return false;
     uint16_t bit=(uint16_t)(1u<<(id-1u));
