@@ -6,11 +6,6 @@
 #include "light_calibration_runtime_smoke.c"
 #undef main
 
-/* Host-only completion of the store API used by the Alpha smoke harness. */
-bool calibration_store_recal_required_clear(uint8_t profile_id) {
-    return profile_id >= 1u && profile_id <= 9u;
-}
-
 static void reset_alpha_records(void) {
     alpha_runtime_mask1=alpha_runtime_mask2=0u;
     alpha_saved_mask1=alpha_saved_mask2=0u;

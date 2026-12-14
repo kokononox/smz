@@ -158,6 +158,7 @@ jobs:
               -Ifirmware/abvm/include -Ifirmware/abvm/pico \
               firmware/abvm/pico/calibration_runtime.c \
               firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
+              firmware/abvm/tests/alpha_recalibration_store_stub.c \
               -o /tmp/alpha-calibration-runtime-smoke
             /tmp/alpha-calibration-runtime-smoke
             python firmware/abvm/tests/test_abvm_shift_wake.py
