@@ -290,9 +290,29 @@ typedef struct AlphaAnchorExtension {
 } AlphaAnchorExtension;
 _Static_assert(sizeof(AlphaAnchorExtension)<=FLASH_PAGE_SIZE, "anchor extension fits page");
 static AlphaAnchorExtension anchors;
+#define ALPHA_RECAL_STATE_OFFSET (ALPHA_EXT_OFFSET + sizeof(AlphaAnchorExtension))
+#else
+#define ALPHA_RECAL_STATE_OFFSET (ALPHA_EXT_OFFSET + sizeof(AlphaCalibrationExtension))
 #endif
+#define ALPHA_RECAL_STATE_MAGIC 0x31525849u
+typedef struct AlphaRecalibrationState {
+    uint32_t magic;
+    uint32_t sequence;
+    uint16_t required_mask;
+    uint16_t reserved;
+    uint32_t crc32;
+} AlphaRecalibrationState;
+_Static_assert(sizeof(AlphaRecalibrationState)==16u,
+               "recalibration state must remain a compact 16-byte record");
+_Static_assert(ALPHA_RECAL_STATE_OFFSET+sizeof(AlphaRecalibrationState)<=
+               ALPHA_EXT_OFFSET+FLASH_PAGE_SIZE,
+               "recalibration state must fit in the existing extension page");
 static CalibrationRecord current;
 static AlphaCalibrationExtension independent;
+static AlphaRecalibrationState recalibration_state;
+/* Keep a failed write fail-closed for this boot. It is intentionally separate
+ * from the durable copy, so an operator can retry a manual calibration. */
+static uint16_t recalibration_ram_mask;
 static uint32_t active_offset;
 
 static uint32_t crc32_bytes(const uint8_t *data, size_t size) {
@@ -383,6 +403,11 @@ static uint32_t independent_crc(const AlphaCalibrationExtension *ext) {
     copy.crc32=0u;
     return crc32_bytes((const uint8_t *)&copy,sizeof(copy));
 }
+static uint32_t recalibration_state_crc(const AlphaRecalibrationState *state) {
+    AlphaRecalibrationState copy=*state;
+    copy.crc32=0u;
+    return crc32_bytes((const uint8_t *)&copy,sizeof(copy));
+}
 static bool independent_valid_or_absent(const CalibrationRecord *record) {
     const uint8_t *bytes=(const uint8_t *)record+ALPHA_EXT_OFFSET;
     bool erased=true;
@@ -411,10 +436,24 @@ static bool independent_valid_or_absent(const CalibrationRecord *record) {
     }
     return true;
 }
+static bool recalibration_state_valid_or_absent(const CalibrationRecord *record) {
+    const uint8_t *bytes=(const uint8_t *)record+ALPHA_RECAL_STATE_OFFSET;
+    bool erased=true;
+    for(size_t i=0;i<sizeof(AlphaRecalibrationState);i++)
+        if(bytes[i]!=0xffu){erased=false;break;}
+    if(erased)return true;
+    const AlphaRecalibrationState *state=(const AlphaRecalibrationState *)bytes;
+    return state->magic==ALPHA_RECAL_STATE_MAGIC&&
+           state->sequence==record->sequence&&state->reserved==0u&&
+           !(state->required_mask&~0x03ffu)&&
+           state->crc32==recalibration_state_crc(state);
+}
 static bool record_valid(const CalibrationRecord *record, const uint8_t binding[32]) {
     if(record->magic!=CAL_MAGIC||record->version!=CAL_VERSION||
        record->size!=sizeof(CalibrationPayload)||memcmp(record->payload.binding,binding,32u))return false;
-    return record->crc32==record_crc(record)&&independent_valid_or_absent(record);
+    return record->crc32==record_crc(record)&&
+           independent_valid_or_absent(record)&&
+           recalibration_state_valid_or_absent(record);
 }
 static bool legacy_record_valid(const LegacyCalibrationRecordV2 *record,
                                 const uint8_t binding[32]) {
@@ -440,6 +479,8 @@ void calibration_store_init(const AbvmVm *vm) {
     bool av=record_valid(a,binding),bv=record_valid(b,binding);
     memset(&current,0,sizeof(current));
     memset(&independent,0,sizeof(independent));
+    memset(&recalibration_state,0,sizeof(recalibration_state));
+    recalibration_ram_mask=0u;
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
     memset(&anchors,0,sizeof(anchors));
 #endif
@@ -450,6 +491,13 @@ void calibration_store_init(const AbvmVm *vm) {
         const AlphaCalibrationExtension *ext=(const AlphaCalibrationExtension *)
             ((const uint8_t *)selected+ALPHA_EXT_OFFSET);
         if(ext->magic==ALPHA_EXT_MAGIC)memcpy(&independent,ext,sizeof(independent));
+        const AlphaRecalibrationState *saved_recalibration=
+            (const AlphaRecalibrationState *)((const uint8_t *)selected+
+                                               ALPHA_RECAL_STATE_OFFSET);
+        if(saved_recalibration->magic==ALPHA_RECAL_STATE_MAGIC)
+            memcpy(&recalibration_state,saved_recalibration,
+                   sizeof(recalibration_state));
+        recalibration_ram_mask=recalibration_state.required_mask;
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
         if(ext->magic==ALPHA_EXT_MAGIC&&ext->version==ALPHA_ANCHOR_EXT_VERSION)
             memcpy(&anchors,ext,sizeof(anchors));
@@ -627,6 +675,10 @@ static bool persist(void) {
     current.crc32=record_crc(&current);
     independent.magic=ALPHA_EXT_MAGIC;independent.version=ALPHA_EXT_VERSION;
     independent.sequence=current.sequence;independent.crc32=independent_crc(&independent);
+    recalibration_state.magic=ALPHA_RECAL_STATE_MAGIC;
+    recalibration_state.sequence=current.sequence;
+    recalibration_state.reserved=0u;
+    recalibration_state.crc32=recalibration_state_crc(&recalibration_state);
     memset(page,0xff,sizeof(page));memcpy(page,&current,sizeof(current));
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
     AlphaAnchorExtension next=anchors;
@@ -636,6 +688,8 @@ static bool persist(void) {
 #else
     memcpy(page+ALPHA_EXT_OFFSET,&independent,sizeof(independent));
 #endif
+    memcpy(page+ALPHA_RECAL_STATE_OFFSET,&recalibration_state,
+           sizeof(recalibration_state));
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(target,CAL_SLOT_SIZE);
     /* Commit the extension first. If power fails before or while writing the
@@ -932,8 +986,12 @@ uint32_t calibration_store_revision(void){return current.sequence;}
 uint8_t calibration_store_shift_attempts(void){return current.payload.shift_attempts;}
 uint8_t calibration_store_shift_target(void){return current.payload.shift_target;}
 static bool persist_transaction(CalibrationRecord before,uint32_t offset){
+    AlphaCalibrationExtension independent_before=independent;
+    AlphaRecalibrationState recalibration_before=recalibration_state;
     if(persist())return true;
-    current=before;active_offset=offset;return false;
+    current=before;independent=independent_before;
+    recalibration_state=recalibration_before;active_offset=offset;
+    return false;
 }
 bool calibration_store_shift_begin(uint8_t target,uint8_t maximum){
     if((target!=1u&&target!=2u)||!maximum||maximum>10u||current.payload.shift_attempts>=maximum)return false;
@@ -992,4 +1050,45 @@ bool calibration_store_wake_recovery_reset(void){
     CalibrationRecord before=current;uint32_t offset=active_offset;
     current.payload.wake_recovery=0u;
     return persist_transaction(before,offset);
+}
+uint16_t calibration_store_recal_required_mask(void) {
+    return (uint16_t)(recalibration_state.required_mask|recalibration_ram_mask);
+}
+bool calibration_store_recal_required_mark(uint8_t profile_id) {
+    uint16_t bit=(profile_id>=1u&&profile_id<=LIGHT_PROFILE_COUNT)
+        ?(uint16_t)(1u<<(profile_id-1u))
+        :(uint16_t)(1u<<9u);
+    recalibration_ram_mask|=bit;
+    if(recalibration_state.required_mask&bit)return true;
+    CalibrationRecord old_current=current;
+    AlphaCalibrationExtension old_independent=independent;
+    AlphaRecalibrationState old_state=recalibration_state;
+    uint32_t old_offset=active_offset;
+    recalibration_state.required_mask|=bit;
+    if(persist())return true;
+    current=old_current;
+    independent=old_independent;
+    recalibration_state=old_state;
+    active_offset=old_offset;
+    /* Do not roll back the RAM interlock on a failed flash write. */
+    return false;
+}
+bool calibration_store_recal_required_clear(uint8_t profile_id) {
+    if(profile_id<1u||profile_id>LIGHT_PROFILE_COUNT)return false;
+    uint16_t clear=(uint16_t)((1u<<(profile_id-1u))|(1u<<9u));
+    uint16_t old_ram_mask=recalibration_ram_mask;
+    recalibration_ram_mask&=(uint16_t)~clear;
+    if(!(recalibration_state.required_mask&clear))return true;
+    CalibrationRecord old_current=current;
+    AlphaCalibrationExtension old_independent=independent;
+    AlphaRecalibrationState old_state=recalibration_state;
+    uint32_t old_offset=active_offset;
+    recalibration_state.required_mask&=(uint16_t)~clear;
+    if(persist())return true;
+    current=old_current;
+    independent=old_independent;
+    recalibration_state=old_state;
+    active_offset=old_offset;
+    recalibration_ram_mask=old_ram_mask;
+    return false;
 }

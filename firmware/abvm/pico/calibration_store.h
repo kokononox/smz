@@ -98,5 +98,13 @@ typedef struct WakeStoreState {
 bool calibration_store_wake_get(WakeStoreState *state);
 bool calibration_store_wake_set(const WakeStoreState *state);
 bool calibration_store_wake_recovery_reset(void);
+/* Persistent Alpha-only manual-recalibration interlock. Profile 0 means that
+ * the affected position could not be identified; profiles 1..9 map to bits
+ * 0..8. A successful manual calibration clears its profile bit and the
+ * unidentified-position bit, but leaves every other profile bit intact. */
+#define CALIBRATION_RECAL_UNKNOWN_PROFILE 0u
+uint16_t calibration_store_recal_required_mask(void);
+bool calibration_store_recal_required_mark(uint8_t profile_id);
+bool calibration_store_recal_required_clear(uint8_t profile_id);
 uint32_t calibration_store_revision(void);
 #endif

@@ -30,6 +30,7 @@ static int key_releases,mouse_releases,watches,guard_stops, starts;
 static void shift_identity_cancel(void *x){(void)x;}
 static void shift_identity_forget(void *x){(void)x;}
 static void hid_keyboard_set_shift(int x){(void)x;}
+static uint16_t calibration_store_recal_required_mask(void){return 0u;}
 static void hid_keyboard_release_all(void){key_releases++;}
 static void hid_keyboard_discard_completion(void){}
 static void game_buff_key_cancelled(void *x){(void)x;}
@@ -64,6 +65,7 @@ static void setup(void){
 }
 static void held(void){assert(sensor_interlock_latched&&buzzer_active());}
 int main(void){
+ (void)alpha_first_output_allowed;(void)alpha_first_output_accepted;
  setup();assert(pwm_level>0);service_from(1,10000);held();
  buzzer_play(BUZZER_CUE_ERROR,10000);service_from(10000,12000);held();
  puts("PASS repeating sensor alarm survives lower priority cues");

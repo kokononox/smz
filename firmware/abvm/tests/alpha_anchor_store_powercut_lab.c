@@ -38,7 +38,7 @@ static void run_cut(bool reverse) {
     memcpy(snapshot,test_flash+CAL_OFFSET_A,sizeof(snapshot));
     volatile unsigned old=0,new=0;
     const long total=FLASH_SECTOR_SIZE+3*FLASH_PAGE_SIZE;
-    for(long cut=0;cut<=total;cut++) {
+    for(volatile long cut=0;cut<=total;cut++) {
         memcpy(test_flash+CAL_OFFSET_A,snapshot,sizeof(snapshot));cut_at=-1;boot();expect_pair(100,200);
         step=0;cut_at=cut;
         if(setjmp(reset_jump)==0)(void)alpha_anchor_store_manual(1,145,20,245,25);
@@ -65,6 +65,92 @@ static void automatic_does_not_reanchor(void) {
     assert(!alpha_anchor_store_get(1,false,&x));
     printf("automatic update keeps original anchors; different binding rejected\n");
 }
+static void recalibration_latch_is_profile_scoped(void) {
+    init_blank();assert(alpha_anchor_store_manual(1,100,20,200,25));
+    assert(calibration_store_recal_required_mask()==0u);
+    assert(calibration_store_recal_required_mark(2u));
+    assert(calibration_store_recal_required_mark(7u));
+    boot();
+    uint16_t expected=(uint16_t)((1u<<1u)|(1u<<6u));
+    assert(calibration_store_recal_required_mask()==expected);
+    assert(calibration_store_recal_required_clear(2u));
+    boot();
+    assert(calibration_store_recal_required_mask()==(uint16_t)(1u<<6u));
+    assert(calibration_store_recal_required_clear(7u));
+    boot();
+    assert(calibration_store_recal_required_mask()==0u);
+    assert(calibration_store_recal_required_mark(CALIBRATION_RECAL_UNKNOWN_PROFILE));
+    assert(calibration_store_recal_required_mask()==(uint16_t)(1u<<9u));
+    assert(calibration_store_recal_required_clear(4u));
+    assert(calibration_store_recal_required_mask()==0u);
+    printf("recalibration latch persists; clearing one profile leaves other profiles intact\n");
+}
+static void recalibration_latch_failed_write_stays_locked_in_ram(void) {
+    init_blank();assert(alpha_anchor_store_manual(1u,100u,20u,200u,25u));
+    inject_corruption=true;
+    assert(!calibration_store_recal_required_mark(4u));
+    assert(calibration_store_recal_required_mask()==(uint16_t)(1u<<3u));
+    inject_corruption=false;
+    /* A successful manual calibration may clear the in-RAM bit even if the
+     * failed mark never reached flash. */
+    assert(calibration_store_recal_required_clear(4u));
+    assert(calibration_store_recal_required_mask()==0u);
+    assert(calibration_store_recal_required_mark(6u));
+    inject_corruption=true;
+    assert(!calibration_store_recal_required_clear(6u));
+    assert(calibration_store_recal_required_mask()==(uint16_t)(1u<<5u));
+    inject_corruption=false;
+    assert(calibration_store_recal_required_clear(6u));
+    assert(calibration_store_recal_required_mask()==0u);
+    boot();assert(calibration_store_recal_required_mask()==0u);
+    printf("failed latch write/clear stays locked until a successful calibration transaction\n");
+}
+static void recalibration_latch_powercuts(void) {
+    init_blank();assert(alpha_anchor_store_manual(1,100,20,200,25));
+    uint8_t snapshot[2*FLASH_SECTOR_SIZE];
+    memcpy(snapshot,test_flash+CAL_OFFSET_A,sizeof(snapshot));
+    unsigned old_count=0u,new_count=0u;
+    const uint16_t bit=(uint16_t)(1u<<4u);
+    const long total=FLASH_SECTOR_SIZE+3*FLASH_PAGE_SIZE;
+    for(volatile long cut=0;cut<=total;cut++) {
+        memcpy(test_flash+CAL_OFFSET_A,snapshot,sizeof(snapshot));
+        cut_at=-1;boot();
+        assert(calibration_store_recal_required_mask()==0u);
+        step=0;cut_at=cut;
+        if(setjmp(reset_jump)==0)
+            (void)calibration_store_recal_required_mark(5u);
+        cut_at=-1;boot();
+        uint16_t mask=calibration_store_recal_required_mask();
+        assert(mask==0u||mask==bit);
+        uint32_t anchor=0u;
+        assert(alpha_anchor_store_get(1u,false,&anchor)&&anchor==100u);
+        if(mask==0u)old_count++;else new_count++;
+    }
+    assert(new_count>0u&&old_count>0u);
+    printf("recalibration latch power-cut atomicity: cuts=%ld old=%u new=%u\n",
+           total+1,old_count,new_count);
+
+    assert(calibration_store_recal_required_mark(5u));
+    memcpy(snapshot,test_flash+CAL_OFFSET_A,sizeof(snapshot));
+    old_count=0u;new_count=0u;
+    for(volatile long cut=0;cut<=total;cut++) {
+        memcpy(test_flash+CAL_OFFSET_A,snapshot,sizeof(snapshot));
+        cut_at=-1;boot();
+        assert(calibration_store_recal_required_mask()==bit);
+        step=0;cut_at=cut;
+        if(setjmp(reset_jump)==0)
+            (void)calibration_store_recal_required_clear(5u);
+        cut_at=-1;boot();
+        uint16_t mask=calibration_store_recal_required_mask();
+        assert(mask==bit||mask==0u);
+        uint32_t anchor=0u;
+        assert(alpha_anchor_store_get(1u,false,&anchor)&&anchor==100u);
+        if(mask==bit)old_count++;else new_count++;
+    }
+    assert(new_count>0u&&old_count>0u);
+    printf("recalibration clear power-cut atomicity: cuts=%ld old=%u new=%u\n",
+           total+1,old_count,new_count);
+}
 static void boundary_and_corruption(void) {
     init_blank();uint32_t x;
     assert(!alpha_anchor_store_manual(0,1,1,1,1));
@@ -80,6 +166,10 @@ static void boundary_and_corruption(void) {
 }
 int main(void) {
     test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
-    migration();run_cut(false);run_cut(true);automatic_does_not_reanchor();boundary_and_corruption();
+    migration();run_cut(false);run_cut(true);automatic_does_not_reanchor();
+    recalibration_latch_is_profile_scoped();
+    recalibration_latch_failed_write_stays_locked_in_ram();
+    recalibration_latch_powercuts();
+    boundary_and_corruption();
     free(test_flash);return 0;
 }

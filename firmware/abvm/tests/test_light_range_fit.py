@@ -22,6 +22,7 @@ class FitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             exe = pathlib.Path(d) / 'runtime'
             subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',
+                '-DALPHA_RECALIBRATION_STORE_STUB=1',
                 '-I'+str(ROOT/'firmware/abvm/include'),'-I'+str(ROOT/'firmware/abvm/pico'),
                 str(ROOT/'firmware/abvm/pico/calibration_runtime.c'),
                 str(ROOT/'firmware/abvm/tests/light_calibration_runtime_smoke.c'),'-o',str(exe)],check=True)

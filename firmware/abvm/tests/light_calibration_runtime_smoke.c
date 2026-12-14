@@ -52,6 +52,11 @@ static bool guard_running,guard_paused_state,live_pair_available;
 static uint8_t active_profile;
 static LightSensorSnapshot live_pair;
 void calibration_store_init(const AbvmVm *vm){(void)vm;}
+#ifdef ALPHA_RECALIBRATION_STORE_STUB
+bool calibration_store_recal_required_clear(uint8_t profile_id){
+ return profile_id>=1u&&profile_id<=9u;
+}
+#endif
 bool calibration_store_independent_get(uint8_t id,bool second,
                                        uint32_t *center,uint32_t *tolerance){
  if(id<1u||id>9u||!center||!tolerance)return false;

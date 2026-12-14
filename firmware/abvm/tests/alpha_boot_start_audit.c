@@ -87,10 +87,19 @@ bool photocell_sensor_latest_second(uint16_t *adc,uint32_t *mv,uint32_t *age,
 static AbvmVm vm;
 static struct {int x;} shift_identity;
 static bool sensor_interlock_latched, shift_checkpoint, shift_key_inflight, mirror_native_suspended;
+static uint16_t recal_required_mask;
 static int cycle_starts, direct_mouse, direct_key, alarm_stops;
+#if !ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+static bool alpha_first_output_allowed(uint32_t now){
+ (void)now;
+ return !((ABVM_ALPHA_MODE!=0)&&sensor_interlock_latched);
+}
+static void alpha_first_output_accepted(void){}
+#endif
 static void shift_identity_forget(void*x){(void)x;}
 static void hid_keyboard_set_shift(int x){(void)x;}
 static bool calibration_store_shift_clear(void){return true;}
+static uint16_t calibration_store_recal_required_mask(void){return recal_required_mask;}
 static bool calibration_runtime_active(void){return false;}
 static bool arm_uart_mouse_ready(void){return true;}
 static const char* arm_uart_mouse_version(void){return "mock";}
@@ -123,18 +132,25 @@ int main(void) {
  assert(guard_runtime_set_independent_calibrations_mask(0x1ffu,x,n,0x1ffu,y,n));
  sensor_interlock_latched=true;cycle_starts=direct_mouse=direct_key=alarm_stops=0;
  snapshot(12000u,12100u);
+ recal_required_mask=(uint16_t)(1u<<1u);
+ start_control(0u,true);
+ assert(sensor_interlock_latched&&!guard_runtime_running()&&cycle_starts==0);
+ recal_required_mask=0u;
  start_control(0u,false);assert(sensor_interlock_latched&&!guard_runtime_running()&&cycle_starts==0);
  start_control(0u,true);assert(sensor_interlock_latched&&!guard_runtime_running()&&cycle_starts==0&&alarm_stops==0);
  puts("PASS: extracted main start_control + real Guard refuse unknown pair at simulated boot");
- /* Extracted live command branches bypass the latch. VM, USB and actors mocked. */
+ /* Direct host commands must remain blocked while the Alpha interlock is set. */
  direct_control("MMOVE|5,5",0);direct_control("KCOMBO|a",0);
- assert(sensor_interlock_latched&&direct_mouse==1&&direct_key==1);
- puts("GAP: live command dispatch reaches mock actor despite latched sensor interlock");
+ assert(sensor_interlock_latched&&direct_mouse==0&&direct_key==0);
+ puts("PASS: live mouse and keyboard commands are blocked by sensor interlock");
  /* Simulate only Guard memory update, NOT the manual capture/save transaction. */
  x[0]=12000u;y[0]=12100u;assert(guard_runtime_set_independent_calibrations_mask(1u,x,n,1u,y,n));
  uint32_t c,t;bool valid;
  assert(guard_runtime_get_profile_independent_calibration(2u,false,&c,&t,&valid)&&valid&&c==500u);
  start_control(1u,true);assert(!sensor_interlock_latched&&guard_runtime_running()&&cycle_starts==1);
+ direct_control("MMOVE|5,5",1);direct_control("KCOMBO|a",1);
+ assert(direct_mouse==1&&direct_key==1);
+ puts("PASS: direct commands remain available after manual start");
  puts("PASS: after simulated profile-1 calibration update, manual start accepted; profile 2 unchanged");
  /* Input can change after start but before the first VM action. */
  snapshot(99999u,99999u);guard_runtime_service(&vm,2u);guard_runtime_service(&vm,1002u);

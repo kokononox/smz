@@ -24,7 +24,9 @@ class RuntimeWiring(unittest.TestCase):
   def between(a,b):
    self.assertEqual(s.count(a),1); self.assertEqual(s.count(b),1)
    return a+s.split(a,1)[1].split(b,1)[0]
-  helper=between('static bool alpha_first_action_lab_check(uint32_t now) {','\n#endif\nstatic void start_control')
+  helper=between('static bool alpha_first_action_lab_check(uint32_t now) {','static bool alpha_first_output_allowed(uint32_t now) {')
+  helper='#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB\n'+helper
+  helper+=between('static bool alpha_first_output_allowed(uint32_t now) {','static void start_control')
   start=between('static void start_control(uint32_t now,bool manual) {','static void stop_control(uint32_t now) {')
   direct=between('else if (!strncmp(line, "MMOVE|", 6) ||','else if (!strncmp(line, "WSND|", 5)) {').replace('else if','if',1)
   clock=between('static bool clock_request_allowed(void) {','static bool shift_window_open(uint16_t *minute_out,ShiftKind *kind_out) {')
@@ -44,6 +46,11 @@ static bool alpha_first_action_pending,operator_stopped_since_boot,pending_sound
 static bool ui_light_trigger_pending,ui_sound_trigger_pending,wake_pulse_inflight;
 static int wake_phase,alarms,cycle_stops,discarded;
 #define WAKE_PHASE_IDLE 0
+static bool calibration_store_recal_required_mark(uint8_t profile_id){
+ recal_required_mask|=profile_id>=1u&&profile_id<=9u?
+   (uint16_t)(1u<<(profile_id-1u)):(uint16_t)(1u<<9u);
+ return true;
+}
 static void hid_keyboard_discard_completion(void){++discarded;}
 static void arm_uart_mouse_discard_completion(void){++discarded;}
 static void cycle_runtime_manual_stop(void){++cycle_stops;}
@@ -76,12 +83,14 @@ AbvmEvent abvm_tick(AbvmVm *machine,uint32_t now){
 #include "vm.inc"
 static void begin(void){
  snapshot(100u,200u);pair_available=true;sensor_interlock_latched=true;
+ recal_required_mask=0u;direct_mouse=direct_key=0;
  start_control(0u,true);assert(guard_runtime_running()&&!sensor_interlock_latched&&alpha_first_action_pending);
  releases=alarms=cycle_stops=discarded=keyboard_submits=vm_ticks=vm_submits=0;
  operator_stopped_since_boot=false;
 }
 static void denied(void){
  assert(sensor_interlock_latched&&!guard_runtime_running()&&!alpha_first_action_pending);
+ assert(recal_required_mask==(1u<<9u));
  assert(releases==1&&alarms==1&&cycle_stops==1&&discarded==2&&operator_stopped_since_boot);
 }
 '''
@@ -99,7 +108,7 @@ static void denied(void){
 '''
   f=f.split('int main(void) {')[0]+defs+r'''
 int main(void){
- (void)direct_control;make_descriptor();memset(&vm,0,sizeof(vm));assert(guard_runtime_init(&vm));
+ make_descriptor();memset(&vm,0,sizeof(vm));assert(guard_runtime_init(&vm));
  uint32_t x[9]={100u,500u,900u,1300u,1700u,2100u,2500u,2900u,3300u};
  uint32_t y[9]={200u,600u,1000u,1400u,1800u,2200u,2600u,3000u,3400u};
  uint32_t n[9]={20u,20u,20u,20u,20u,20u,20u,20u,20u};
@@ -113,6 +122,13 @@ int main(void){
  begin();kind=1;service_vm(2u);assert(vm_submits==1&&!alpha_first_action_pending&&!sensor_interlock_latched);
  begin();kind=2;service_vm(2u);assert(vm_submits==1&&!alpha_first_action_pending&&!sensor_interlock_latched);
  begin();kind=3;service_vm(2u);assert(vm_submits==1&&alpha_first_action_pending);
+ begin();snapshot(99999u,99999u);direct_control("MMOVE|1,1",3u);
+ assert(direct_mouse==0);denied();
+ begin();direct_control("MMOVE|1,1",2u);direct_control("KCOMBO|a",3u);
+ assert(direct_mouse==1&&direct_key==1&&!alpha_first_action_pending);
+ begin();sensor_interlock_latched=true;alpha_first_action_pending=false;
+ direct_control("MMOVE|1,1",2u);direct_control("KCOMBO|a",3u);
+ assert(direct_mouse==0&&direct_key==0&&sensor_interlock_latched);
  begin();vm.status=ABVM_STATUS_STOPPED;wake_scheduler.enabled=true;wake_scheduler.synced=false;
  clock_request_done=false;clock_request_waiting=true;clock_request_at=1u;
  wake_recovery_phase=WAKE_RECOVERY_IDLE;shift_identity.key_count=1u;shift_identity.keys[0]=4u;

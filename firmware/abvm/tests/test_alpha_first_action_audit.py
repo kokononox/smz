@@ -1,7 +1,8 @@
 """Host-only regression audit. Extract real Guard/start and service_vm prefix.
 
-The VM, sensor, clock and action sink are mocks. This intentionally documents
-an unsafe gap; it is not proof of actual device motion or a firmware fix.
+The VM, sensor, clock and action sink are mocks. It documents the remaining VM
+first-action gap when the host-only first-action lab gate is not wired; it is
+not proof of actual device motion or hardware safety.
 """
 from pathlib import Path
 import subprocess

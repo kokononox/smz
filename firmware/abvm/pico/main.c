@@ -19,6 +19,7 @@
 #include "cycle_runtime.h"
 #include "game_buff_runtime.h"
 #include "mirror_receiver.h"
+#include "alpha_wake_policy.h"
 #include "shift_identity_runtime.h"
 #include "wake_scheduler.h"
 
@@ -861,13 +862,38 @@ static bool alpha_first_action_lab_check(uint32_t now) {
     cycle_runtime_manual_stop();
     wake_phase=WAKE_PHASE_IDLE;wake_pulse_inflight=false;
     buzzer_sensor_alarm_start(now);
-    printf("ERR|GUARD|SENSOR-INTERLOCK|reason=first-action-lab\n");
+    bool recalibration_saved=calibration_store_recal_required_mark(0u);
+    printf("ERR|GUARD|SENSOR-INTERLOCK|reason=first-action-lab|recalibration=%s|mask=%03X\n",
+           recalibration_saved?"saved":"SAVE-FAILED",
+           (unsigned)calibration_store_recal_required_mask());
     return false;
 }
 #endif
+static bool alpha_first_output_allowed(uint32_t now) {
+    if(ABVM_ALPHA_MODE&&sensor_interlock_latched) {
+        printf("ERR|GUARD|SENSOR-INTERLOCK|output=blocked\n");
+        return false;
+    }
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+    return alpha_first_action_lab_check(now);
+#else
+    (void)now;
+    return true;
+#endif
+}
+static void alpha_first_output_accepted(void) {
+#if ABVM_ALPHA_FIRST_ACTION_RUNTIME_LAB
+    alpha_first_action_pending=false;
+#endif
+}
 static void start_control(uint32_t now,bool manual) {
     if(sensor_interlock_latched&&!manual) {
         printf("ERR|GUARD|SENSOR-INTERLOCK|start=manual-required\n");return;
+    }
+    if(ABVM_ALPHA_MODE&&calibration_store_recal_required_mask()) {
+        printf("ERR|GUARD|SENSOR-INTERLOCK|start=recalibrate-position|mask=%03X\n",
+               (unsigned)calibration_store_recal_required_mask());
+        return;
     }
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;shift_key_inflight=false;
@@ -1308,8 +1334,12 @@ static void execute_command(char *line, uint32_t now) {
         }
         if(!POWER_BUTTON_ENABLED) printf("ERR|PWRBTN|disabled\n");
         else if(!valid) printf("ERR|ARG|PWRBTN\n");
+        else if(!alpha_first_output_allowed(now)) { /* blocked and reported */ }
         else if(!power_button_press(now,(uint16_t)ms)) printf("ERR|PWRBTN|busy\n");
-        else printf("OK|PWRBTN|press|ms=%lu|count=%u\n",ms,(unsigned)power_button_presses);
+        else {
+            alpha_first_output_accepted();
+            printf("OK|PWRBTN|press|ms=%lu|count=%u\n",ms,(unsigned)power_button_presses);
+        }
     }
     else if (!strncmp(line, "LED!", 4)) {
         /* How bright a glow in a dark room should be is judged by eye and not in
@@ -1418,10 +1448,12 @@ static void execute_command(char *line, uint32_t now) {
         /* Live Classroom mouse previews are write-only while discrete mouse
          * and explicitly arm-routed keyboard actions complete on the arm ACK. */
         const char *command=!strncmp(line,"KBDARM|",7)?line+7:line;
-        ArmMouseSubmit result=arm_uart_mouse_submit_live(command,now);
-        if(result!=ARM_MOUSE_ACCEPTED)
-            printf("ERR|DIRECT|reason=%u|arm-ready=%u|arm-usb=%u\n",
-                   result,arm_uart_mouse_ready(),arm_uart_host_usb_state());
+        if(alpha_first_output_allowed(now)) {
+            ArmMouseSubmit result=arm_uart_mouse_submit_live(command,now);
+            if(result==ARM_MOUSE_ACCEPTED)alpha_first_output_accepted();
+            else printf("ERR|DIRECT|reason=%u|arm-ready=%u|arm-usb=%u\n",
+                        result,arm_uart_mouse_ready(),arm_uart_host_usb_state());
+        }
     }
     else if (!strncmp(line, "KCOMBO|", 7) ||
              !strncmp(line, "KDOWN|", 6) ||
@@ -1429,9 +1461,11 @@ static void execute_command(char *line, uint32_t now) {
              !strncmp(line, "KTEXT|", 6) ||
              !strncmp(line, "KBDPICO|", 8)) {
         const char *command=!strncmp(line,"KBDPICO|",8)?line+8:line;
-        HidKeyboardSubmit result=hid_keyboard_submit_live(command,now);
-        if(result!=HID_KEYBOARD_ACCEPTED)
-            printf("ERR|KEYBOARD|reason=%u\n",result);
+        if(alpha_first_output_allowed(now)) {
+            HidKeyboardSubmit result=hid_keyboard_submit_live(command,now);
+            if(result==HID_KEYBOARD_ACCEPTED)alpha_first_output_accepted();
+            else printf("ERR|KEYBOARD|reason=%u\n",result);
+        }
     }
     else if (!strncmp(line, "WSND|", 5)) {
         char *p=line+5,*end=NULL;unsigned long threshold=strtoul(p,&end,10);
@@ -1730,6 +1764,10 @@ static void service_light(uint32_t now) {
         uint32_t watchdog=guard_runtime_watchdog_timeout_ms();
         if(guard_event.type==GUARD_EVENT_SENSOR_INTERLOCK) {
             sensor_interlock_latched=true;
+            bool recalibration_saved=true;
+            if(ABVM_ALPHA_MODE)
+                recalibration_saved=calibration_store_recal_required_mark(
+                    guard_event.profile_id);
             operator_stopped_since_boot=true;
             pending_sound_whisper=false;
             ui_light_trigger_pending=false;ui_sound_trigger_pending=false;
@@ -1738,8 +1776,10 @@ static void service_light(uint32_t now) {
             cycle_runtime_manual_stop();
             wake_phase=WAKE_PHASE_IDLE;wake_pulse_inflight=false;
             buzzer_sensor_alarm_start(now);
-            printf("ERR|GUARD|SENSOR-INTERLOCK|action=stopped|reason=%s|restart=manual|lux1=%lu|lux2=%lu\n",
-                   guard_event.reason,(unsigned long)guard_event.lux1_tenths,
+            printf("ERR|GUARD|SENSOR-INTERLOCK|action=stopped|reason=%s|restart=manual|recalibration=%s|mask=%03X|lux1=%lu|lux2=%lu\n",
+                   guard_event.reason,recalibration_saved?"saved":"SAVE-FAILED",
+                   (unsigned)calibration_store_recal_required_mask(),
+                   (unsigned long)guard_event.lux1_tenths,
                    (unsigned long)guard_event.lux2_tenths);
         } else if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED) {
             release_all_actors(now);
@@ -2953,8 +2993,176 @@ static void service_boot_resume(uint32_t now) {
     }
 }
 
+static void service_wake_interlocked(uint32_t now) {
+    if(wake_phase==WAKE_PHASE_DISMISS) {
+        /* Wake dismissal is keyboard input, not a wake signal.  If the sensor
+         * interlock trips mid-wake, abandon it before another key can be sent. */
+        wake_phase=WAKE_PHASE_IDLE;
+        wake_pulse_inflight=false;
+        wake_woke_host=false;
+        wake_dismiss_done=false;
+        wake_dismiss_step=0u;
+        wake_dismiss_started=0u;
+        printf("EVT|WAKE|dismiss|skipped|reason=sensor-interlock\n");
+        return;
+    }
+    if(wake_phase==WAKE_PHASE_PULSE) {
+        if(wake_pulse_inflight&&(int32_t)(now-wake_deadline)<0)return;
+        wake_pulse_inflight=false;
+        wake_phase=WAKE_PHASE_RESUME;
+        wake_deadline=now+WAKE_RESUME_TIMEOUT_MS;
+        printf("EVT|WAKE|state=resume|wait-ms=%u|guard=interlock\n",
+               (unsigned)WAKE_RESUME_TIMEOUT_MS);
+        return;
+    }
+    if(wake_phase==WAKE_PHASE_RESUME) {
+        if(wake_host_up()) {
+            wake_phase=WAKE_PHASE_SETTLE;
+            wake_deadline=now+WAKE_SETTLE_MS;
+            printf("EVT|WAKE|state=host-up|settle-ms=%u|guard=interlock\n",
+                   (unsigned)WAKE_SETTLE_MS);
+            return;
+        }
+        if((int32_t)(now-wake_deadline)<0)return;
+        if(wake_recovery_phase==WAKE_RECOVERY_WAIT) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+        }
+        wake_phase=WAKE_PHASE_IDLE;
+        wake_retry_at=now+WAKE_RETRY_MS;
+        printf("ERR|WAKE|no-resume|usb=%u|guard=interlock\n",
+               (unsigned)arm_uart_host_usb_state());
+        return;
+    }
+    if(wake_phase==WAKE_PHASE_SETTLE) {
+        if((int32_t)(now-wake_deadline)<0)return;
+        wake_phase=WAKE_PHASE_IDLE;
+        wake_woke_host=false;
+        wake_dismiss_done=false;
+        wake_dismiss_step=0u;
+        wake_dismiss_started=0u;
+        wake_pulse_inflight=false;
+        if(wake_recovery_phase==WAKE_RECOVERY_WAIT) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+        }
+        bool dry=wake_scheduler.dry;
+        wake_scheduler_disarm(&wake_scheduler);
+        if(wake_scheduler_rearm(&wake_scheduler,now))
+            printf("EVT|WAKE|rearmed|guard=interlock|window=%02u:%02u\n",
+                   wake_scheduler.next_start/60u,wake_scheduler.next_start%60u);
+        else if(wake_scheduler.enabled&&wake_scheduler.synced)
+            printf("EVT|WAKE|rearm|skipped|guard=interlock\n");
+        printf("EVT|WAKE|state=held|reason=sensor-interlock|dry=%u|manual-calibration-required=1\n",
+               dry?1u:0u);
+        return;
+    }
+
+    bool scheduled=wake_scheduler_armed(&wake_scheduler)&&
+                   wake_scheduler_due(&wake_scheduler,now);
+    bool recovery=wake_recovery_phase==WAKE_RECOVERY_PULSE;
+    if(!scheduled&&!recovery)return;
+    if((int32_t)(now-wake_retry_at)<0)return;
+    if(calibration_runtime_active()) {
+        wake_report_blocked("calibration",now);
+        return;
+    }
+
+    bool arm_suspended=arm_uart_host_usb_seen()&&
+        arm_uart_host_usb_state()==ARM_HOST_USB_SUSPEND;
+    AlphaWakePolicyInput input={
+        .alpha_mode=ABVM_ALPHA_MODE!=0,
+        .sensor_interlock_latched=sensor_interlock_latched,
+        .wake_requested=scheduled||recovery,
+        .calibration_active=calibration_runtime_active(),
+        .pico_usb_suspended=pico_usb_suspended,
+        .pico_remote_wakeup_enabled=pico_remote_wakeup_en,
+        .arm_host_suspended=arm_suspended,
+        .arm_ready=arm_uart_mouse_ready(),
+        .arm_busy=arm_uart_mouse_busy(),
+    };
+    AlphaWakePolicyDecision decision;
+    if(!alpha_wake_policy_decide(&input,&decision)) {
+        wake_report_blocked("sensor-interlock-not-suspended",now);
+        if(recovery&&(int32_t)(now-wake_recovery_deadline)>=0) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+            printf("ERR|WAKE|recovery|skipped|reason=not-suspended|guard=interlock\n");
+        }
+        return;
+    }
+
+    WakeStoreState recovery_state;
+    if(recovery) {
+        if(!calibration_store_wake_get(&recovery_state)||
+           !wake_scheduler_pulse_budget_left(recovery_state.recovery_attempts,
+                                             WAKE_RECOVERY_MAX_ATTEMPTS)) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+            printf("ERR|WAKE|recovery|skipped|reason=limit-or-store|guard=interlock\n");
+            return;
+        }
+        recovery_state.recovery_attempts=
+            (uint8_t)(recovery_state.recovery_attempts+1u);
+        if(!calibration_store_wake_set(&recovery_state)) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+            printf("ERR|WAKE|recovery|store|guard=interlock\n");
+            return;
+        }
+        wake_store_last=recovery_state;
+        wake_store_dirty=false;
+        wake_store_next_at=now+WAKE_STORE_MIN_INTERVAL_MS;
+    } else if(wake_attempts>=WAKE_MAX_ATTEMPTS) {
+        wake_scheduler_disarm(&wake_scheduler);
+        printf("ERR|WAKE|attempt-limit|attempts=%u|guard=interlock\n",
+               (unsigned)wake_attempts);
+        return;
+    }
+
+    bool pico=decision.pico_remote_wakeup&&wake_pulse_pico();
+    ArmMouseSubmit arm_result=ARM_MOUSE_UNSUPPORTED;
+    if(decision.arm_mouse_pulse)arm_result=wake_pulse_arm(now);
+    if(!pico&&arm_result!=ARM_MOUSE_ACCEPTED) {
+        wake_retry_at=now+WAKE_RETRY_MS;
+        if(recovery) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+        }
+        printf("ERR|WAKE|interlock-pulse|reason=%u|pico=%u\n",
+               (unsigned)arm_result,pico?1u:0u);
+        return;
+    }
+
+    uint8_t report_attempt;
+    if(recovery) {
+        report_attempt=recovery_state.recovery_attempts;
+    } else {
+        ++wake_attempts;
+        report_attempt=wake_attempts;
+    }
+    wake_recovery_phase=recovery?WAKE_RECOVERY_WAIT:WAKE_RECOVERY_IDLE;
+    wake_recovery_deadline=now+WAKE_RECOVERY_TIMEOUT_MS;
+    wake_pulse_inflight=arm_result==ARM_MOUSE_ACCEPTED;
+    wake_woke_host=false;
+    wake_dismiss_done=false;
+    wake_dismiss_step=0u;
+    wake_dismiss_started=0u;
+    wake_phase=WAKE_PHASE_PULSE;
+    wake_deadline=now+WAKE_PULSE_TIMEOUT_MS;
+    wake_pulse_wait_logged=false;
+    wake_due_logged=false;
+    wake_block_logged=false;
+    wake_retry_at=now+WAKE_RETRY_MS;
+    wake_report_pulse(report_attempt,pico,arm_result);
+    printf("EVT|WAKE|state=interlock-pulse|mouse-px=2|keyboard=blocked|power-button=blocked\n");
+}
+
 static void service_wake(uint32_t now) {
-    if(sensor_interlock_latched)return;
+    if(sensor_interlock_latched) {
+        service_wake_interlocked(now);
+        return;
+    }
     /* Recovery owns the wake path while it runs: the host is asleep and there is
      * no clock sample to re-arm from until the pulse brings the bridge back.  A
      * deadline that expires inside that window fires nothing at all, so say so

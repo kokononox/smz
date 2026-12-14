@@ -508,6 +508,11 @@ static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
         return false;
 #if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
     if(!alpha_anchor_lab_allow(profile,secondary,center)) {
+        /* Persist the affected position before handing the fault to Guard.
+         * The main-loop interlock handler repeats this idempotently for real
+         * runtime sensor faults; this path keeps the anchor experiment's
+         * reboot test tied to the same flash latch. */
+        (void)calibration_store_recal_required_mark(profile);
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
         guard_runtime_lab_anchor_rejected(profile);
 #endif
@@ -1023,6 +1028,11 @@ static bool save_alpha_independent_light(const LightCalibrationResult *result) {
     if(!guard_runtime_set_independent_calibrations_mask(
             update1,centers1,tolerances1,update2,centers2,tolerances2)) {
         emit("ERR|CAL|ALPHA-STATE|id=%s",
+             guard_runtime_profile_name(cal.profile));
+        return false;
+    }
+    if(!calibration_store_recal_required_clear(cal.profile)) {
+        emit("ERR|CAL|RECAL-LATCH|SAVE|id=%s",
              guard_runtime_profile_name(cal.profile));
         return false;
     }
