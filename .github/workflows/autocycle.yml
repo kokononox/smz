@@ -1,9 +1,9 @@
-name: AutoCycle integration validation
+name: Alpha WIP packaging audit - NOT FOR FLASH
 
 on:
   workflow_dispatch:
   push:
-    branches: [feat/photocell-status-experiment, wip/alpha-independent-sensors, wip/alpha-interlock-continuation, wip/alpha-smart-neighbor-tolerance]
+    branches: [wip/alpha-package-audit-20261214]
     paths:
       - 'ams-shell/bridge/**'
       - 'firmware/abvm/**'
@@ -334,6 +334,12 @@ jobs:
           (out / "index.json").write_text(json.dumps({"schema": 1, "templates": index}, indent=2) + "\n")
           assert len(index) == 30
           PY
+          cat > "$RUNNER_TEMP/native-runtime/DO-NOT-FLASH.txt" <<'EOF'
+          EXPERIMENTAL ALPHA BASELINE - NOT FOR FLASH OR DEPLOYMENT.
+          Host-only joint classifier, first-action gating and deferred recovery experiments are NOT enabled by this package.
+          This is not the requested completed smart-tolerance firmware. This package is for build and packaging audit only.
+          Real board and power-loss testing remains outstanding.
+          EOF
           python tools/abvm_uf2.py \
             "$RUNNER_TEMP/native-runtime/runtime-NB01.uf2" \
             "$RUNNER_TEMP/program.abp" "$RUNNER_TEMP/template-selftest.uf2"
@@ -353,7 +359,7 @@ jobs:
       - name: Upload separate 30-template Alpha package
         uses: actions/upload-artifact@v4
         with:
-          name: native-runtime-Alpha
+          name: native-runtime-Alpha-WIP-DO-NOT-FLASH
           path: ${{ runner.temp }}/native-runtime/**
           retention-days: 14
           if-no-files-found: error
@@ -421,17 +427,14 @@ jobs:
           Copy-Item -Recurse -Force 'native-artifact/native-runtime/*' "$out/native-runtime/"
           Remove-Item -Recurse -Force "$out/bridge/__pycache__" -ErrorAction SilentlyContinue
           @(
-            'Classroom Studio Alpha — temporary no-photocell dual-sensor test build',
-            'Source commit: ${{ github.event.pull_request.head.sha || github.sha }}',
-            'Photocells and photocell adjudication are disabled in the native Pico runtime.',
-            'When one sensor uniquely confirms the active profile, the other must be ambiguous or unmatched and non-conflicting.',
-            'Alpha collects fresh synchronized pairs for five seconds (at least eight samples, no gap over one second, and spread within twice the saved tolerance) before recentering only the unclear axis in RAM.',
-            'The center is saved to flash after Guard stops. Two unclear sensors or conflicting unique readings never trigger recovery.',
-            'On any Pico boot or reset Alpha requires the physical start button before automatic operation.',
-            'Sustained uncertainty or a sensor conflict stops macros with a dedicated alarm; calibration and the one-second debounce require hardware testing.',
-            'Incomplete calibration disables single-axis recovery. Templates contain a smoke program until Studio exports your project.',
-            'Temporary test build; hardware behavior still requires validation.'
-          ) | Set-Content "$out/LIGHT-STATE-TEST.txt" -Encoding utf8
+            'EXPERIMENTAL ALPHA BASELINE - DO NOT FLASH OR DEPLOY.',
+            'Source commit: ${{ github.sha }}',
+            'Alpha build mode is enabled; photocell mode is not the target.',
+            'Host-only joint classifier, first-action gating and deferred recovery experiments are NOT enabled.',
+            'This is not the completed smart-tolerance firmware requested by the user.',
+            'Thirty templates contain a smoke program; this is a packaging audit only.',
+            'Hardware operation, power-cut behavior and physical HID release are unverified.'
+          ) | Set-Content "$out/DO-NOT-FLASH.txt" -Encoding utf8
       - name: Stage and verify corrected CircuitPython runtime
         if: success()
         shell: bash
@@ -463,18 +466,18 @@ jobs:
         shell: pwsh
         run: |
           $out = 'ams-shell/src/Ams.UI/bin/Release/net8.0-windows'
-          $zip = Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.zip'
           Compress-Archive -Path "$out/*" -DestinationPath $zip -Force
-          (Get-FileHash $zip -Algorithm SHA256).Hash.ToUpperInvariant() | Set-Content (Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha.sha256') -Encoding ascii
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToUpperInvariant() | Set-Content (Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.sha256') -Encoding ascii
 
       - name: Upload corrected Windows application package
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: ClassroomStudio-Alpha
+          name: ClassroomStudio-Alpha-WIP-DO-NOT-FLASH
           path: |
-            ${{ runner.temp }}/ClassroomStudio-Alpha.zip
-            ${{ runner.temp }}/ClassroomStudio-Alpha.sha256
+            ${{ runner.temp }}/ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.zip
+            ${{ runner.temp }}/ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.sha256
           retention-days: 14
           if-no-files-found: error
 
