@@ -4,6 +4,7 @@ The marker records a modeled stop only; it does not call do_halt or send USB HID
 from pathlib import Path
 import subprocess
 import tempfile
+import unittest
 ROOT = Path(__file__).resolve().parents[3]
 s=(ROOT / 'firmware/arm28/ams_board26_impl.h').read_text();start=s.index('static bool frame_unwrap(char* line)');end=s.index('// ================= sound (A0)',start); parser=s[start:end]
 old="    char c = (char)Serial1.read();\n    if (c == '\\r') continue;"
@@ -15,7 +16,8 @@ assert parser.count(old)==1; parser=parser.replace(old,new)
 old2='      return true;\n    }\n    if (g_line1Len < MAX_PT - 1)'
 new2='      if (stop_latched && strcmp(g_line1, "HALT") != 0) { blocked++; continue; }\n      return true;\n    }\n    if (g_line1Len < MAX_PT - 1)'
 assert parser.count(old2)==1;parser=parser.replace(old2,new2)
-head=r'''#include <cassert>
+head=r'''#include <cstdint>
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -45,9 +47,14 @@ printf("LIMIT repeated move before stop: %d executions (ACK loss/retry model)\n"
 printf("LIMIT lost stop byte: stop events=%d HALT accepted=%d\n",dropped.stops,dropped.halts);
 }
 '''
-with tempfile.TemporaryDirectory() as td:
-    cpp = Path(td) / "receiver_stop_lab.cpp"
-    exe = Path(td) / "receiver_stop_lab"
-    cpp.write_text(head + parser + test)
-    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-O2', str(cpp), '-o', str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+class ReceiverStopMarkerLab(unittest.TestCase):
+    def test_parser_marker_characterization(self):
+        with tempfile.TemporaryDirectory() as td:
+            cpp = Path(td) / "receiver_stop_lab.cpp"
+            exe = Path(td) / "receiver_stop_lab"
+            cpp.write_text(head + parser + test)
+            subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-O2', str(cpp), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+if __name__ == '__main__':
+    unittest.main()
