@@ -176,6 +176,16 @@ jobs:
             test "$count" -gt 0
             echo "AutoCycle contract files passed: $count"
           } 2>&1 | tee autocycle-portable.log
+      - name: Surface portable failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if test -f autocycle-portable.log; then
+            tail -n 35 autocycle-portable.log | while IFS= read -r line; do
+              line="${line//%/%25}"
+              echo "::error::$line"
+            done
+          fi
       - name: Report portable failure tail
         if: failure() && github.event_name == 'pull_request'
         uses: actions/github-script@v7
@@ -366,7 +376,7 @@ jobs:
 
   windows-app:
     name: modern-autocycle / Windows TestRunner
-    needs: [abvm-pico]
+    needs: [abvm-pico, portable-contracts, arm28-compile]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -425,6 +435,10 @@ jobs:
           $out = 'ams-shell/src/Ams.UI/bin/Release/net8.0-windows'
           New-Item -ItemType Directory -Force "$out/native-runtime" | Out-Null
           Copy-Item -Recurse -Force 'native-artifact/native-runtime/*' "$out/native-runtime/"
+          $templates = @(Get-ChildItem "$out/native-runtime" -Filter 'runtime-*.uf2' -File)
+          if ($templates.Count -ne 30) { throw "Expected 30 Alpha templates, got $($templates.Count)" }
+          if (-not (Test-Path "$out/native-runtime/index.json")) { throw 'Alpha template index missing' }
+          if (-not (Test-Path "$out/native-runtime/DO-NOT-FLASH.txt")) { throw 'WIP warning missing' }
           Remove-Item -Recurse -Force "$out/bridge/__pycache__" -ErrorAction SilentlyContinue
           @(
             'EXPERIMENTAL ALPHA BASELINE - DO NOT FLASH OR DEPLOY.',
