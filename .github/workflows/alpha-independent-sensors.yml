@@ -3,7 +3,7 @@ name: Alpha independent-sensor WIP
 on:
   workflow_dispatch:
   push:
-    branches: [wip/alpha-independent-sensors, wip/alpha-interlock-continuation, wip/alpha-smart-neighbor-tolerance]
+    branches: [wip/alpha-independent-sensors, wip/alpha-interlock-continuation, wip/alpha-smart-neighbor-tolerance, wip/alpha-deferred-partial-recovery-20261214]
     paths:
       - 'firmware/abvm/**'
       - 'docs/alpha-independent-sensors-WIP.md'
@@ -119,12 +119,16 @@ jobs:
             echo "Source commit: $GITHUB_SHA"
             echo "CI run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "UF2 SHA-256: $checksum"
-          } > "$artifact_dir/README.txt"
+            echo
+            echo "Build inputs: ABVM_ALPHA_MODE=ON; joint classifier remains host-only."
+          } > "$artifact_dir/BUILD-INFO.txt"
+          (cd "$artifact_dir" && zip -9 "$RUNNER_TEMP/alpha-independent-sensors-wip.zip" \
+            ams_abvm_pico_alpha.uf2 BUILD-INFO.txt)
 
-      - name: Upload downloadable WIP firmware artifact
+      - name: Upload experimental WIP artifact (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: alpha-independent-sensors-wip-${{ github.sha }}
-          path: ${{ runner.temp }}/alpha-independent-sensors-wip/*
+          name: alpha-independent-sensors-wip
+          path: ${{ runner.temp }}/alpha-independent-sensors-wip.zip
           if-no-files-found: error
           retention-days: 14

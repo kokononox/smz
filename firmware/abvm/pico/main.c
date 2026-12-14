@@ -35,6 +35,14 @@
 #error "First-action runtime experiment requires host-only start-preflight lab"
 #endif
 
+/* Limited wake/interlock experiment. Never enabled in target builds. */
+#ifndef ABVM_ALPHA_WAKE_INTERLOCK_LAB
+#define ABVM_ALPHA_WAKE_INTERLOCK_LAB 0
+#endif
+#if ABVM_ALPHA_WAKE_INTERLOCK_LAB && (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST || !ABVM_ALPHA_MODE)
+#error "Wake interlock experiment requires host-only Alpha mode"
+#endif
+
 extern const uint8_t *abvm_program_data(void);
 extern size_t abvm_program_size(void);
 #define BUTTON_PAUSE_PIN 3u
@@ -2994,6 +3002,24 @@ static void service_boot_resume(uint32_t now) {
 }
 
 static void service_wake_interlocked(uint32_t now) {
+    /* Calibration owns the controls.  A wake started before calibration must
+     * not be resumed from a stale phase after calibration ends.  This resets
+     * only the local state machine; it cannot retract I/O already queued. */
+    if(calibration_runtime_active() && wake_phase!=WAKE_PHASE_IDLE) {
+        wake_phase=WAKE_PHASE_IDLE;
+        wake_pulse_inflight=false;
+        wake_woke_host=false;
+        wake_dismiss_done=false;
+        wake_dismiss_step=0u;
+        wake_dismiss_started=0u;
+        wake_retry_at=now+WAKE_RETRY_MS;
+        if(wake_recovery_phase==WAKE_RECOVERY_WAIT) {
+            wake_recovery_phase=WAKE_RECOVERY_IDLE;
+            wake_recovery_reason=WAKE_RECOVERY_REASON_NONE;
+        }
+        printf("EVT|WAKE|state=aborted|reason=calibration|guard=interlock\n");
+        return;
+    }
     if(wake_phase==WAKE_PHASE_DISMISS) {
         /* Wake dismissal is keyboard input, not a wake signal.  If the sensor
          * interlock trips mid-wake, abandon it before another key can be sent. */

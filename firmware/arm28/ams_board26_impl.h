@@ -594,8 +594,15 @@ static bool wait_mouse_hold_or_abort(uint16_t holdMs) {
   while (millis() - started < holdMs) {
     if (serial1_line_ready()) {
       if (!strncmp(g_line1, "HALT", 4)) {
+        // Report the interrupted click on its original channel, and acknowledge
+        // HALT on the channel that actually requested it. A click may have
+        // originated on USB even though HALT came over the brain link.
         do_halt();
         send_line("ERR|ABORTED|MCLICK");
+        Stream* saved_out = g_out;
+        g_out = &Serial1;
+        reply_ok("HALT");
+        g_out = saved_out;
         return false;
       }
       reply_err("BUSY");
@@ -605,6 +612,10 @@ static bool wait_mouse_hold_or_abort(uint16_t holdMs) {
       if (decrypt_to(g_line, pending, MAX_PT) && !strncmp(pending, "HALT", 4)) {
         do_halt();
         send_line("ERR|ABORTED|MCLICK");
+        Stream* saved_out = g_out;
+        g_out = 0; // HALT arrived via encrypted USB, not necessarily the click channel.
+        reply_ok("HALT");
+        g_out = saved_out;
         return false;
       }
       reply_err("BUSY");

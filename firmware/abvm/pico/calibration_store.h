@@ -3,6 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "abvm_vm.h"
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB && \
+    (!defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST || \
+     !defined(ABVM_ALPHA_ANCHOR_STORE_LAB) || !ABVM_ALPHA_ANCHOR_STORE_LAB || \
+     !defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) || !ABVM_ALPHA_RECAL_INTERLOCK_LAB)
+#error "Persistent recalibration experiment requires host-only anchor and interlock labs"
+#endif
 void calibration_store_init(const AbvmVm *vm);
 #if defined(ABVM_ALPHA_ANCHOR_STORE_LAB) && ABVM_ALPHA_ANCHOR_STORE_LAB
 #if !defined(ABVM_HOST_ONLY_TEST) || !ABVM_HOST_ONLY_TEST
@@ -10,6 +16,17 @@ void calibration_store_init(const AbvmVm *vm);
 #endif
 bool alpha_anchor_store_get(uint8_t id,bool second,uint32_t *anchor);
 bool alpha_anchor_store_manual(uint8_t id,uint32_t c1,uint32_t t1,uint32_t c2,uint32_t t2);
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+uint16_t alpha_anchor_recal_mask(void);
+uint16_t alpha_anchor_recovery_mask(void);
+bool alpha_anchor_recovery_begin(uint8_t id,bool second);
+bool alpha_anchor_recovery_commit(uint8_t id,bool second,uint32_t center);
+bool alpha_anchor_recovery_abort(uint8_t id,bool second);
+/* Host-only runtime path: commit a bounded center after Guard has stopped.
+ * Unlike begin/commit, this does not write flash before sampling starts. */
+bool alpha_anchor_recovery_save(uint8_t id,bool second,uint32_t center);
+bool alpha_anchor_recal_require(uint8_t id);
+#endif
 #endif
 /* Independent sensor data is optional and separate from legacy pair axes. */
 bool calibration_store_independent_get(uint8_t id,bool second,

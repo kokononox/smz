@@ -46,7 +46,9 @@ uint8_t *test_flash;
 static jmp_buf reset_jump;
 static long cut_at=-1, flash_step;
 static bool bad_extension;
+static bool drop_extension;
 static unsigned erase_calls;
+static uint16_t fixture_calibration_mask=0x1ffu;
 uint32_t save_and_disable_interrupts(void){return 0;}
 void restore_interrupts(uint32_t value){(void)value;}
 static void maybe_cut(void){if(cut_at>=0 && flash_step++==cut_at)longjmp(reset_jump,1);}
@@ -56,7 +58,11 @@ void flash_range_erase(uint32_t offset,size_t length){
 }
 void flash_range_program(uint32_t offset,const uint8_t *data,size_t length){
  assert(offset%FLASH_PAGE_SIZE==0 && length%FLASH_PAGE_SIZE==0);
- for(size_t i=0;i<length;i++){maybe_cut();test_flash[offset+i]&=data[i];}
+ for(size_t i=0;i<length;i++){
+  maybe_cut();
+  if(!(drop_extension && offset%FLASH_SECTOR_SIZE==2*FLASH_PAGE_SIZE))
+   test_flash[offset+i]&=data[i];
+ }
  if(bad_extension && offset%FLASH_SECTOR_SIZE==2*FLASH_PAGE_SIZE)
   test_flash[offset]&=0xfe;
 }
@@ -64,13 +70,15 @@ static void boot(void){
  assert(guard_runtime_init(&vm));calibration_runtime_init(&vm);
 }
 static void fixture(void){
- cut_at=-1;bad_extension=false;flash_step=0;erase_calls=0;
+ cut_at=-1;bad_extension=false;drop_extension=false;flash_step=0;erase_calls=0;
+ mock_keyboard_busy=false;mock_mouse_busy=false;mock_mouse_releasing=false;
  memset(test_flash,0xff,PICO_FLASH_SIZE_BYTES);make_descriptor();memset(&vm,0,sizeof(vm));
  memset(vm.header.program_sha256,0x42,32);
  calibration_store_init(&vm);
  uint32_t x[9],y[9],n[9];
  for(unsigned i=0;i<9;i++){x[i]=100u+400u*i;y[i]=200u+400u*i;n[i]=20u;}
- assert(calibration_store_independent_sync(0x1ffu,0x1ffu,x,n,y,n));
+ assert(calibration_store_independent_sync(fixture_calibration_mask,
+        fixture_calibration_mask,x,n,y,n));
  boot();assert(center(false)==100u && center(true)==200u);
  live_pair_available=true;photocell_live_available=false;
  live_pair=(LightSensorSnapshot){.primary_valid=true,.secondary_present=true,

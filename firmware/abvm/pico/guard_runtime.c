@@ -1,4 +1,8 @@
 #include "guard_runtime.h"
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+#include "calibration_store.h"
+#include "calibration_runtime.h"
+#endif
 
 #include <string.h>
 #include "light_sensor.h"
@@ -134,6 +138,10 @@ typedef struct GuardState {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     uint16_t lab_recal_required;
     bool lab_anchor_stop_pending;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    bool lab_recal_write_attempted;
+    uint32_t lab_recal_last_write_at;
+#endif
 #endif
 } GuardState;
 
@@ -1349,12 +1357,24 @@ static bool alpha_lab_snapshot_matches(const LightSensorSnapshot *snapshot) {
     if(!snapshot || !snapshot->secondary_present ||
        snapshot->primary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS ||
        snapshot->secondary_age_ms>GUARD_ALPHA_INTERLOCK_MAX_AGE_MS)return false;
-    uint8_t matches=0u;
-    uint32_t mean=(uint32_t)(((uint64_t)snapshot->primary_lux_tenths+
-                              snapshot->secondary_lux_tenths+1u)/2u);
-    GuardProfile *scene=unique_match(mean,snapshot->primary_lux_tenths,
-                                     snapshot->secondary_lux_tenths,true,&matches);
-    return scene && matches==1u;
+    uint8_t primary=alpha_unique(independent_axis_mask(
+        false,snapshot->primary_lux_tenths));
+    uint8_t secondary=alpha_unique(independent_axis_mask(
+        true,snapshot->secondary_lux_tenths));
+    if(!primary||primary!=secondary)return false;
+    GuardProfile *profile=profile_by_id(primary);
+    if(!profile||!profile->independent_primary.calibrated||
+       !profile->independent_secondary.calibrated)return false;
+    uint32_t d1=snapshot->primary_lux_tenths>
+        profile->independent_primary.center?
+        snapshot->primary_lux_tenths-profile->independent_primary.center:
+        profile->independent_primary.center-snapshot->primary_lux_tenths;
+    uint32_t d2=snapshot->secondary_lux_tenths>
+        profile->independent_secondary.center?
+        snapshot->secondary_lux_tenths-profile->independent_secondary.center:
+        profile->independent_secondary.center-snapshot->secondary_lux_tenths;
+    return d1<=profile->independent_primary.tolerance&&
+           d2<=profile->independent_secondary.tolerance;
 }
 bool guard_runtime_alpha_lab_scene_ready(uint32_t now) {
     LightSensorSnapshot snapshot;
@@ -1365,6 +1385,10 @@ bool guard_runtime_alpha_lab_scene_ready(uint32_t now) {
 bool guard_runtime_start(uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     if(guard.lab_recal_required||guard.lab_anchor_stop_pending)return false;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    if(alpha_anchor_recal_mask()||alpha_anchor_recovery_mask()||
+       calibration_runtime_alpha_recovery_persistence_pending())return false;
+#endif
 #endif
     if (!guard.available) return false;
     if(guard.dual_sensor) {
@@ -1451,6 +1475,28 @@ bool guard_runtime_resume(void) {
     }
     return true;
 }
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+static bool alpha_recovery_pair_candidate(const LightSensorSnapshot *snapshot,
+                                           uint8_t primary,uint8_t secondary) {
+    if(!snapshot||!guard.running||guard.paused||
+       guard.active<1u||guard.active>GUARD_PROFILE_COUNT)return false;
+    GuardProfile *profile=profile_by_id(guard.active);
+    if(!profile||!profile->independent_primary.calibrated||
+       !profile->independent_secondary.calibrated)return false;
+    uint32_t c1=profile->independent_primary.center;
+    uint32_t c2=profile->independent_secondary.center;
+    uint32_t t1=profile->independent_primary.tolerance;
+    uint32_t t2=profile->independent_secondary.tolerance;
+    uint32_t d1=snapshot->primary_lux_tenths>c1?
+        snapshot->primary_lux_tenths-c1:c1-snapshot->primary_lux_tenths;
+    uint32_t d2=snapshot->secondary_lux_tenths>c2?
+        snapshot->secondary_lux_tenths-c2:c2-snapshot->secondary_lux_tenths;
+    return ((primary==0u||primary==guard.active)&&
+            secondary==guard.active&&d1>t1&&d2<=t2)||
+           ((secondary==0u||secondary==guard.active)&&
+            primary==guard.active&&d2>t2&&d1<=t1);
+}
+#endif
 /* Run before pending routes, including during DC/Targeted/Whisper, which
  * normally suppress scene classification. Bad evidence must not launch a new
  * route. A fresh pair is required at the end of the debounce window. */
@@ -1470,10 +1516,43 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     uint8_t a=alpha_unique(independent_axis_mask(false,snapshot.primary_lux_tenths));
     uint8_t b=alpha_unique(independent_axis_mask(true,snapshot.secondary_lux_tenths));
     uint8_t kind=(!a&&!b)?1u:((a&&b&&a!=b)?2u:0u);
-    if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready())
-        kind=guard_runtime_alpha_joint_probe(snapshot.primary_lux_tenths,
-                                             snapshot.secondary_lux_tenths)?0u:3u;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    bool recoverable=alpha_recovery_pair_candidate(&snapshot,a,b);
+#else
+    bool recoverable=false;
+#endif
+    if(ABVM_ALPHA_JOINT_EXPERIMENT) {
+        if(guard_runtime_alpha_independent_ready()) {
+            uint8_t joint=guard_runtime_alpha_joint_probe(
+                snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths);
+            kind=joint?0u:(recoverable?4u:3u);
+        } else
+            /* Match the partial-calibration classifier: both axes must
+             * independently and uniquely agree, except during the bounded
+             * host-only recovery window for the current profile. */
+            kind=(a&&b&&a==b)?0u:(recoverable?4u:3u);
+    }
     if(!kind) { guard.alpha_uncertain_timing=false; return false; }
+    if(kind==4u) {
+        if(!guard.alpha_uncertain_timing||guard.alpha_uncertain_kind!=kind) {
+            guard.alpha_uncertain_timing=true;
+            guard.alpha_uncertain_kind=kind;
+            guard.alpha_uncertain_since=now;
+            return true;
+        }
+        if(!reached(now,guard.alpha_uncertain_since+5000u))return true;
+        guard.last_pair_valid=true;
+        guard.last_lux1_tenths=snapshot.primary_lux_tenths;
+        guard.last_lux2_tenths=snapshot.secondary_lux_tenths;
+        guard.last_difference_tenths=(int32_t)(
+            (int64_t)snapshot.secondary_lux_tenths-
+            (int64_t)snapshot.primary_lux_tenths);
+        guard.running=false;
+        abvm_stop(vm,now);
+        emit(GUARD_EVENT_SENSOR_INTERLOCK,guard.active,0u,0u,0u,
+             "recovery-window-expired");
+        return true;
+    }
     if(!guard.alpha_uncertain_timing||guard.alpha_uncertain_kind!=kind) {
         guard.alpha_uncertain_timing=true;
         guard.alpha_uncertain_kind=kind;
@@ -1495,6 +1574,23 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     return true;
 }
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+/* Retry only after stopping; a failed write must not release the RAM latch.
+ * This cannot persist anything if power disappears before a successful write. */
+static void lab_anchor_persist_service(uint32_t now) {
+    uint16_t missing=(uint16_t)(guard.lab_recal_required & ~alpha_anchor_recal_mask());
+    if(!missing)return;
+    if(guard.lab_recal_write_attempted &&
+       !reached(now,guard.lab_recal_last_write_at+5000u))return;
+    guard.lab_recal_write_attempted=true;
+    guard.lab_recal_last_write_at=now;
+    for(uint8_t id=1u;id<=GUARD_PROFILE_COUNT;++id)
+        if(missing&(1u<<(id-1u))) {
+            (void)alpha_anchor_recal_require(id);
+            return;
+        }
+}
+#endif
 static bool lab_anchor_fault_service(AbvmVm *vm,uint32_t now) {
     if(!vm||!guard.lab_anchor_stop_pending)return false;
     guard.lab_anchor_stop_pending=false;
@@ -1506,7 +1602,15 @@ static bool lab_anchor_fault_service(AbvmVm *vm,uint32_t now) {
 #endif
 void guard_runtime_service(AbvmVm *vm, uint32_t now) {
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
-    if(lab_anchor_fault_service(vm,now))return;
+    if(lab_anchor_fault_service(vm,now)) {
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+        lab_anchor_persist_service(now);
+#endif
+        return;
+    }
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    lab_anchor_persist_service(now);
+#endif
 #endif
     if (!vm || vm->status == ABVM_STATUS_PAUSED) return;
     /* Cycle-owned routes can run while the normal Guard state is stopped.

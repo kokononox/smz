@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "arm_uart_mouse.h"
+#include "hid_keyboard.h"
 #include "calibration_store.h"
 #include "guard_runtime.h"
 #include "light_sensor.h"
@@ -105,6 +106,15 @@ static uint16_t alpha_primary_recovery_latch;
 static uint16_t alpha_secondary_recovery_latch;
 static AlphaRecovery alpha_primary_recovery;
 static AlphaRecovery alpha_secondary_recovery;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+/* Host-only experiment: hold the accepted candidate in RAM until Guard has
+ * stopped. The device build remains blocked until real flash-safe integration
+ * and hardware tests exist. */
+static bool alpha_recovery_store_pending;
+static uint8_t alpha_recovery_store_profile;
+static bool alpha_recovery_store_secondary;
+static uint32_t alpha_recovery_store_center;
+#endif
 static bool alpha_last_pair_valid;
 static uint32_t alpha_last_primary_at;
 static uint32_t alpha_last_secondary_at;
@@ -112,8 +122,15 @@ static uint16_t alpha_pending_primary_mask;
 static uint16_t alpha_pending_secondary_mask;
 static bool alpha_persist_attempted;
 static uint32_t alpha_last_persist_at;
+static const AbvmVm *runtime_vm;
 static void emit(const char *format,...);
 static uint8_t light_stage(void);
+
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+bool calibration_runtime_alpha_recovery_persistence_pending(void) {
+    return alpha_recovery_store_pending;
+}
+#endif
 
 static void reset_drift_capture(void) {
     memset(&drift, 0, sizeof(drift));
@@ -535,19 +552,33 @@ static bool set_alpha_sensor_center(uint8_t profile,bool secondary,
         centers1[index]=center;
     }
     if(!guard_runtime_validate_independent_calibrations_mask(
-            mask1,centers1,tolerances1,mask2,centers2,tolerances2)||
-       !guard_runtime_set_independent_calibrations_mask(
             mask1,centers1,tolerances1,mask2,centers2,tolerances2))
         return false;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    if(alpha_recovery_store_pending&&
+       (alpha_recovery_store_profile!=profile||
+        alpha_recovery_store_secondary!=secondary))return false;
+    if(!guard_runtime_set_independent_calibrations_mask(
+            mask1,centers1,tolerances1,mask2,centers2,tolerances2))return false;
+    alpha_recovery_store_pending=true;
+    alpha_recovery_store_profile=profile;
+    alpha_recovery_store_secondary=secondary;
+    alpha_recovery_store_center=center;
+#else
+    if(!guard_runtime_set_independent_calibrations_mask(
+            mask1,centers1,tolerances1,mask2,centers2,tolerances2))return false;
     if(secondary)alpha_pending_secondary_mask|=bit;
     else alpha_pending_primary_mask|=bit;
+#endif
     return true;
 }
 
-static void collect_alpha_axis_recovery(uint32_t now) {
+static void collect_alpha_axis_recovery_inner(uint32_t now) {
     if(!guard_runtime_running()||guard_runtime_paused()||
+#if !ABVM_ALPHA_JOINT_RECOVERY_LAB
        guard_runtime_independent_calibration_mask(false)!=0x01ffu||
        guard_runtime_independent_calibration_mask(true)!=0x01ffu||
+#endif
        !guard_runtime_dual_sensor_enabled()||cal.mode!=CAL_MODE_NONE||
        light_sensor_calibration_active()) {
         alpha_recovery_reset(&alpha_primary_recovery);
@@ -564,6 +595,16 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         alpha_last_pair_valid=false;
         return;
     }
+#if ABVM_ALPHA_JOINT_RECOVERY_LAB
+    uint16_t active_bit=(uint16_t)(1u<<(profile-1u));
+    if(!(guard_runtime_independent_calibration_mask(false)&active_bit)||
+       !(guard_runtime_independent_calibration_mask(true)&active_bit)) {
+        alpha_recovery_reset(&alpha_primary_recovery);
+        alpha_recovery_reset(&alpha_secondary_recovery);
+        alpha_last_pair_valid=false;
+        return;
+    }
+#endif
     if(alpha_primary_recovery.active&&
        alpha_primary_recovery.profile!=profile)
         alpha_recovery_reset(&alpha_primary_recovery);
@@ -628,17 +669,15 @@ static void collect_alpha_axis_recovery(uint32_t now) {
 
     uint32_t sample_at=primary_at>secondary_at?primary_at:secondary_at;
 #if ABVM_ALPHA_JOINT_RECOVERY_LAB
-    /* HOST-ONLY experiment: keep the existing 1 s interlock unchanged.
-     * Recovery is considered only while the joint classifier still confirms
-     * the active scene. An unchanged, uniquely identifying axis is the anchor.
+    /* HOST-ONLY experiment: the unaffected axis must uniquely identify the
+     * active profile; neither axis may uniquely point at a different profile.
      * This remains an optical assumption, not proof of scene identity. */
     uint32_t c1=0u,c2=0u,t1=0u,t2=0u,new_center=0u;
     bool valid1=false,valid2=false;
-    if(guard_runtime_alpha_joint_probe(light.primary_lux_tenths,
-                                     light.secondary_lux_tenths)!=profile ||
-       !guard_runtime_get_profile_independent_calibration(profile,false,&c1,&t1,&valid1) ||
+    if(!guard_runtime_get_profile_independent_calibration(profile,false,&c1,&t1,&valid1) ||
        !guard_runtime_get_profile_independent_calibration(profile,true,&c2,&t2,&valid2) ||
-       !valid1||!valid2) {
+       !valid1||!valid2||(primary&&primary!=profile)||
+       (secondary&&secondary!=profile)) {
         alpha_recovery_reset(&alpha_primary_recovery);
         alpha_recovery_reset(&alpha_secondary_recovery);
         return;
@@ -653,12 +692,13 @@ static void collect_alpha_axis_recovery(uint32_t now) {
        (!primary||primary==profile) && !(alpha_primary_recovery_latch&profile_bit)) {
         uint32_t spread=t1>UINT32_MAX/ALPHA_RECOVERY_SPREAD_MULTIPLIER?
             UINT32_MAX:t1*ALPHA_RECOVERY_SPREAD_MULTIPLIER;
-        /* The helper's old damaged-mask check is deliberately replaced by the
-         * joint and conflict checks above; its timing/spread checks remain. */
         if(alpha_recovery_sample(&alpha_primary_recovery,sample_at,profile,
               secondary_mask,0u,light.primary_lux_tenths,true,spread,&new_center)) {
             if(set_alpha_sensor_center(profile,false,new_center))
                 alpha_primary_recovery_latch|=profile_bit;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+            else guard_runtime_lab_anchor_rejected(profile);
+#endif
         }
         alpha_recovery_reset(&alpha_secondary_recovery);
     } else if(d2>t2 && d1<=t1 && primary==profile &&
@@ -669,6 +709,9 @@ static void collect_alpha_axis_recovery(uint32_t now) {
               primary_mask,0u,light.secondary_lux_tenths,true,spread,&new_center)) {
             if(set_alpha_sensor_center(profile,true,new_center))
                 alpha_secondary_recovery_latch|=profile_bit;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+            else guard_runtime_lab_anchor_rejected(profile);
+#endif
         }
         alpha_recovery_reset(&alpha_primary_recovery);
     } else {
@@ -689,11 +732,17 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         uint32_t spread=tolerance>UINT32_MAX/
             ALPHA_RECOVERY_SPREAD_MULTIPLIER?UINT32_MAX:
             tolerance*ALPHA_RECOVERY_SPREAD_MULTIPLIER;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+        if(!lab_recovery_arm(profile,false))return;
+#endif
         if(alpha_recovery_sample(&alpha_primary_recovery,sample_at,profile,
                 secondary_mask,primary_mask,light.primary_lux_tenths,true,
                 spread,&new_center)) {
             if(set_alpha_sensor_center(profile,false,new_center))
                 alpha_primary_recovery_latch|=profile_bit;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+            else lab_recovery_fail(profile);
+#endif
         }
         alpha_recovery_reset(&alpha_secondary_recovery);
     } else if(secondary==0u&&primary==profile&&
@@ -706,11 +755,17 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         uint32_t spread=tolerance>UINT32_MAX/
             ALPHA_RECOVERY_SPREAD_MULTIPLIER?UINT32_MAX:
             tolerance*ALPHA_RECOVERY_SPREAD_MULTIPLIER;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+        if(!lab_recovery_arm(profile,true))return;
+#endif
         if(alpha_recovery_sample(&alpha_secondary_recovery,sample_at,profile,
                 primary_mask,secondary_mask,light.secondary_lux_tenths,true,
                 spread,&new_center)) {
             if(set_alpha_sensor_center(profile,true,new_center))
                 alpha_secondary_recovery_latch|=profile_bit;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+            else lab_recovery_fail(profile);
+#endif
         }
         alpha_recovery_reset(&alpha_primary_recovery);
     } else {
@@ -718,6 +773,10 @@ static void collect_alpha_axis_recovery(uint32_t now) {
         alpha_recovery_reset(&alpha_secondary_recovery);
     }
 #endif
+}
+
+static void collect_alpha_axis_recovery(uint32_t now) {
+    collect_alpha_axis_recovery_inner(now);
 }
 
 static void capture_adaptive_window(AdaptiveCapture *capture,bool eligible,
@@ -940,11 +999,35 @@ static void persist_pending_drift(uint32_t now) {
 
 static void persist_pending_alpha_centers(uint32_t now) {
     if(!ABVM_ALPHA_MODE||
-       !(alpha_pending_primary_mask|alpha_pending_secondary_mask)||
+       (!(alpha_pending_primary_mask|alpha_pending_secondary_mask)
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+        && !alpha_recovery_store_pending
+#endif
+       )||
        guard_runtime_running()||
        (alpha_persist_attempted&&
         (uint32_t)(now-alpha_last_persist_at)<DRIFT_PERSIST_RETRY_MS))
         return;
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    /* In production this must be moved behind a real device-level quiescence
+     * barrier. The lab waits for the VM and output drivers to be idle. */
+    if(!runtime_vm||
+       runtime_vm->status==ABVM_STATUS_RUNNING||
+       runtime_vm->status==ABVM_STATUS_PAUSED||
+       hid_keyboard_busy()||arm_uart_mouse_busy()||
+       arm_uart_mouse_releasing())return;
+    if(alpha_recovery_store_pending) {
+        alpha_persist_attempted=true;
+        alpha_last_persist_at=now;
+        if(alpha_anchor_recovery_save(alpha_recovery_store_profile,
+                alpha_recovery_store_secondary,alpha_recovery_store_center)) {
+            alpha_recovery_store_pending=false;
+            alpha_persist_attempted=false;
+        }
+        return;
+    }
+#endif
+    if(!(alpha_pending_primary_mask|alpha_pending_secondary_mask))return;
     uint16_t mask1,mask2;
     uint32_t centers1[LIGHT_PROFILE_COUNT],tolerances1[LIGHT_PROFILE_COUNT];
     uint32_t centers2[LIGHT_PROFILE_COUNT],tolerances2[LIGHT_PROFILE_COUNT];
@@ -1036,6 +1119,13 @@ static bool save_alpha_independent_light(const LightCalibrationResult *result) {
              guard_runtime_profile_name(cal.profile));
         return false;
     }
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    if(alpha_recovery_store_pending&&
+       alpha_recovery_store_profile==cal.profile) {
+        alpha_recovery_store_pending=false;
+        alpha_persist_attempted=false;
+    }
+#endif
 #if defined(ABVM_ALPHA_RECAL_INTERLOCK_LAB) && ABVM_ALPHA_RECAL_INTERLOCK_LAB
     guard_runtime_lab_anchor_recalibrated(cal.profile);
 #endif
@@ -1206,10 +1296,16 @@ static void apply_saved_light(void){
         (void)guard_runtime_set_profile_range((uint8_t)(i+1u),fitted_low[i],fitted_high[i]);
 }
 void calibration_runtime_init(const AbvmVm *vm){
+#if defined(ABVM_ALPHA_PERSISTENT_RECAL_LAB) && ABVM_ALPHA_PERSISTENT_RECAL_LAB
+    alpha_recovery_store_pending=false;
+    alpha_recovery_store_profile=0u;
+    alpha_recovery_store_secondary=false;
+    alpha_recovery_store_center=0u;
+#endif
 #if defined(ABVM_ALPHA_ANCHOR_POLICY_LAB) && ABVM_ALPHA_ANCHOR_POLICY_LAB
     memset(lab_original,0,sizeof(lab_original));memset(lab_mask,0,sizeof(lab_mask));
 #endif
-memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;alpha_primary_recovery_latch=0u;alpha_secondary_recovery_latch=0u;alpha_pending_primary_mask=0u;alpha_pending_secondary_mask=0u;alpha_persist_attempted=false;alpha_last_persist_at=0u;alpha_last_pair_valid=false;alpha_last_primary_at=0u;alpha_last_secondary_at=0u;alpha_recovery_reset(&alpha_primary_recovery);alpha_recovery_reset(&alpha_secondary_recovery);calibration_store_init(vm);apply_saved_light();}
+runtime_vm=vm;memset(&cal,0,sizeof(cal));reset_drift_capture();reset_adaptive_capture(&photocell_learning);reset_adaptive_capture(&primary_learning);reset_adaptive_capture(&secondary_learning);drift_pending_mask=0u;drift_persist_attempted=false;photocell_pending_mask=0u;photocell_persist_attempted=false;alpha_primary_recovery_latch=0u;alpha_secondary_recovery_latch=0u;alpha_pending_primary_mask=0u;alpha_pending_secondary_mask=0u;alpha_persist_attempted=false;alpha_last_persist_at=0u;alpha_last_pair_valid=false;alpha_last_primary_at=0u;alpha_last_secondary_at=0u;alpha_recovery_reset(&alpha_primary_recovery);alpha_recovery_reset(&alpha_secondary_recovery);calibration_store_init(vm);apply_saved_light();}
 bool calibration_runtime_active(void){return cal.mode!=CAL_MODE_NONE;}
 CalibrationMode calibration_runtime_mode(void){return cal.mode;}
 static uint8_t light_stage(void){return (uint8_t)(cal.light_slot+1u);}

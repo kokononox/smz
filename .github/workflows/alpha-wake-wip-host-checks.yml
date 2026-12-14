@@ -1,0 +1,15 @@
+name: Alpha wake WIP host checks only
+on:
+  push:
+    branches: [wip/alpha-calibration-wake-20261214]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Alpha host tests (not a firmware build)
+        run: python3 -m unittest discover -s firmware/abvm/tests -p 'test_alpha*.py' -v
