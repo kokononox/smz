@@ -86,10 +86,30 @@ int main(void) {
  uint32_t x[9]={250u,260u,600u,2000u,3000u,4000u,5000u,6000u,7000u};
  uint32_t y[9]={500u,100u,510u,2000u,3000u,4000u,5000u,6000u,7000u};
  uint32_t n[9]={20u,20u,20u,20u,20u,20u,20u,20u,20u};
- /* Partial calibration continues to require independent agreement. */
+ /* Partial calibration: compare complete pairs, not each axis separately. */
  assert(guard_runtime_set_independent_calibrations_mask(7u,x,n,7u,y,n));
  assert(!guard_runtime_alpha_independent_ready());
+ assert(guard_runtime_profile_matches_pair(1u,270u,500u));
+ assert(!guard_runtime_profile_matches_pair(2u,270u,500u));
+ /* The raw diagnostic still refuses incomplete calibration. This lab cannot
+    rule out an uncaptured physical scene with identical readings. */
+ assert(!guard_runtime_alpha_joint_probe(270u,500u));
+ /* A missing axis on any captured row must not authorize any pair. */
+ assert(guard_runtime_init(&vm));
+ assert(guard_runtime_set_independent_calibrations_mask(7u,x,n,3u,y,n));
  assert(!guard_runtime_profile_matches_pair(1u,270u,500u));
+ assert(guard_runtime_init(&vm));
+ assert(guard_runtime_set_independent_calibrations_mask(7u,x,n,7u,y,n));
+ pair_snapshot.primary_lux_tenths=270u;
+ pair_snapshot.secondary_lux_tenths=500u;
+ assert(guard_runtime_start(0u)); vm.status=ABVM_STATUS_RUNNING; vm.route_id=5u;
+ guard_runtime_observe_pair(&vm,270u,500u,0u);
+ guard_runtime_observe_pair(&vm,270u,500u,1u);
+ assert(guard_runtime_active_profile()==1u);
+ guard_runtime_service(&vm,1u); guard_runtime_service(&vm,1001u);
+ assert(vm.status==ABVM_STATUS_RUNNING&&guard_runtime_running());
+ guard_runtime_stop();vm.status=ABVM_STATUS_STOPPED;
+ GuardRuntimeEvent ignored; while(guard_runtime_take_event(&ignored)){}
  /* Partial calibration must never let a one-axis-only match bypass the
     uncertainty interlock while the classifier itself rejects the pair. */
  pair_snapshot.primary_lux_tenths=250u;
@@ -136,7 +156,11 @@ int main(void) {
  /* A genuinely ambiguous pair must not retain previous scene: stop after
     1-second debounce, only on fresh input. */
  x[0]=100u;y[0]=200u;x[1]=100u;y[1]=150u;
+ /* Reinitialize because the mask setter merges rather than clears rows. */
+ assert(guard_runtime_init(&vm));
  assert(guard_runtime_set_independent_calibrations_mask(3u,x,n,3u,y,n));
+ assert(!guard_runtime_alpha_independent_ready());
+ assert(guard_runtime_start(1000u));vm.status=ABVM_STATUS_RUNNING;vm.route_id=5u;
  assert(guard_runtime_profile_matches_pair(1u,100u,200u));
  assert(guard_runtime_profile_matches_pair(2u,100u,150u));
  assert(!guard_runtime_profile_matches_pair(1u,100u,175u));

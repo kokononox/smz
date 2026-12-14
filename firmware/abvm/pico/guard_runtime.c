@@ -224,6 +224,24 @@ uint8_t guard_runtime_alpha_joint_probe(uint32_t first,uint32_t second) {
     }
     return alpha_joint_probe(profiles,first,second);
 }
+/* Host-only joint experiment: compare only fully captured pairs. A partial
+ * dataset cannot exclude an uncaptured physical scene; never use this to
+ * authorize device output. Unequal masks are not comparable. */
+static uint8_t alpha_joint_known_pairs_lab(uint32_t first,uint32_t second) {
+    if(!ABVM_ALPHA_MODE || !guard.dual_sensor) return 0u;
+    uint16_t a=guard_runtime_independent_calibration_mask(false);
+    uint16_t b=guard_runtime_independent_calibration_mask(true);
+    if(!a || a!=b) return 0u;
+    AlphaJointProbeProfile profiles[ALPHA_JOINT_COUNT]={{0}};
+    for(uint8_t id=1u;id<=ALPHA_JOINT_COUNT;++id) {
+        GuardProfile *p=profile_by_id(id);
+        if(!p)return 0u;
+        AlphaAxisProfile *x=&p->independent_primary,*y=&p->independent_secondary;
+        profiles[id-1u]=(AlphaJointProbeProfile){x->center,y->center,
+            x->tolerance,y->tolerance,x->calibrated&&y->calibrated};
+    }
+    return alpha_joint_probe(profiles,first,second);
+}
 static bool alpha_axis_inside(const AlphaAxisProfile *axis,uint32_t lux,
                               uint32_t hysteresis) {
     if(!axis||!axis->calibrated)return false;
@@ -237,8 +255,8 @@ static bool inside_alpha_dual(const GuardProfile *profile,
     if(!profile)return false;
     /* Lab only. No old widened one-axis fallback in joint mode: an
      * uncertain pair must not preserve a previously active scene. */
-    if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready())
-        return guard_runtime_alpha_joint_probe(lux1_tenths,lux2_tenths)==profile->id;
+    if(ABVM_ALPHA_JOINT_EXPERIMENT)
+        return alpha_joint_known_pairs_lab(lux1_tenths,lux2_tenths)==profile->id;
     uint16_t primary=independent_axis_mask(false,lux1_tenths);
     uint16_t secondary=independent_axis_mask(true,lux2_tenths);
     /* Partial datasets have unknown scenes. Require both independent axes to
@@ -327,8 +345,8 @@ static GuardProfile *unique_match(uint32_t lux, uint32_t lux1_tenths,
                                   uint32_t lux2_tenths, bool dual,
                                   uint8_t *matches_out) {
     if (dual && ABVM_ALPHA_MODE) {
-        if(ABVM_ALPHA_JOINT_EXPERIMENT && guard_runtime_alpha_independent_ready()) {
-            uint8_t id=guard_runtime_alpha_joint_probe(lux1_tenths,lux2_tenths);
+        if(ABVM_ALPHA_JOINT_EXPERIMENT) {
+            uint8_t id=alpha_joint_known_pairs_lab(lux1_tenths,lux2_tenths);
             /* Zero means unknown OR ambiguous; either is fail-closed. */
             if(matches_out)*matches_out=id?1u:2u;
             return id?profile_by_id(id):NULL;
@@ -1522,15 +1540,9 @@ static bool alpha_sensor_interlock(AbvmVm *vm,uint32_t now) {
     bool recoverable=false;
 #endif
     if(ABVM_ALPHA_JOINT_EXPERIMENT) {
-        if(guard_runtime_alpha_independent_ready()) {
-            uint8_t joint=guard_runtime_alpha_joint_probe(
-                snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths);
-            kind=joint?0u:(recoverable?4u:3u);
-        } else
-            /* Match the partial-calibration classifier: both axes must
-             * independently and uniquely agree, except during the bounded
-             * host-only recovery window for the current profile. */
-            kind=(a&&b&&a==b)?0u:(recoverable?4u:3u);
+        uint8_t joint=alpha_joint_known_pairs_lab(
+            snapshot.primary_lux_tenths,snapshot.secondary_lux_tenths);
+        kind=joint?0u:(recoverable?4u:3u);
     }
     if(!kind) { guard.alpha_uncertain_timing=false; return false; }
     if(kind==4u) {

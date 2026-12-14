@@ -1,7 +1,7 @@
 name: Alpha wake WIP host checks only
 on:
   push:
-    branches: [wip/alpha-calibration-wake-20261214]
+    branches: [wip/alpha-calibration-wake-20261214, wip/alpha-partial-joint-20261214]
   workflow_dispatch:
 permissions:
   contents: read
