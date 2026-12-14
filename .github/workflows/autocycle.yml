@@ -155,6 +155,7 @@ jobs:
               -o /tmp/light-calibration-runtime-smoke
             /tmp/light-calibration-runtime-smoke
             cc -std=c11 -Wall -Wextra -Werror -DABVM_ALPHA_MODE=1 \
+              -DALPHA_RECALIBRATION_STORE_STUB=1 \
               -Ifirmware/abvm/include -Ifirmware/abvm/pico \
               firmware/abvm/pico/calibration_runtime.c \
               firmware/abvm/tests/alpha_calibration_runtime_smoke.c \
