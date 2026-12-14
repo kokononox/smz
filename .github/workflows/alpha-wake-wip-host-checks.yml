@@ -12,4 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Alpha host tests (not a firmware build)
-        run: python3 -m unittest discover -s firmware/abvm/tests -p 'test_alpha*.py' -v
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s firmware/abvm/tests -p 'test_alpha*.py' -v 2>&1 | tee alpha-host-tests.log
+      - name: Publish failure details to check annotations
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          lines=Path('alpha-host-tests.log').read_text(errors='replace').splitlines()
+          selected=set()
+          for i,line in enumerate(lines):
+              if any(x in line for x in ('FAIL:', 'ERROR:', 'Traceback (most recent', 'fatal error:', 'AssertionError:', 'ModuleNotFoundError:', 'ImportError:', 'FAILED (')):
+                  selected.update(range(max(0,i-2), min(len(lines),i+9)))
+          for i in sorted(selected)[:100]:
+              msg=lines[i].replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+              print('::error title=Host test detail::'+msg)
+          PYCODE
