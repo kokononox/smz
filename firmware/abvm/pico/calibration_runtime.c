@@ -597,8 +597,11 @@ static void collect_alpha_axis_recovery_inner(uint32_t now) {
     }
 #if ABVM_ALPHA_JOINT_RECOVERY_LAB
     uint16_t active_bit=(uint16_t)(1u<<(profile-1u));
-    if(!(guard_runtime_independent_calibration_mask(false)&active_bit)||
-       !(guard_runtime_independent_calibration_mask(true)&active_bit)) {
+    uint16_t primary_cal=guard_runtime_independent_calibration_mask(false);
+    uint16_t secondary_cal=guard_runtime_independent_calibration_mask(true);
+    /* Match the joint Guard: incomplete rows cannot support a decision. */
+    if(!primary_cal||primary_cal!=secondary_cal||
+       !(primary_cal&active_bit)) {
         alpha_recovery_reset(&alpha_primary_recovery);
         alpha_recovery_reset(&alpha_secondary_recovery);
         alpha_last_pair_valid=false;

@@ -498,11 +498,39 @@ static void test_cut_during_unmarked_recovery_save(void) {
  free(image);
  puts("modeled save cuts reload old or new center without a persistent recovery marker");
 }
+/* Unequal axis masks cannot support a joint decision. Neither the five-second
+ * recovery window nor a center update may bypass that uncertainty. */
+static void test_recovery_rejects_unequal_masks(void) {
+ for(unsigned secondary=0;secondary<2;secondary++) {
+  fixture_calibration_mask=1u;fixture();fixture_calibration_mask=0x1ffu;
+  manual(false);boot();start();
+  uint32_t x[9]={100u,500u},y[9]={200u,600u},n[9]={20u,20u};
+  assert(guard_runtime_set_independent_calibrations_mask(
+      secondary?0u:2u,x,n,secondary?2u:0u,y,n));
+  assert(guard_runtime_independent_calibration_mask(false)!=
+         guard_runtime_independent_calibration_mask(true));
+  if(secondary) live_pair.secondary_lux_tenths=245u;
+  else live_pair.primary_lux_tenths=145u;
+  /* Isolate the collector too: even if Guard is not serviced, five seconds
+   * of fresh samples must not authorize a center update or deferred save. */
+  for(uint32_t t=1000u;t<=6000u;t+=250u)
+   calibration_runtime_service(t);
+  assert(center(false)==100u&&center(true)==200u);
+  assert(!calibration_runtime_alpha_recovery_persistence_pending());
+  step(7000u);step(8000u);
+  assert(vm.status==ABVM_STATUS_STOPPED&&!guard_runtime_running());
+  GuardRuntimeEvent e;assert(guard_runtime_take_event(&e));
+  assert(e.type==GUARD_EVENT_SENSOR_INTERLOCK);
+  assert(!strcmp(e.reason,"joint-sensors-unclear"));
+ }
+ puts("unequal calibration masks stop and never recover either axis");
+}
 int main(void) {
  test_flash=malloc(PICO_FLASH_SIZE_BYTES);assert(test_flash);
  test_axis(false);test_axis(true);test_missing();test_reboot_gap();test_failed_fault_write_retry();
  test_erased_extension_write_rejected();test_cut_before_fault_commit_gap();test_fault_cut_zero_is_indistinguishable();test_runtime_fault_cut_before_first_write();test_prearm_storage_cut_probe();test_prearm_transfer_storage_cut_probe();test_unintegrated_transition_gap();test_prearmed_fault_runtime_probe();
  test_recovery_transaction();test_cut_during_recovery_commit();test_legacy_v3_migration();test_prior_layout_migration();
+ test_recovery_rejects_unequal_masks();
  test_connected_runtime_recovery();test_connected_interrupted_window();
  test_recovery_with_partial_calibration();test_connected_commit_write_failure();
  test_unmarked_bounded_save();test_cut_during_unmarked_recovery_save();

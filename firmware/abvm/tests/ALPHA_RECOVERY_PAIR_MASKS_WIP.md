@@ -1,0 +1,9 @@
+# Joint recovery and unequal calibration masks — host-only WIP
+
+Base: cf0d5b4d472146a781f3195a440e5e7c789cf4dc. This is not a firmware build and must not be flashed. Beta and the firmware build gate are unchanged. Dedicated power-loss guarding remains out of scope.
+
+The host-only joint classifier and start preflight reject empty or unequal primary/secondary calibrated-profile masks. Previously, the recovery window and sample collector could still act on a mismatched dataset. The Guard recovery candidate now refuses a grace window under the joint experiment when the masks differ. The host-only recovery collector independently rejects empty or unequal masks too. Equal, nonempty partial masks still permit recovery under existing conditions; this does not change the healthy-axis uniqueness rule, five-second sampling, or manual-anchor bounds.
+
+The real Guard, calibration runtime and store integration fixture (with mocked sensors, flash, VM and output) exercises an unequal mask on each side after start. It runs the collector alone for five seconds, confirming no center update or pending save, and then checks the Guard uncertainty stop. The unmodified code fails the stop assertion; restoring the old collector alone fails the center assertion. All 60 Alpha host tests pass locally. This is not a target build or a real board test.
+
+Open work: broader start/recovery/output path integration; consistency beyond mismatched masks; real sensor behavior, timing, USB/HID and actuator release; device build and hardware validation; Studio and 30-firmware packaging and identity-to-board confirmation. Matched partial masks do not rule out an uncalibrated physical scene that resembles a known pair. Neither five-second sampling nor the optical model proves scene identity. Do not remove build restrictions on the basis of this change.

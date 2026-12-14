@@ -1499,6 +1499,13 @@ static bool alpha_recovery_pair_candidate(const LightSensorSnapshot *snapshot,
                                            uint8_t primary,uint8_t secondary) {
     if(!snapshot||!guard.running||guard.paused||
        guard.active<1u||guard.active>GUARD_PROFILE_COUNT)return false;
+    /* The joint lab rejects asymmetric captured pairs; do not grant its
+     * recovery grace window when the same dataset cannot be compared. */
+    if(ABVM_ALPHA_JOINT_EXPERIMENT) {
+        uint16_t a=guard_runtime_independent_calibration_mask(false);
+        uint16_t b=guard_runtime_independent_calibration_mask(true);
+        if(!a||a!=b)return false;
+    }
     GuardProfile *profile=profile_by_id(guard.active);
     if(!profile||!profile->independent_primary.calibrated||
        !profile->independent_secondary.calibrated)return false;
