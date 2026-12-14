@@ -25,7 +25,7 @@ jobs:
           lines=Path('alpha-host-tests.log').read_text(errors='replace').splitlines()
           selected=set()
           for i,line in enumerate(lines):
-              if any(x in line for x in ('FAIL:', 'ERROR:', 'Traceback (most recent', 'fatal error:', 'AssertionError:', 'ModuleNotFoundError:', 'ImportError:', 'FAILED (')):
+              if any(x in line for x in ('FAIL:', 'ERROR:', 'Traceback (most recent', 'fatal error:', 'error:', 'AssertionError:', 'ModuleNotFoundError:', 'ImportError:', 'FAILED (')):
                   selected.update(range(max(0,i-2), min(len(lines),i+35)))
           message='\n'.join(lines[i] for i in sorted(selected)[:150])
           message=message.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
