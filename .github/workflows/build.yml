@@ -8,7 +8,7 @@ name: build-test-package
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/classroom-client-uf2-companion, feat/classroom-dual-profile-capture]
+    branches: [main, feat/classroom-client-uf2-companion, feat/classroom-dual-profile-capture, wip/alpha-deferred-partial-recovery-20261214]
     # doc-only pushes (project state, patch notes) do not need a build+test cycle
     paths-ignore:
       - 'project-state/**'
