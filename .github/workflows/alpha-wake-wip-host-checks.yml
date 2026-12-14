@@ -26,7 +26,7 @@ jobs:
           selected=set()
           for i,line in enumerate(lines):
               if any(x in line for x in ('FAIL:', 'ERROR:', 'Traceback (most recent', 'fatal error:', 'AssertionError:', 'ModuleNotFoundError:', 'ImportError:', 'FAILED (')):
-                  selected.update(range(max(0,i-2), min(len(lines),i+9)))
+                  selected.update(range(max(0,i-2), min(len(lines),i+35)))
           for i in sorted(selected)[:100]:
               msg=lines[i].replace('%','%25').replace('\r','%0D').replace('\n','%0A')
               print('::error title=Host test detail::'+msg)
