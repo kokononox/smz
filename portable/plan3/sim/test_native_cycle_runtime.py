@@ -66,9 +66,11 @@ assert "CYCLE_ACTION_EXPIRE" in cycle and "CYCLE_ACTION_START_STARTUP" in cycle
 assert "CYCLE_ACTION_START_FINISH" in cycle
 assert "cycle.down_seen=true" in cycle
 assert "CYCLE_DESKTOP_STABLE_MS 1000u" in cycle
-assert "CYCLE_DESKTOP_FALLBACK_MS 30000u" in cycle
+assert "CYCLE_DESKTOP_FALLBACK_MS" not in cycle
+assert "cycle.phase==CYCLE_WAIT_USB&&usb_stable&&desktop_stable" in cycle
 assert "desktop_ready" in cycle and "cycle.desktop_timing" in cycle
-assert "usb-timeout-fallback" in main
+assert "usb-timeout-fallback" not in main
+assert "cycle_runtime_restart_critical()" in main
 assert "finish-start" in main and "finish-complete" in main
 assert "EVT|CYCLE|deadline|action=after" in main
 assert "startup-complete|next=login-or-dc|desktop=skip" in main

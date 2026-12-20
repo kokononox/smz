@@ -7,6 +7,7 @@ on:
     paths:
       - 'ams-shell/**'
       - 'firmware/abvm/**'
+      - 'portable/plan3/sim/test_native_cycle_runtime.py'
       - 'tests/TestRunner.cs'
       - 'tests/test_bridge_reply_alias.py'
       - 'tests/LightTelemetryTests/**'
