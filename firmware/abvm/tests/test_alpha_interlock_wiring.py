@@ -23,18 +23,28 @@ class Wiring(unittest.TestCase):
   self.assertNotIn('power_button_press',wake)
   self.assertNotIn('start_control(',wake)
   self.assertIn('!sensor_interlock_latched&&wake_scheduler.enabled',M)
- def test_trip_releases_and_alarms(self):
+ def test_trip_is_soft_stop_and_manual_controls_remain_available(self):
   start=M.index('if(guard_event.type==GUARD_EVENT_SENSOR_INTERLOCK)')
   event=M[start:M.index('} else if(guard_event.type==GUARD_EVENT_WATCHDOG_TRIPPED)',start)]
-  for x in ('sensor_interlock_latched=true','release_all_actors(now)','cycle_runtime_manual_stop()','buzzer_sensor_alarm_start(now)'):
+  for x in ('sensor_interlock_latched=true','release_all_actors(now)','cycle_runtime_manual_stop()','buzzer_sensor_alarm_start(now)','control=available','recalibration=not-required'):
    self.assertIn(x,event)
-  self.assertIn('calibration_store_recal_required_mark(',event)
-  self.assertIn('if(sensor_alarm){begin(sensor_interlock_cycle',B)
- def test_persistent_profile_recalibration_gate_and_clear(self):
+  self.assertNotIn('calibration_store_recal_required_mark(',event)
   start=M.index('static void start_control(uint32_t now,bool manual) {')
   body=M[start:M.index('\nstatic void stop_control',start)]
-  self.assertIn('calibration_store_recal_required_mask()',body)
-  self.assertIn('start=recalibrate-position',body)
+  self.assertIn('if(sensor_interlock_latched&&!manual)',body)
+  self.assertIn('RECALIBRATION-ADVISORY|start=allowed',body)
+  self.assertNotIn('start=recalibrate-position',body)
+  stop=M[M.index('static void stop_control(uint32_t now) {'):M.index('static void toggle_pause',M.index('static void stop_control(uint32_t now) {'))]
+  self.assertIn('buzzer_sensor_alarm_stop()',stop)
+  self.assertIn('if(sensor_alarm){begin(sensor_interlock_cycle',B)
+ def test_restart_window_suspends_guard_until_startup_finishes(self):
+  start=M.index('static void service_light(uint32_t now) {')
+  end=M.index('static void ',start+20)
+  body=M[start:end]
+  self.assertIn('light_sensor_service(&vm, now)',body)
+  self.assertIn('!cycle_runtime_restart_critical()',body)
+  self.assertIn('guard_runtime_service(&vm, now)',body)
+ def test_persistent_profile_recalibration_is_advisory(self):
   C=(P/'calibration_runtime.c').read_text()
   save=C[C.index('static bool save_alpha_independent_light('):
          C.index('\nstatic void persist_pending_photocells',C.index('static bool save_alpha_independent_light('))]
@@ -57,3 +67,4 @@ class Wiring(unittest.TestCase):
   body=G[start:end+len('if (!guard.running || guard.paused)')]
   self.assertLess(body.index('alpha_sensor_interlock(vm,now)'),body.index('if (!guard.running || guard.paused)'))
 if __name__=='__main__':unittest.main()
+

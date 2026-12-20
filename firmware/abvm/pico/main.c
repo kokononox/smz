@@ -898,11 +898,12 @@ static void start_control(uint32_t now,bool manual) {
     if(sensor_interlock_latched&&!manual) {
         printf("ERR|GUARD|SENSOR-INTERLOCK|start=manual-required\n");return;
     }
-    if(ABVM_ALPHA_MODE&&calibration_store_recal_required_mask()) {
-        printf("ERR|GUARD|SENSOR-INTERLOCK|start=recalibrate-position|mask=%03X\n",
+    /* A sensor interlock is a stop/alarm, not a manual-control lockout.
+     * Keep old persisted recalibration flags advisory so a prior firmware
+     * version cannot strand the physical Start button after an unknown scene. */
+    if(ABVM_ALPHA_MODE&&calibration_store_recal_required_mask())
+        printf("WARN|GUARD|RECALIBRATION-ADVISORY|start=allowed|mask=%03X\n",
                (unsigned)calibration_store_recal_required_mask());
-        return;
-    }
     shift_identity_forget(&shift_identity);hid_keyboard_set_shift(0u);
     shift_checkpoint=false;shift_key_inflight=false;
     if(!calibration_store_shift_clear()){printf("ERR|SHIFT|nvm-reset\n");return;}
@@ -940,7 +941,7 @@ static void start_control(uint32_t now,bool manual) {
             printf("OK|GUARD|ON\n"); buzzer_play(BUZZER_CUE_START, now);
         }
         else printf("ERR|GUARD|START\n");
-    } else if (ABVM_ALPHA_MODE && sensor_interlock_latched) {
+    } else if (ABVM_ALPHA_MODE && sensor_interlock_latched && !manual) {
         printf("ERR|GUARD|SENSOR-INTERLOCK|guard=unavailable\n");
     } else if (abvm_start_route(&vm, GAME_ROUTE_ID, now)) {
         mirror_native_suspended=false;
@@ -956,6 +957,7 @@ static void stop_control(uint32_t now) {
     operator_stopped_since_boot=true;
 
     buzzer_watchdog_alarm_stop();
+    buzzer_sensor_alarm_stop();
     guard_runtime_stop(); abvm_stop(&vm, now); release_all_actors(now);
     pending_sound_whisper=false;
     ui_sound_watch_pending=false;ui_buzzer_reply_pending=false;
@@ -1762,7 +1764,12 @@ static void service_light(uint32_t now) {
         printf("%s\n",calibration_event);
         service_calibration_cue(calibration_event, now);
     }
-    if (!light_sensor_calibration_active()&&!calibration_runtime_active()) guard_runtime_service(&vm, now);
+    /* During the cycle's restart/USB-return/Startup window, keep raw light
+     * sampling alive for desktop-ready detection but suspend Guard classification
+     * and watchdog decisions until the Startup route has completed. */
+    if (!light_sensor_calibration_active()&&!calibration_runtime_active()&&
+        !cycle_runtime_restart_critical())
+        guard_runtime_service(&vm, now);
     GuardRuntimeEvent guard_event;
     if (guard_runtime_take_event(&guard_event)) {
         const char *profile = guard_runtime_profile_name(guard_event.profile_id);
@@ -1771,11 +1778,10 @@ static void service_light(uint32_t now) {
         uint32_t elapsed=guard_runtime_stage_elapsed(now);
         uint32_t watchdog=guard_runtime_watchdog_timeout_ms();
         if(guard_event.type==GUARD_EVENT_SENSOR_INTERLOCK) {
+            /* Soft-stop automation and alarm, but keep physical manual controls
+             * usable. Unknown light alone is not evidence that calibration must
+             * be rewritten, so do not persist a recalibration lock here. */
             sensor_interlock_latched=true;
-            bool recalibration_saved=true;
-            if(ABVM_ALPHA_MODE)
-                recalibration_saved=calibration_store_recal_required_mark(
-                    guard_event.profile_id);
             operator_stopped_since_boot=true;
             pending_sound_whisper=false;
             ui_light_trigger_pending=false;ui_sound_trigger_pending=false;
@@ -1784,8 +1790,8 @@ static void service_light(uint32_t now) {
             cycle_runtime_manual_stop();
             wake_phase=WAKE_PHASE_IDLE;wake_pulse_inflight=false;
             buzzer_sensor_alarm_start(now);
-            printf("ERR|GUARD|SENSOR-INTERLOCK|action=stopped|reason=%s|restart=manual|recalibration=%s|mask=%03X|lux1=%lu|lux2=%lu\n",
-                   guard_event.reason,recalibration_saved?"saved":"SAVE-FAILED",
+            printf("ERR|GUARD|SENSOR-INTERLOCK|action=stopped|reason=%s|restart=manual|control=available|recalibration=not-required|mask=%03X|lux1=%lu|lux2=%lu\n",
+                   guard_event.reason,
                    (unsigned)calibration_store_recal_required_mask(),
                    (unsigned long)guard_event.lux1_tenths,
                    (unsigned long)guard_event.lux2_tenths);
@@ -3630,3 +3636,4 @@ int main(void) {
         sleep_ms(1);
     }
 }
+

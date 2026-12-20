@@ -75,8 +75,14 @@ This is a WIP build only; no board has been tested.
 ## Sensor interlock continuation (experimental)
 
 - One second of sustained dual uncertainty or conflicting unique classifications
-  stops the VM, releases actors, blocks automatic starts and sounds a dedicated
-  repeating buzzer. One unique sensor and one unclear sensor does not trip it.
+  stops the VM, releases actors, inhibits automation and sounds a dedicated
+  repeating buzzer. It does not persist a recalibration lock: physical manual
+  Start/Stop remain available, and legacy recalibration flags are advisory.
+  One unique sensor and one unclear sensor does not trip it.
+- Guard classification and watchdog decisions are suspended during the cycle's
+  restart, USB-return and Startup phases. Raw light sampling stays active so the
+  existing paired desktop-ready check can complete; Guard resumes only after the
+  Startup route completes.
 - On every Alpha boot or reset, all automatic cycle/wake starts require a
   physical start button press. This conservative default removes the flash-write
   brownout race but also disables automatic power-cut recovery until manually
