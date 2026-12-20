@@ -15,14 +15,14 @@ namespace Ams.UI.Services;
 public static class NativeUf2Exporter
 {
     public sealed record ExportResult(long ProgramBytes, string ProgramSha256, string CompilerSummary,
-        string PatcherSummary);
+        string PatcherSummary, string FirmwareSha256, string FirmwareTemplateCode,
+        string FirmwareSourceCommit);
 
     public static async Task<ExportResult> ExportAsync(string templateUf2, string outputUf2,
         PipelineWorkspace workspace, AppSettings settings,
         CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(templateUf2))
-            throw new FileNotFoundException("فایل UF2 پایه پیدا نشد.", templateUf2);
+        var templateInfo = NativeFirmwareTemplateManifest.Validate(templateUf2);
         if (!string.Equals(Path.GetExtension(outputUf2), ".uf2", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("نام فایل خروجی باید پسوند .uf2 داشته باشد.");
         if (!workspace.HumanMouseProfile.IsValid)
@@ -72,9 +72,12 @@ public static class NativeUf2Exporter
             File.Copy(patched, outputUf2, true);
 
             var bytes = await File.ReadAllBytesAsync(program, cancellationToken);
+            var firmwareBytes = await File.ReadAllBytesAsync(outputUf2, cancellationToken);
             return new ExportResult(bytes.LongLength,
                 Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
-                compilerSummary, patcherSummary);
+                compilerSummary, patcherSummary,
+                Convert.ToHexString(SHA256.HashData(firmwareBytes)).ToLowerInvariant(),
+                templateInfo.Code, templateInfo.SourceCommit);
         }
         finally
         {

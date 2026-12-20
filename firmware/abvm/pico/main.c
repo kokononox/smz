@@ -2024,7 +2024,6 @@ static void service_cycle_events(void) {
                 printf("EVT|CYCLE|startup-start|route=%u|cycle=%u|gate=%s\n",
                        event.route_id,event.count,
                        event.startup_gate==1u?"desktop-light":
-                       event.startup_gate==2u?"usb-timeout-fallback":
                                                 "unknown");break;
             case CYCLE_EVENT_FINISH_START:
                 printf("EVT|CYCLE|finish-start|route=%u|cycle=%u\n",

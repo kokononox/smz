@@ -197,28 +197,31 @@ int main(int argc,char **argv){
                     "blocked start cannot select Finish"))return 1;
     marker_reset_ok=true;
 
-    /* Desktop light remains the preferred readiness signal, but a failed or
-     * slightly drifting calibration must not strand a later round forever. */
+    /* USB-UP can precede Windows/Desktop readiness. Never use a timeout to
+     * enter Startup while the monitor is dark or the calibrated Desktop state
+     * has not been observed; once it is stable, Startup may proceed. */
     cycle_runtime_manual_stop();
     cycle_runtime_manual_start(50000u);drain();
     if(!require(cycle_runtime_service(51000u,true,ARM_HOST_USB_UP,false)==
-                    CYCLE_ACTION_EXPIRE,"fallback deadline")||
-       !require(cycle_runtime_begin_after(51000u),"fallback arm Restart")||
+                    CYCLE_ACTION_EXPIRE,"strict readiness deadline")||
+       !require(cycle_runtime_begin_after(51000u),"strict readiness arm Restart")||
        !require(!cycle_runtime_route_complete(
                     cycle_runtime_after_route(),51010u),
-                    "fallback Restart complete")||
+                    "strict readiness Restart complete")||
        !require(cycle_runtime_service(51100u,true,ARM_HOST_USB_UP,false)==
-                    CYCLE_ACTION_NONE,"fallback timer starts")||
-       !require(cycle_runtime_service(83099u,true,ARM_HOST_USB_UP,false)==
-                    CYCLE_ACTION_NONE,"fallback early")||
-       !require(cycle_runtime_service(83100u,true,ARM_HOST_USB_UP,false)==
-                    CYCLE_ACTION_START_STARTUP,"bounded fallback starts Startup"))
+                    CYCLE_ACTION_NONE,"USB stable without Desktop is insufficient")||
+       !require(cycle_runtime_service(120000u,true,ARM_HOST_USB_UP,false)==
+                    CYCLE_ACTION_NONE,"no timeout fallback while Desktop is dark")||
+       !require(cycle_runtime_service(120100u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_NONE,"Desktop light stability starts")||
+       !require(cycle_runtime_service(121100u,true,ARM_HOST_USB_UP,true)==
+                    CYCLE_ACTION_START_STARTUP,"stable Desktop starts Startup"))
         return 1;
     cycle_runtime_begin_startup();
     if(!require(cycle_runtime_take_event(&startup_event)&&
                 startup_event.type==CYCLE_EVENT_STARTUP_START&&
-                startup_event.startup_gate==2u,
-                "USB timeout fallback gate"))return 1;
+                startup_event.startup_gate==1u,
+                "strict Desktop-light startup gate"))return 1;
     free(image);
     puts("ABVM native persistent cycle state machine smoke passed");
     return 0;

@@ -7,7 +7,6 @@
 #define CYCLE_DESCRIPTOR_SIZE 20u
 #define CYCLE_FLAG_AUTO_RESUME 1u
 #define CYCLE_DESKTOP_STABLE_MS 1000u
-#define CYCLE_DESKTOP_FALLBACK_MS 30000u
 
 typedef enum CyclePhase {
     CYCLE_IDLE = 0,
@@ -240,13 +239,12 @@ CycleAction cycle_runtime_service(uint32_t now,bool host_seen,
             bool usb_stable=reached(now,cycle.up_since+cycle.usb_stable_ms);
             bool desktop_stable=cycle.desktop_timing&&
                 reached(now,cycle.desktop_since+CYCLE_DESKTOP_STABLE_MS);
-            /* Never strand a later round on a marginal light calibration. */
-            bool desktop_fallback=usb_stable&&reached(now,
-                cycle.up_since+cycle.usb_stable_ms+
-                CYCLE_DESKTOP_FALLBACK_MS);
-            if(cycle.phase==CYCLE_WAIT_USB&&usb_stable&&
-               (desktop_stable||desktop_fallback)){
-                cycle.startup_gate=desktop_stable?1u:2u;
+            /* USB enumeration alone does not prove Windows has finished booting:
+             * the display may still be black while the host reports USB-UP.
+             * Keep Startup and Guard suspended until the calibrated Desktop
+             * light state is continuously confirmed. */
+            if(cycle.phase==CYCLE_WAIT_USB&&usb_stable&&desktop_stable){
+                cycle.startup_gate=1u;
                 cycle.up_timing=false;
                 cycle.desktop_timing=false;
                 return CYCLE_ACTION_START_STARTUP;

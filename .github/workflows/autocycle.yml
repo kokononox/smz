@@ -1,12 +1,13 @@
-name: Alpha WIP packaging audit - NOT FOR FLASH
+name: Alpha soft-stop and restart-gate test build
 
 on:
   workflow_dispatch:
   push:
     branches: [wip/alpha-package-audit-20261214, wip/alpha-focus-build-20261214]
     paths:
-      - 'ams-shell/bridge/**'
+      - 'ams-shell/**'
       - 'firmware/abvm/**'
+      - 'tests/TestRunner.cs'
       - 'tests/test_bridge_reply_alias.py'
       - 'tests/LightTelemetryTests/**'
       - '.github/workflows/autocycle.yml'
@@ -288,14 +289,14 @@ jobs:
             firmware/abvm/tests/alpha_light_capture_smoke.c \
             firmware/abvm/pico/light_sensor.c -o "$RUNNER_TEMP/alpha-capture"
           "$RUNNER_TEMP/alpha-capture"
-      - name: Compile ABP and build UF2
+      - name: Compile safe soft-stop test ABP and build Alpha UF2
         shell: bash
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
         run: |
           set -euo pipefail
           exec > >(tee "$RUNNER_TEMP/abvm-pico-build.log") 2>&1
-          python tools/abvm.py compile firmware/abvm/tests/abvm_smoke.amsj "$RUNNER_TEMP/program.abp" --routes Game Whisper
+          python tools/abvm.py compile firmware/abvm/tests/abvm_softstop_test.amsj "$RUNNER_TEMP/program.abp" --routes Desktop Restart Startup LoginOrDc Dc CharacterDashboard EnteringGameLoading Game Targeted TargetedRepeat Whisper WhisperRepeat Finish
           cmake -S firmware/abvm/pico -B "$RUNNER_TEMP/abvm-pico" -G Ninja \
             -DPICO_BOARD=pico \
             -DABVM_ALPHA_MODE=ON \
@@ -313,10 +314,11 @@ jobs:
             const log = fs.existsSync(path) ? fs.readFileSync(path, 'utf8') : '(no log)';
             const tail = log.split('\n').slice(-120).join('\n');
             await github.rest.issues.createComment({owner:context.repo.owner,repo:context.repo.repo,issue_number:context.issue.number,body:'<!-- abvm-pico-failure -->\n**ABVM Pico build failure tail**\n```\n'+tail+'\n```'});
-      - name: Build and flatten 30 patchable identity templates
+      - name: Build and flatten 30 patchable Alpha test templates
         shell: bash
         env:
           PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
+          SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           ABVM_ALPHA_MODE=ON bash firmware/abvm/pico/build_batch.sh \
@@ -342,14 +344,26 @@ jobs:
                   "product": profile["usb_product"],
                   "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
               })
-          (out / "index.json").write_text(json.dumps({"schema": 1, "templates": index}, indent=2) + "\n")
+          manifest = {
+              "schema": 2,
+              "bundle": "alpha-softstop-test",
+              "build_mode": "alpha",
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "embedded_program": "abvm_softstop_test.amsj",
+              "features": [
+                  "sensor-interlock-soft-stop-no-persistent-lock",
+                  "restart-guard-paused-until-desktop-and-startup-complete",
+              ],
+              "templates": index,
+          }
+          (out / "index.json").write_text(json.dumps(manifest, indent=2) + "\n")
           assert len(index) == 30
           PY
-          cat > "$RUNNER_TEMP/native-runtime/DO-NOT-FLASH.txt" <<'EOF'
-          EXPERIMENTAL ALPHA BASELINE - NOT FOR FLASH OR DEPLOYMENT.
-          Host-only joint classifier, first-action gating and deferred recovery experiments are NOT enabled by this package.
-          This is not the requested completed smart-tolerance firmware. This package is for build and packaging audit only.
-          Real board and power-loss testing remains outstanding.
+          cat > "$RUNNER_TEMP/native-runtime/TEMPLATE-ONLY.txt" <<'EOF'
+          Alpha soft-stop hardware test templates.
+          These are base firmware templates for Classroom Studio Native UF2 export.
+          Do not flash a runtime-*.uf2 template directly; export a project into it first.
+          This is a WIP test build, not a production release. Hardware behavior remains unverified.
           EOF
           python tools/abvm_uf2.py \
             "$RUNNER_TEMP/native-runtime/runtime-NB01.uf2" \
@@ -358,7 +372,7 @@ jobs:
       - name: Upload bring-up UF2 and native templates
         uses: actions/upload-artifact@v4
         with:
-          name: ams-abvm-pico-alpha
+          name: ams-abvm-pico-alpha-softstop-test
           path: |
             ${{ runner.temp }}/abvm-pico/ams_abvm_pico_alpha.uf2
             ${{ runner.temp }}/abvm-pico/ams_abvm_pico_alpha.elf
@@ -367,10 +381,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Upload separate 30-template Alpha package
+      - name: Upload separate 30-template Alpha test package
         uses: actions/upload-artifact@v4
         with:
-          name: native-runtime-Alpha-WIP-DO-NOT-FLASH
+          name: native-runtime-Alpha-SoftStop-TestBuild
           path: ${{ runner.temp }}/native-runtime/**
           retention-days: 14
           if-no-files-found: error
@@ -411,7 +425,7 @@ jobs:
       - name: Download native UF2 templates
         uses: actions/download-artifact@v4
         with:
-          name: ams-abvm-pico-alpha
+          name: ams-abvm-pico-alpha-softstop-test
           path: native-artifact
       - name: Verify native templates stay below reserved Pico calibration flash
         shell: pwsh
@@ -437,19 +451,43 @@ jobs:
           New-Item -ItemType Directory -Force "$out/native-runtime" | Out-Null
           Copy-Item -Recurse -Force 'native-artifact/native-runtime/*' "$out/native-runtime/"
           $templates = @(Get-ChildItem "$out/native-runtime" -Filter 'runtime-*.uf2' -File)
-          if ($templates.Count -ne 30) { throw "Expected 30 Alpha templates, got $($templates.Count)" }
-          if (-not (Test-Path "$out/native-runtime/index.json")) { throw 'Alpha template index missing' }
-          if (-not (Test-Path "$out/native-runtime/DO-NOT-FLASH.txt")) { throw 'WIP warning missing' }
+          if ($templates.Count -ne 30) { throw "Expected 30 Alpha test templates, got $($templates.Count)" }
+          $indexPath = "$out/native-runtime/index.json"
+          if (-not (Test-Path $indexPath)) { throw 'Alpha test template index missing' }
+          $manifest = Get-Content $indexPath -Raw | ConvertFrom-Json
+          if ($manifest.schema -ne 2 -or $manifest.bundle -ne 'alpha-softstop-test' -or $manifest.build_mode -ne 'alpha') {
+            throw 'Alpha firmware manifest does not match the Classroom Studio test package'
+          }
+          if ($manifest.source_commit -ne '${{ github.sha }}') { throw 'Firmware and Studio source commits differ' }
+          if (-not ($manifest.features -contains 'sensor-interlock-soft-stop-no-persistent-lock')) {
+            throw 'Soft-stop feature missing from firmware manifest'
+          }
+          if (-not ($manifest.features -contains 'restart-guard-paused-until-desktop-and-startup-complete')) {
+            throw 'Restart gate feature missing from firmware manifest'
+          }
           Remove-Item -Recurse -Force "$out/bridge/__pycache__" -ErrorAction SilentlyContinue
           @(
-            'EXPERIMENTAL ALPHA BASELINE - DO NOT FLASH OR DEPLOY.',
+            'ALPHA SOFT-STOP HARDWARE TEST BUILD - NOT A PRODUCTION RELEASE.',
             'Source commit: ${{ github.sha }}',
-            'Alpha build mode is enabled; photocell mode is not the target.',
-            'Host-only joint classifier, first-action gating and deferred recovery experiments are NOT enabled.',
-            'This is not the completed smart-tolerance firmware requested by the user.',
-            'Thirty templates contain a smoke program; this is a packaging audit only.',
-            'Hardware operation, power-cut behavior and physical HID release are unverified.'
-          ) | Set-Content "$out/DO-NOT-FLASH.txt" -Encoding utf8
+            'Native templates were built from the same commit as Classroom Studio.',
+            'Unknown optical state causes a soft stop and repeating alarm without a persistent calibration lock.',
+            'During restart, Guard classification stays paused until Desktop light is stable and the Startup route completes.',
+            'The runtime-*.uf2 files are base templates. Export the current project in Classroom Studio before flashing.',
+            'This WIP test build has not passed physical board, power-cut, or HID-release testing.'
+          ) | Set-Content "$out/TEST-BUILD-INFO.txt" -Encoding utf8
+          @(
+            '# Alpha Soft-Stop hardware test build',
+            '',
+            '1. Extract this ZIP; do not run ClassroomStudio.exe from inside the ZIP.',
+            '2. Open the project to test in Classroom Studio.',
+            '3. Choose “ساخت Native UF2 پروژهٔ فعلی”.',
+            '4. Select the matching `runtime-*.uf2` from `native-runtime`.',
+            '5. The app verifies the firmware template SHA-256 and source manifest, then reports the final UF2 SHA-256.',
+            '6. Flash only the exported project UF2, not a raw `runtime-*.uf2` base template.',
+            '7. Test on a spare Pico/bench setup and save the serial log and final UF2 hash.',
+            '',
+            'This is a WIP test build; power-cut and physical HID behavior are not certified.'
+          ) | Set-Content "$out/TEST-GUIDE-FA.md" -Encoding utf8
       - name: Stage and verify corrected CircuitPython runtime
         if: success()
         shell: bash
@@ -481,18 +519,18 @@ jobs:
         shell: pwsh
         run: |
           $out = 'ams-shell/src/Ams.UI/bin/Release/net8.0-windows'
-          $zip = Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-SoftStop-TestBuild.zip'
           Compress-Archive -Path "$out/*" -DestinationPath $zip -Force
-          (Get-FileHash $zip -Algorithm SHA256).Hash.ToUpperInvariant() | Set-Content (Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.sha256') -Encoding ascii
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToUpperInvariant() | Set-Content (Join-Path $env:RUNNER_TEMP 'ClassroomStudio-Alpha-SoftStop-TestBuild.sha256') -Encoding ascii
 
-      - name: Upload corrected Windows application package
+      - name: Upload matched Classroom Studio and Alpha firmware test package
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: ClassroomStudio-Alpha-WIP-DO-NOT-FLASH
+          name: ClassroomStudio-Alpha-SoftStop-TestBuild
           path: |
-            ${{ runner.temp }}/ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.zip
-            ${{ runner.temp }}/ClassroomStudio-Alpha-WIP-DO-NOT-FLASH.sha256
+            ${{ runner.temp }}/ClassroomStudio-Alpha-SoftStop-TestBuild.zip
+            ${{ runner.temp }}/ClassroomStudio-Alpha-SoftStop-TestBuild.sha256
           retention-days: 14
           if-no-files-found: error
 

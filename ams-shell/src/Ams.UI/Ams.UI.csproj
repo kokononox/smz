@@ -12,7 +12,7 @@
     <AssemblyTitle>Classroom Studio</AssemblyTitle>
     <Product>Classroom Studio</Product>
     <Description>Educational classroom workflow and input-automation studio</Description>
-    <Version>0.9.73</Version>
+    <Version>0.9.74</Version>
     <RootNamespace>Ams.UI</RootNamespace>
   </PropertyGroup>
 
@@ -21,7 +21,7 @@
     <AssemblyTitle>Classroom Studio — Photocell Experiment</AssemblyTitle>
     <Product>Classroom Studio — Photocell Experiment</Product>
     <Description>Experimental Classroom Studio build with raw photocell ADC telemetry.</Description>
-    <Version>0.9.73.1</Version>
+    <Version>0.9.74.1</Version>
     <DefineConstants>$(DefineConstants);PHOTOCELL_EXPERIMENT</DefineConstants>
   </PropertyGroup>
 
