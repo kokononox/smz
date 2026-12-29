@@ -61,6 +61,16 @@ jobs:
             firmware/abvm/pico/mirror_frame.c \
             -o "$RUNNER_TEMP/mirror-frame-smoke"
           "$RUNNER_TEMP/mirror-frame-smoke"
+      - name: Host-test keyboard release ordering
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror \
+            -I firmware/abvm/pico \
+            -I firmware/abvm/include \
+            -I firmware/abvm/tests/pico_stub \
+            firmware/abvm/tests/abvm_hid_release_order_smoke.c \
+            firmware/abvm/pico/hid_keyboard.c \
+            -o "$RUNNER_TEMP/hid-keyboard-release-smoke"
+          "$RUNNER_TEMP/hid-keyboard-release-smoke"
       - name: Compile dual-sensor smoke ABP
         run: |
           python tools/abvm.py compile firmware/abvm/tests/abvm_dual_guard_smoke.amsj \

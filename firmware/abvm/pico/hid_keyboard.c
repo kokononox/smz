@@ -384,7 +384,7 @@ static uint32_t type_gap(void) {
 void hid_keyboard_init(void) { memset(&actor,0,sizeof(actor)); }
 
 HidKeyboardSubmit hid_keyboard_submit(const AbvmVm *vm, const AbvmEvent *event, uint32_t now) {
-    if (actor.phase != ACTOR_IDLE) return HID_KEYBOARD_BUSY;
+    if (actor.phase != ACTOR_IDLE || actor.release_pending) return HID_KEYBOARD_BUSY;
     if (event->opcode == ABVM_OP_TYPE) {
         actor.lane=event->lane;
         if (!type_configure(vm,event->operand_a,now)) return HID_KEYBOARD_INVALID;
@@ -404,7 +404,7 @@ HidKeyboardSubmit hid_keyboard_submit(const AbvmVm *vm, const AbvmEvent *event, 
 
 HidKeyboardSubmit hid_keyboard_submit_live(const char *command, uint32_t now) {
     if (!command) return HID_KEYBOARD_INVALID;
-    if (actor.phase != ACTOR_IDLE) return HID_KEYBOARD_BUSY;
+    if (actor.phase != ACTOR_IDLE || actor.release_pending) return HID_KEYBOARD_BUSY;
     actor.lane=LIVE_LANE;
     actor.live_reply_pending=false;
     if (!strncmp(command,"KDOWN|",6u)||!strncmp(command,"KUP|",4u)) {
@@ -483,7 +483,7 @@ HidKeyboardSubmit hid_keyboard_submit_live(const char *command, uint32_t now) {
 
 HidKeyboardSubmit hid_keyboard_submit_trigger(uint8_t vk, uint32_t hold_min,
                                                uint32_t hold_max, uint32_t now) {
-    if(actor.phase!=ACTOR_IDLE)return HID_KEYBOARD_BUSY;
+    if(actor.phase!=ACTOR_IDLE||actor.release_pending)return HID_KEYBOARD_BUSY;
     actor.report_modifiers=actor.persistent_modifiers;
     memcpy(actor.report_keys,actor.persistent_keys,sizeof(actor.report_keys));
     uint8_t modifier,key;
@@ -508,8 +508,12 @@ static bool complete_action(uint8_t *completed_lane) {
 }
 
 bool hid_keyboard_service(uint32_t now, uint8_t *completed_lane) {
-    if (actor.release_pending) { uint8_t empty[MAX_KEYS]={0}; if (send_report(0,empty)) actor.release_pending=false; }
-    if (!actor.release_pending&&actor.completion_pending) { *completed_lane=actor.completion_lane; actor.completion_pending=false; return true; }
+    if (actor.release_pending) {
+        uint8_t empty[MAX_KEYS]={0};
+        if (!send_report(0,empty)) return false;
+        actor.release_pending=false;
+    }
+    if (actor.completion_pending) { *completed_lane=actor.completion_lane; actor.completion_pending=false; return true; }
     switch (actor.phase) {
         case ACTOR_SEND_PRESS: if (send_report(actor.report_modifiers,actor.report_keys)) actor.phase=ACTOR_WAIT_HOLD; break;
         case ACTOR_WAIT_HOLD: if (deadline_reached(now,actor.due)) actor.phase=ACTOR_SEND_RESTORE; break;
@@ -542,9 +546,9 @@ void hid_keyboard_release_all(void) {
 }
 void hid_keyboard_discard_completion(void){actor.completion_pending=false;}
 
-bool hid_keyboard_busy(void) { return actor.phase!=ACTOR_IDLE; }
+bool hid_keyboard_busy(void) { return actor.phase!=ACTOR_IDLE||actor.release_pending; }
 bool hid_keyboard_locked(void) {
-    if(actor.phase!=ACTOR_IDLE||actor.persistent_modifiers)return true;
+    if(actor.phase!=ACTOR_IDLE||actor.release_pending||actor.persistent_modifiers)return true;
     for(uint8_t i=0;i<MAX_KEYS;++i)
         if(actor.persistent_keys[i])return true;
     return false;
