@@ -1,0 +1,219 @@
+diff --git a/firmware/abvm/pico/photocell_sensor.c b/firmware/abvm/pico/photocell_sensor.c
+index 11b55b9..51835e4 100644
+--- a/firmware/abvm/pico/photocell_sensor.c
++++ b/firmware/abvm/pico/photocell_sensor.c
+@@ -22,9 +22,16 @@ typedef struct {
+ 
+ static PhotocellState first_sensor;
+ static PhotocellState second_sensor;
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++static PhotocellState third_sensor;
++#endif
+ static uint32_t next_sample_at;
+ static uint16_t capture_samples_first[PHOTOCELL_CAPTURE_CAPACITY];
+ static uint16_t capture_samples_second[PHOTOCELL_CAPTURE_CAPACITY];
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++static uint16_t capture_samples_third[PHOTOCELL_CAPTURE_CAPACITY];
++static uint16_t capture_count_third;
++#endif
+ static uint16_t capture_count;
+ static bool capture_active;
+ 
+@@ -86,6 +93,10 @@ static bool latest(const PhotocellState *sensor, uint16_t *adc_raw,
+ void photocell_sensor_init(uint32_t now) {
+     reset_sensor(&first_sensor);
+     reset_sensor(&second_sensor);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    reset_sensor(&third_sensor);
++    capture_count_third = 0u;
++#endif
+     capture_count = 0u;
+     capture_active = false;
+     next_sample_at = now;
+@@ -93,6 +104,9 @@ void photocell_sensor_init(uint32_t now) {
+     adc_init();
+     adc_gpio_init(PHOTOCELL_ADC_GPIO);
+     adc_gpio_init(PHOTOCELL_SECOND_ADC_GPIO);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    adc_gpio_init(PHOTOCELL_THIRD_ADC_GPIO);
++#endif
+     adc_select_input(PHOTOCELL_ADC_CHANNEL);
+ }
+ 
+@@ -103,10 +117,20 @@ void photocell_sensor_service(uint32_t now) {
+                   read_adc_channel(PHOTOCELL_ADC_CHANNEL), now);
+     record_sample(&second_sensor,
+                   read_adc_channel(PHOTOCELL_SECOND_ADC_CHANNEL), now);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    record_sample(&third_sensor,
++                  read_adc_channel(PHOTOCELL_THIRD_ADC_CHANNEL), now);
++#endif
+     if (capture_active && first_sensor.sample_valid && second_sensor.sample_valid &&
+         capture_count < PHOTOCELL_CAPTURE_CAPACITY) {
+         capture_samples_first[capture_count] = first_sensor.latest_adc_raw;
+         capture_samples_second[capture_count] = second_sensor.latest_adc_raw;
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++        if (third_sensor.sample_valid) {
++            capture_samples_third[capture_count] = third_sensor.latest_adc_raw;
++            ++capture_count_third;
++        }
++#endif
+         ++capture_count;
+     }
+     next_sample_at = now + PHOTOCELL_SAMPLE_INTERVAL_MS;
+@@ -122,7 +146,17 @@ bool photocell_sensor_latest_second(uint16_t *adc_raw, uint32_t *millivolts,
+     return latest(&second_sensor, adc_raw, millivolts, age_ms, now);
+ }
+ 
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++bool photocell_sensor_latest_third(uint16_t *adc_raw, uint32_t *millivolts,
++                                   uint32_t *age_ms, uint32_t now) {
++    return latest(&third_sensor, adc_raw, millivolts, age_ms, now);
++}
++#endif
++
+ void photocell_sensor_capture_start(void) {
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    capture_count_third = 0u;
++#endif
+     capture_count = 0u;
+     capture_active = true;
+ }
+@@ -130,6 +164,9 @@ void photocell_sensor_capture_start(void) {
+ void photocell_sensor_capture_cancel(void) {
+     capture_active = false;
+     capture_count = 0u;
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    capture_count_third = 0u;
++#endif
+ }
+ 
+ static bool capture_median(uint16_t samples[PHOTOCELL_CAPTURE_CAPACITY],
+@@ -164,6 +201,22 @@ bool photocell_sensor_capture_finish_pair(uint16_t *first_center,
+     return valid;
+ }
+ 
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++bool photocell_sensor_capture_finish_triple(uint16_t *first_center,
++                                            uint16_t *second_center,
++                                            uint16_t *third_center) {
++    if (!first_center || !second_center || !third_center) return false;
++    capture_active = false;
++    bool valid = capture_count_third == capture_count &&
++                 capture_median(capture_samples_first, capture_count, first_center) &&
++                 capture_median(capture_samples_second, capture_count, second_center) &&
++                 capture_median(capture_samples_third, capture_count, third_center);
++    capture_count = 0u;
++    capture_count_third = 0u;
++    return valid;
++}
++#endif
++
+ bool photocell_sensor_capture_finish(uint16_t *adc_center) {
+     uint16_t unused_second_center;
+     return photocell_sensor_capture_finish_pair(adc_center,
+diff --git a/firmware/abvm/pico/photocell_sensor.h b/firmware/abvm/pico/photocell_sensor.h
+index 42fa565..6249d89 100644
+--- a/firmware/abvm/pico/photocell_sensor.h
++++ b/firmware/abvm/pico/photocell_sensor.h
+@@ -4,12 +4,22 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ 
++/* Experimental BetaPlus acquisition is off in every existing build. */
++#ifndef ABVM_BETAPLUS_THREE_PHOTOCELLS
++#define ABVM_BETAPLUS_THREE_PHOTOCELLS 0
++#endif
++
+ /* Read-only ADC telemetry for the experimental bare-LDR voltage dividers.
+  * GP28 is ADC2 (physical Pico pin 34); GP27 is ADC1 (physical pin 32). */
+ #define PHOTOCELL_ADC_GPIO 28u
+ #define PHOTOCELL_ADC_CHANNEL 2u
+ #define PHOTOCELL_SECOND_ADC_GPIO 27u
+ #define PHOTOCELL_SECOND_ADC_CHANNEL 1u
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++/* GP26/ADC0; wiring must be verified on the target before use. */
++#define PHOTOCELL_THIRD_ADC_GPIO 26u
++#define PHOTOCELL_THIRD_ADC_CHANNEL 0u
++#endif
+ 
+ void photocell_sensor_init(uint32_t now);
+ void photocell_sensor_service(uint32_t now);
+@@ -17,10 +27,19 @@ bool photocell_sensor_latest(uint16_t *adc_raw, uint32_t *millivolts,
+                              uint32_t *age_ms, uint32_t now);
+ bool photocell_sensor_latest_second(uint16_t *adc_raw, uint32_t *millivolts,
+                                     uint32_t *age_ms, uint32_t now);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++bool photocell_sensor_latest_third(uint16_t *adc_raw, uint32_t *millivolts,
++                                   uint32_t *age_ms, uint32_t now);
++#endif
+ void photocell_sensor_capture_start(void);
+ void photocell_sensor_capture_cancel(void);
+ bool photocell_sensor_capture_finish(uint16_t *adc_center);
+ bool photocell_sensor_capture_finish_pair(uint16_t *first_center,
+                                           uint16_t *second_center);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++bool photocell_sensor_capture_finish_triple(uint16_t *first_center,
++                                            uint16_t *second_center,
++                                            uint16_t *third_center);
++#endif
+ 
+ #endif
+\ No newline at end of file
+diff --git a/firmware/abvm/tests/photocell_sensor_smoke.c b/firmware/abvm/tests/photocell_sensor_smoke.c
+index 6ba59fa..910cafa 100644
+--- a/firmware/abvm/tests/photocell_sensor_smoke.c
++++ b/firmware/abvm/tests/photocell_sensor_smoke.c
+@@ -23,18 +23,33 @@ int main(void) {
+     uint32_t millivolts2 = 0u;
+     uint32_t age_ms2 = 0u;
+ 
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    uint16_t raw3 = 0u;
++    uint32_t millivolts3 = 0u, age_ms3 = 0u;
++    adc_values[0] = 3000u;
++#endif
+     adc_values[2] = 2048u;
+     adc_values[1] = 1000u;
+     photocell_sensor_init(0u);
+     assert(adc_initialized);
+     assert((configured_gpio_mask & (1u << 28u)) != 0u);
+     assert((configured_gpio_mask & (1u << 27u)) != 0u);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    assert((configured_gpio_mask & (1u << 26u)) != 0u);
++#else
++    assert((configured_gpio_mask & (1u << 26u)) == 0u);
++#endif
+     assert(selected_channel == 2u);
+     photocell_sensor_service(0u);
+     assert(photocell_sensor_latest(&raw, &millivolts, &age_ms, 0u));
+     assert(raw == 2048u && millivolts == 1650u && age_ms == 0u);
+     assert(photocell_sensor_latest_second(&raw2, &millivolts2, &age_ms2, 0u));
+     assert(raw2 == 1000u && millivolts2 == 806u && age_ms2 == 0u);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    assert(photocell_sensor_latest_third(&raw3, &millivolts3, &age_ms3, 0u));
++    assert(raw3 == 3000u && millivolts3 == 2418u && age_ms3 == 0u);
++    assert(!photocell_sensor_latest_third(&raw3, &millivolts3, &age_ms3, 1001u));
++#endif
+ 
+     adc_values[2] = 4095u;
+     adc_values[1] = 1200u;
+@@ -61,6 +76,18 @@ int main(void) {
+                                                &captured_center2));
+     assert(captured_center == 1000u);
+     assert(captured_center2 == 1400u);
++#if ABVM_BETAPLUS_THREE_PHOTOCELLS
++    uint16_t captured_center3 = 0u;
++    adc_values[0] = 1800u;
++    photocell_sensor_capture_start();
++    for (uint32_t i = 0u; i < 40u; ++i)
++        photocell_sensor_service(2050u + i * 25u);
++    assert(photocell_sensor_capture_finish_triple(&captured_center,
++                                                  &captured_center2, &captured_center3));
++    assert(captured_center == 1000u && captured_center2 == 1400u && captured_center3 == 1800u);
++    photocell_sensor_capture_start();
++    assert(!photocell_sensor_capture_finish_triple(&captured_center, &captured_center2, &captured_center3));
++#endif
+     photocell_sensor_capture_start();
+     assert(!photocell_sensor_capture_finish(&captured_center));
+     puts("Pico photocell ADC telemetry contracts passed");
