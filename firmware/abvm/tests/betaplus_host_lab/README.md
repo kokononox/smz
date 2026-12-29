@@ -34,3 +34,12 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -DBETAPLUS_HOST_ONLY=1 \
 /tmp/betaplus-gate
 python3 -m unittest -v test_policy test_transaction_model
 ```
+
+`test_buff_sound_collision.py` forces an overlap using the actual host-built VM,
+C buff scheduler and HID actor. It observes BUSY for the sound response while
+BUFF lane 253 holds a key. The harness retries the saved response after key
+release and checks one cast and one response. The test deliberately skips the
+production checkpoint and supplies its own retry: it does NOT implement or test
+firmware arbitration, nor pause, stop, release-all, optical preemption, timing
+bounds, hardware or the proposed UI. Production's current VM dispatch stops on
+BUSY, so this experiment must not be enabled as firmware behavior.
