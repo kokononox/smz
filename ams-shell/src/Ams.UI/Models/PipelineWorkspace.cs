@@ -64,6 +64,33 @@ public sealed class SoundWatchProfile
     public PipelineKind ResponseTab { get; set; }
 }
 
+/// <summary>
+/// Per-route gates for optical Targeted/Whisper interrupts. New workspaces are
+/// default-off; a missing object in an older project means legacy behavior.
+/// </summary>
+public sealed class NativeLightTriggerSettings
+{
+    [JsonPropertyName("targetedNew")]
+    public bool TargetedNew { get; set; }
+
+    [JsonPropertyName("targetedRepeat")]
+    public bool TargetedRepeat { get; set; }
+
+    [JsonPropertyName("whisperNew")]
+    public bool WhisperNew { get; set; }
+
+    [JsonPropertyName("whisperRepeat")]
+    public bool WhisperRepeat { get; set; }
+
+    public static NativeLightTriggerSettings LegacyEnabled() => new()
+    {
+        TargetedNew = true,
+        TargetedRepeat = true,
+        WhisperNew = true,
+        WhisperRepeat = true,
+    };
+}
+
 public sealed class PipelineTabDocument
 {
     public PipelineKind Kind { get; init; }
@@ -86,13 +113,18 @@ public sealed class PipelineWorkspace
     // resumable_steps.txt is still emitted as an empty firmware compatibility file
     // alongside the current desktop/restart/DC route files. PipelineKind.Main is the
     // value-compatible name for Desktop in those documents.
-    public const int FormatVersion = 16;
+    public const int FormatVersion = 17;
     public ObservableCollection<StepNode> GameBuffs { get; } = new();
     /// <summary>
     /// Optional project-scoped light calibration. Null identifies a legacy .amsj
     /// document which should continue using the app's existing profile defaults.
     /// </summary>
     public List<LightStateProfile>? LightStateProfiles { get; set; }
+    /// <summary>
+    /// Independent optical interrupt gates. Null preserves legacy Guard routing
+    /// for projects created before this option was added.
+    /// </summary>
+    public NativeLightTriggerSettings? NativeLightTriggers { get; set; } = new();
     /// <summary>ADC cutoff used by photocell disconnect diagnostics; 0..4095.</summary>
     public int PhotocellDisconnectThresholdAdc { get; set; } = 40;
     public int GameMouseFatigueMinutes { get; set; } = 135;
@@ -253,6 +285,7 @@ public sealed class PipelineWorkspace
     public static PipelineWorkspace FromLegacy(IEnumerable<StepNode> roots, PipelineKind target = PipelineKind.Desktop)
     {
         var workspace = new PipelineWorkspace();
+        workspace.NativeLightTriggers = null;
         // Legacy single-script files never contained a shift schedule. Preserve
         // their prior identity-only behavior while new workspaces default ON.
         workspace.ShiftSchedule.enabled = false;

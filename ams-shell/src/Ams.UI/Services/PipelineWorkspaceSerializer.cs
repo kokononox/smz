@@ -23,6 +23,8 @@ public static class PipelineWorkspaceSerializer
         public string nightWindowsUser { get; set; } = "";
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<LightStateProfile>? lightStateProfiles { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public NativeLightTriggerSettings? nativeLightTriggers { get; set; }
         public int photocellDisconnectThresholdAdc { get; set; } = 40;
     }
 
@@ -65,6 +67,7 @@ public static class PipelineWorkspaceSerializer
             dayWindowsUser = (workspace.DayWindowsUser ?? "").Trim(),
             nightWindowsUser = (workspace.NightWindowsUser ?? "").Trim(),
             lightStateProfiles = lightProfiles,
+            nativeLightTriggers = workspace.NativeLightTriggers,
             photocellDisconnectThresholdAdc = workspace.PhotocellDisconnectThresholdAdc,
         };
         foreach (var tab in workspace.Tabs)
@@ -148,6 +151,10 @@ public static class PipelineWorkspaceSerializer
         }
 
         var workspace = new PipelineWorkspace();
+        workspace.NativeLightTriggers = null;
+        if (TryGetPropertyIgnoreCase(root, "nativeLightTriggers", out var nativeLightTriggers)
+            && nativeLightTriggers.ValueKind != JsonValueKind.Null)
+            workspace.NativeLightTriggers = ReadNativeLightTriggers(nativeLightTriggers);
         if (TryGetPropertyIgnoreCase(root, "photocellDisconnectThresholdAdc", out var photocellThreshold)
             && photocellThreshold.ValueKind != JsonValueKind.Null)
         {
@@ -275,6 +282,29 @@ public static class PipelineWorkspaceSerializer
         if (value.ValueKind != JsonValueKind.String)
             throw new InvalidDataException($"'{propertyName}' must be a string.");
         return (value.GetString() ?? "").Trim();
+    }
+
+    private static NativeLightTriggerSettings ReadNativeLightTriggers(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("'nativeLightTriggers' must be an object.");
+
+        static bool ReadRequiredBoolean(JsonElement parent, string name)
+        {
+            if (!TryGetPropertyIgnoreCase(parent, name, out var field)
+                || field.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException(
+                    $"'nativeLightTriggers.{name}' must be a boolean.");
+            return field.GetBoolean();
+        }
+
+        return new NativeLightTriggerSettings
+        {
+            TargetedNew = ReadRequiredBoolean(value, "targetedNew"),
+            TargetedRepeat = ReadRequiredBoolean(value, "targetedRepeat"),
+            WhisperNew = ReadRequiredBoolean(value, "whisperNew"),
+            WhisperRepeat = ReadRequiredBoolean(value, "whisperRepeat"),
+        };
     }
 
     /// <summary>
