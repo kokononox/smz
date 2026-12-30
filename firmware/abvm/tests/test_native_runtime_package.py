@@ -26,7 +26,7 @@ OPERATIONAL = tuple(abvm.PIPELINE_OPERATIONAL_ROUTES)
 SHARED = tuple(abvm.PIPELINE_SHARED_ROUTES)
 
 
-def compile_program(startup_key="C"):
+def compile_program(startup_key="C", light_triggers=None):
     source = json.loads(
         (ROOT / "firmware/abvm/tests/abvm_dual_guard_smoke.amsj").read_text())
     original = source["pipelines"]
@@ -42,6 +42,8 @@ def compile_program(startup_key="C"):
         profile["photocell3AdcTolerance"] = 150
         profile["photocell3AdcCalibrated"] = False
     source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+    if light_triggers is not None:
+        source["nativeGuard"]["lightTriggers"] = light_triggers
     source["pipelineVersion"] = 16
     source["pipelines"] = {
         name: copy.deepcopy(original.get(name, [])) for name in SHARED
@@ -189,6 +191,32 @@ class NativeRuntimePackageTests(unittest.TestCase):
             abvm_uf2.inspect_template(triple_output)["guard_descriptor_version"], 10)
         self.assertEqual(
             abvm_uf2.inspect_template(legacy_output)["guard_descriptor_version"], 5)
+
+    def test_uf2_export_requires_matching_v11_template(self):
+        triggers = {
+            "targetedNew": False,
+            "targetedRepeat": True,
+            "whisperNew": False,
+            "whisperRepeat": True,
+        }
+        v10_program = compile_program()
+        v11_program = compile_program(light_triggers=triggers)
+        capacity = max(len(v10_program), len(v11_program))
+        v10_template = make_uf2(v10_program, 1, capacity)
+        v11_template = make_uf2(v11_program, 2, capacity)
+
+        self.assertEqual(
+            abvm_uf2.inspect_template(v11_template)["guard_descriptor_version"], 11)
+        with self.assertRaisesRegex(
+            abvm_uf2.Uf2Error, "three-photocell compatibility mismatch"):
+            abvm_uf2.inject(v10_template, v11_program)
+        with self.assertRaisesRegex(
+            abvm_uf2.Uf2Error, "three-photocell compatibility mismatch"):
+            abvm_uf2.inject(v11_template, v10_program)
+
+        output, _ = abvm_uf2.inject(v11_template, v11_program)
+        self.assertEqual(
+            abvm_uf2.inspect_template(output)["guard_descriptor_version"], 11)
 
     def test_boot_identity_advertises_all_three_photocell_pins(self):
         main_source = (ROOT / "firmware/abvm/pico/main.c").read_text()
