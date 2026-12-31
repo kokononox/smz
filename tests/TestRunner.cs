@@ -49,14 +49,14 @@ class TestRunner
                 "EnteringGameLoading","Game","Targeted","TargetedRepeat","Whisper","WhisperRepeat","Finish"};
             routeDcJson = dayRoutes.GetProperty("Dc").GetRawText();
             routeRestartJson = dayRoutes.GetProperty("Restart").GetRawText();
-            Assert(routeDocument.RootElement.GetProperty("pipelineVersion").GetInt32()==16
+            Assert(routeDocument.RootElement.GetProperty("pipelineVersion").GetInt32()==17
                 &&routeKeys.OrderBy(n=>n).SequenceEqual(expectedSharedKeys.OrderBy(n=>n))
                 &&dayRoutes.EnumerateObject().Select(p=>p.Name).OrderBy(n=>n)
                     .SequenceEqual(expectedOperationalKeys.OrderBy(n=>n))
                 &&nightRoutes.EnumerateObject().Select(p=>p.Name).OrderBy(n=>n)
                     .SequenceEqual(expectedOperationalKeys.OrderBy(n=>n))
                 &&nightRoutes.EnumerateObject().All(p=>p.Value.GetArrayLength()==0),
-                "v16 serialization keeps common routes shared and creates a complete, empty Night bank");
+                "v17 serialization keeps common routes shared and creates a complete, empty Night bank");
         }
         Assert(PipelineWorkspaceSerializer.CanonicalName(PipelineKind.MainRecovery)=="Dc"
             &&PipelineWorkspaceSerializer.CanonicalName(PipelineKind.LaunchRecovery)=="Dc"
@@ -180,11 +180,50 @@ class TestRunner
                &&nativeWorkspaceExport.Contains("workspace.LightStateProfiles")
                &&nativeWorkspaceExport.Contains("BuildNativeGuard(configuredProfiles, triplePhotocell,")
                &&nativeWorkspaceExport.Contains("photocellDisconnectThresholdAdc")
-               &&nativeWorkspaceExport.Contains("templateGuardVersion != 10")
+               &&nativeWorkspaceExport.Contains("var requiredGuardVersion = hasLightTriggerOverrides ? 11 : 10;")
+               &&nativeWorkspaceExport.Contains("templateGuardVersion != requiredGuardVersion")
+               &&nativeWorkspaceExport.Contains("templateGuardVersion == 11 && exportLightTriggers is null")
+               &&nativeWorkspaceExport.Contains("NativeLightTriggerSettings.LegacyEnabled()")
                &&nativeWorkspaceExport.Contains("[\"--inspect\", templateUf2]")
                &&!nativeExportCommand.Contains("StopLegacyExportUntilBanksSupported")
                &&singleBankExportGate.Contains("StopLegacyExportUntilBanksSupported"),
-            "Native UF2 exports both banks and requires the v10 photocell runtime");
+            "Native UF2 exports both banks and selects Guard v10 or v11 for light triggers");
+        var freshLightTriggers = new PipelineWorkspace().NativeLightTriggers;
+        Assert(freshLightTriggers is not null && !freshLightTriggers.TargetedNew
+               && !freshLightTriggers.TargetedRepeat && !freshLightTriggers.WhisperNew
+               && !freshLightTriggers.WhisperRepeat,
+            "New projects default all four native light triggers off");
+        bool allLightTriggerRoundTrips = true;
+        for (var mask = 0; mask < 16; mask++)
+        {
+            var lightWorkspace = new PipelineWorkspace
+            {
+                NativeLightTriggers = new NativeLightTriggerSettings
+                {
+                    TargetedNew = (mask & 1) != 0,
+                    TargetedRepeat = (mask & 2) != 0,
+                    WhisperNew = (mask & 4) != 0,
+                    WhisperRepeat = (mask & 8) != 0,
+                },
+            };
+            var loadedLightTriggers = PipelineWorkspaceSerializer.Deserialize(
+                PipelineWorkspaceSerializer.Serialize(lightWorkspace)).NativeLightTriggers;
+            allLightTriggerRoundTrips &= loadedLightTriggers is not null
+                && loadedLightTriggers.TargetedNew == ((mask & 1) != 0)
+                && loadedLightTriggers.TargetedRepeat == ((mask & 2) != 0)
+                && loadedLightTriggers.WhisperNew == ((mask & 4) != 0)
+                && loadedLightTriggers.WhisperRepeat == ((mask & 8) != 0);
+        }
+        Assert(allLightTriggerRoundTrips,
+            "All 16 native light trigger combinations survive project serialization");
+        var legacyLightDocument = JsonNode.Parse(routeJson)!.AsObject();
+        legacyLightDocument["pipelineVersion"] = 16;
+        legacyLightDocument.Remove("nativeLightTriggers");
+        var legacyLightWorkspace = PipelineWorkspaceSerializer.Deserialize(legacyLightDocument.ToJsonString());
+        Assert(legacyLightWorkspace.NativeLightTriggers is null
+               && !JsonNode.Parse(PipelineWorkspaceSerializer.Serialize(legacyLightWorkspace))!
+                   .AsObject().ContainsKey("nativeLightTriggers"),
+            "Legacy v16 project without light trigger settings preserves legacy behavior on save");
         bool incompleteBankRejected=false;
         try
         {
