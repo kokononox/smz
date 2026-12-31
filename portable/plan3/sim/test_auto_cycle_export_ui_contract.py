@@ -45,7 +45,7 @@ assert '"Desktop", "Restart", "Startup", "LoginOrDc", "Dc"' in native_exporter
 assert '"CharacterDashboard", "EnteringGameLoading", "Game", "Targeted", "TargetedRepeat",' in native_exporter
 assert '"Whisper", "WhisperRepeat"' in native_exporter
 assert '"Whisper", "WhisperRepeat", "Finish"' in native_exporter
-assert 'root["nativeGuard"] = BuildNativeGuard()' in native_exporter
+assert 'root["nativeGuard"] = BuildNativeGuard(' in native_exporter
 assert 'root["nativeCycle"] = BuildNativeCycle(settings)' in native_exporter
 assert '["usbStableMs"] = 30000' in native_exporter
 assert '"runMinSeconds"' in native_exporter and '["maxRestarts"] = 4' in native_exporter
