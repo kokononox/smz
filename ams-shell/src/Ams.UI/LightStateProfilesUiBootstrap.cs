@@ -433,7 +433,7 @@ internal static class LightStateProfilesUiBootstrap
         return table;
     }
 
-    private static void AddLightTriggerToggle(Panel parent, MainViewModel vm,
+    private static void AddLightTriggerToggle(System.Windows.Controls.Panel parent, MainViewModel vm,
         string label, string propertyName)
     {
         var toggle = new CheckBox
