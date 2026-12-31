@@ -45,7 +45,7 @@ internal static class PipelineWorkspaceLightProfileContract
             .All(route => route.Value.GetArrayLength() == 0);
         var paired = loaded.LightStateProfiles?.Single(profile => profile.Id == "desktop");
         Check(json.Contains("\"lightStateProfiles\"", StringComparison.Ordinal)
-              && json.Contains("\"pipelineVersion\": 16", StringComparison.Ordinal)
+              && json.Contains("\"pipelineVersion\": 17", StringComparison.Ordinal)
               && json.Contains("\"macroBanks\"", StringComparison.Ordinal)
               && nightBankEmpty
               && paired is { HasDualSensorCalibration: true, DualSensorCalibrationRequired: true }
@@ -60,7 +60,7 @@ internal static class PipelineWorkspaceLightProfileContract
               && paired.Sensor2LuxMinimum == 9
               && paired.Sensor2LuxMaximum == 11
               && paired.DualSensorSampleCount == 5,
-            ".amsj v16 round-trips calibration and keeps the new Night route bank empty");
+            ".amsj v17 round-trips calibration and keeps the new Night route bank empty");
 
         const string legacy = "{\"app\":\"AMS\",\"pipelineVersion\":14,\"pipelines\":{\"Desktop\":[]}}";
         var legacyLoaded = PipelineWorkspaceSerializer.Deserialize(legacy);
