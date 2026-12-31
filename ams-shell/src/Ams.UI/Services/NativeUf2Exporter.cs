@@ -49,12 +49,20 @@ public static class NativeUf2Exporter
                 ?? LightStateProfileStore.Load();
             var profileRequiresTriple = configuredProfiles.Any(profile =>
                 profile.TriplePhotocellCalibrationRequired);
-            var triplePhotocell = templateGuardVersion is 9 or 10 ||
+            var exportLightTriggers = workspace.NativeLightTriggers;
+            if (templateGuardVersion == 11 && exportLightTriggers is null)
+                exportLightTriggers = NativeLightTriggerSettings.LegacyEnabled();
+            var hasLightTriggerOverrides = exportLightTriggers is not null;
+            var triplePhotocell = templateGuardVersion is 9 or 10 or 11 ||
                                   profileRequiresTriple;
-            if (triplePhotocell && templateGuardVersion != 10)
+            var requiredGuardVersion = hasLightTriggerOverrides ? 11 : 10;
+            if (triplePhotocell && templateGuardVersion != requiredGuardVersion)
                 throw new InvalidOperationException(
-                    "پروژهٔ سه‌فوتوسلی برای اجرای حفاظت قطع سنسور به فایل پایهٔ "
-                    + "runtime سه‌فوتوسل Guard v10 نیاز دارد.");
+                    "پروژهٔ سه‌فوتوسلی "
+                    + (hasLightTriggerOverrides
+                        ? "با کلیدهای محرک نوری به فایل پایهٔ runtime سازگار Guard v11"
+                        : "برای اجرای حفاظت قطع سنسور به فایل پایهٔ runtime سه‌فوتوسل Guard v10")
+                    + " نیاز دارد.");
 
             var source = Path.Combine(staging, "project.amsj");
             var program = Path.Combine(staging, "program.abp");
@@ -68,7 +76,8 @@ public static class NativeUf2Exporter
                 root["nativeShift"]=new JsonObject { ["dayHash"]=hashes.day,["nightHash"]=hashes.night };
             }
             root["nativeGuard"] = BuildNativeGuard(configuredProfiles, triplePhotocell,
-                workspace.PhotocellDisconnectThresholdAdc);
+                workspace.PhotocellDisconnectThresholdAdc,
+                exportLightTriggers);
             root["nativeCycle"] = BuildNativeCycle(settings);
             await File.WriteAllTextAsync(source, root.ToJsonString(
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
@@ -109,7 +118,7 @@ public static class NativeUf2Exporter
 
     private static JsonObject BuildNativeGuard(
         IReadOnlyCollection<LightStateProfile> configuredProfiles, bool triplePhotocell,
-        int photocellDisconnectThresholdAdc)
+        int photocellDisconnectThresholdAdc, NativeLightTriggerSettings? lightTriggers)
     {
         var profiles = new JsonArray();
         var dualSensor = triplePhotocell || configuredProfiles.Any(profile =>
@@ -212,6 +221,19 @@ public static class NativeUf2Exporter
         if (dualSensor) guard["dualSensor"] = true;
         if (triplePhotocell)
             guard["photocellDisconnectThresholdAdc"] = photocellDisconnectThresholdAdc;
+        if (lightTriggers is not null)
+        {
+            if (!triplePhotocell)
+                throw new InvalidOperationException(
+                    "کلیدهای مستقل محرک نوری به کالیبراسیون سه‌فوتوسلی نیاز دارند.");
+            guard["lightTriggers"] = new JsonObject
+            {
+                ["targetedNew"] = lightTriggers.TargetedNew,
+                ["targetedRepeat"] = lightTriggers.TargetedRepeat,
+                ["whisperNew"] = lightTriggers.WhisperNew,
+                ["whisperRepeat"] = lightTriggers.WhisperRepeat,
+            };
+        }
         return guard;
     }
 

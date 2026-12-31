@@ -84,6 +84,14 @@ internal static class LightStateProfilesUiBootstrap
 #endif
         editorBody.Children.Add(Text("تلورانس‌های M و Δ به‌طور پیش‌فرض هوشمندند: از پراکندگی مقاوم نمونه‌ها پیشنهاد می‌شوند و فقط تا جایی کم می‌شوند که پروفایل‌ها با حاشیهٔ امن ۱ لوکس جدا بمانند. اگر حتی کف پوشش نویز هم هم‌پوشانی داشته باشد، اعمال رد می‌شود. با انتخاب «دستی» می‌توانید مقدارها را تنظیم کنید؛ این مقدارها در کالیبراسیون‌های بعدی حفظ می‌شوند. کف فعلی هر محور ۳ لوکس است؛ دقت برد برای M برابر ۰٫۰۵ و برای Δ برابر ۰٫۱ لوکس است.", 12, "#AAB3C2"));
         editorBody.Children.Add(Text("پروفایل‌های دوحسگری با جابه‌جایی BH1750ها معتبر نمی‌مانند. پس از هر جابه‌جایی، «چیدمان جدید BH1750» را بزنید و همهٔ محیط‌های فعال را دوباره کالیبره کنید؛ این کار مرکزهای فتوسل را پاک نمی‌کند. هر وضعیت را می‌توان جداگانه یا همراه با بقیهٔ وضعیت‌های کالیبره‌شده به برد فرستاد. همگام‌سازی، مرکزها و تلورانس‌های M/Δ و ADC هر وضعیت را مستقیماً روی برد ذخیره می‌کند؛ پس از نصب firmware سازگار، برای تغییر تلورانس نیازی به ساخت یا فلش دوبارهٔ UF2 نیست. خلاصهٔ خام L1/L2 فقط در Studio نگه‌داری می‌شود.", 12, "#DE9255"));
+        editorBody.Children.Add(Text("کلیدهای مستقلِ محرک نوری — جدا از فعال‌بودن پروفایل‌ها", 14, "#F5F7FA", FontWeights.SemiBold));
+        editorBody.Children.Add(Text("این کلیدها فقط شروع ماکرو از تشخیص نوری را کنترل می‌کنند؛ Game، ورودی‌های صدا و اجرای دستی تغییر نمی‌کنند. در پروژهٔ تازه همه خاموش‌اند؛ پروژه‌های قدیمیِ بدون این تنظیم، رفتار قبلی را حفظ می‌کنند و تا زمان تغییر کلیدها در حالت قدیمی می‌مانند. اعمال تنظیمات صریح به Native Guard v11 و runtime سه‌فوتوسلیِ سازگار نیاز دارد.", 12, "#DE9255"));
+        var lightTriggerOptions = new WrapPanel { Margin = new Thickness(0, 3, 0, 8) };
+        AddLightTriggerToggle(lightTriggerOptions, vm, "Targeted جدید", nameof(MainViewModel.NativeLightTargetedNew));
+        AddLightTriggerToggle(lightTriggerOptions, vm, "Targeted تکرار", nameof(MainViewModel.NativeLightTargetedRepeat));
+        AddLightTriggerToggle(lightTriggerOptions, vm, "Whisper جدید", nameof(MainViewModel.NativeLightWhisperNew));
+        AddLightTriggerToggle(lightTriggerOptions, vm, "Whisper تکرار", nameof(MainViewModel.NativeLightWhisperRepeat));
+        editorBody.Children.Add(lightTriggerOptions);
         editorBody.Children.Add(Text("تلورانس پیش‌فرض کالیبراسیون فیزیکی تک‌سنسوره (L1، لوکس، مرکز ± عدد):", 12, "#D9DEE7"));
         var defaultTolerance = new TextBox { Width = 100, HorizontalAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(6), Margin = new Thickness(3), Background = Brush("#181B20"),
@@ -423,6 +431,26 @@ internal static class LightStateProfilesUiBootstrap
         }
 
         return table;
+    }
+
+    private static void AddLightTriggerToggle(System.Windows.Controls.Panel parent, MainViewModel vm,
+        string label, string propertyName)
+    {
+        var toggle = new CheckBox
+        {
+            Content = label,
+            Foreground = Brush("#F5F7FA"),
+            Margin = new Thickness(4, 2, 16, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "فقط محرک نوری مستقل؛ روی ماکروی Game اثر ندارد.",
+        };
+        toggle.SetBinding(CheckBox.IsCheckedProperty, new Binding(propertyName)
+        {
+            Source = vm,
+            Mode = BindingMode.TwoWay,
+            UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged,
+        });
+        parent.Children.Add(toggle);
     }
 
     internal static void RefreshProfileDisplayCell(DependencyObject element)

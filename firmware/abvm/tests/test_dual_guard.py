@@ -82,6 +82,19 @@ def triple_photocell_source():
     return source
 
 
+def light_trigger_source(overrides):
+    source = triple_photocell_source()
+    source["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+    source["nativeGuard"]["lightTriggers"] = {
+        "targetedNew": True,
+        "targetedRepeat": True,
+        "whisperNew": True,
+        "whisperRepeat": True,
+        **overrides,
+    }
+    return source
+
+
 class DualGuardFormatTest(unittest.TestCase):
     def compile_descriptor(self, source):
         image = abvm.Verifier.verify(
@@ -204,6 +217,81 @@ class DualGuardFormatTest(unittest.TestCase):
                 invalid["nativeGuard"]["photocellDisconnectThresholdAdc"] = value
                 with self.assertRaisesRegex(abvm.AbvmError, "threshold must be 0..4095"):
                     abvm.Compiler().compile_amsj(invalid, ROUTES)
+
+    def test_v11_serializes_four_independent_optical_switches(self):
+        source = light_trigger_source({
+            "targetedNew": False,
+            "targetedRepeat": True,
+            "whisperNew": False,
+            "whisperRepeat": True,
+        })
+        raw = self.compile_descriptor(source)
+        version, count, *_ = abvm.GUARD_HEADER.unpack_from(raw)
+        self.assertEqual((version, count), (11, 9))
+        self.assertEqual(
+            abvm.GUARD_PHOTOCELL_POLICY.unpack_from(
+                raw, len(raw) - abvm.GUARD_PHOTOCELL_POLICY.size
+                - abvm.GUARD_LIGHT_TRIGGER_FLAGS.size),
+            (40, 8, 0))
+        self.assertEqual(
+            abvm.GUARD_LIGHT_TRIGGER_FLAGS.unpack_from(raw, len(raw) - 1),
+            (0b1010,))
+        self.assertTrue(abvm.Verifier.verify(
+            abvm.Compiler().compile_amsj(source, ROUTES).image))
+
+        for invalid in (
+            {"targetedNew": True},
+            {"targetedNew": 1, "targetedRepeat": False,
+             "whisperNew": False, "whisperRepeat": False},
+        ):
+            bad = triple_photocell_source()
+            bad["nativeGuard"]["photocellDisconnectThresholdAdc"] = 40
+            bad["nativeGuard"]["lightTriggers"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(abvm.AbvmError):
+                abvm.Compiler().compile_amsj(bad, ROUTES)
+
+        no_policy = triple_photocell_source()
+        no_policy["nativeGuard"]["lightTriggers"] = {
+            "targetedNew": False, "targetedRepeat": False,
+            "whisperNew": False, "whisperRepeat": False,
+        }
+        with self.assertRaisesRegex(abvm.AbvmError, "disconnect policy"):
+            abvm.Compiler().compile_amsj(no_policy, ROUTES)
+
+    def test_v11_runtime_respects_each_switch_and_keeps_game_active(self):
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("host C compiler is unavailable")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            binary = root / "light-trigger-runtime-smoke"
+            program = root / "light-trigger-runtime.abp"
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{ROOT / 'firmware/abvm/include'}",
+                f"-I{ROOT / 'firmware/abvm/pico'}",
+                str(ROOT / "firmware/abvm/src/abvm_vm.c"),
+                str(ROOT / "firmware/abvm/pico/guard_runtime.c"),
+                str(ROOT / "firmware/abvm/tests/abvm_light_trigger_runtime_smoke.c"),
+                "-o", str(binary),
+            ], check=True)
+            cases = (
+                (6, "targetedNew", "Targeted"),
+                (9, "targetedRepeat", "TargetedRepeat"),
+                (7, "whisperNew", "Whisper"),
+                (8, "whisperRepeat", "WhisperRepeat"),
+            )
+            for profile_id, switch, route in cases:
+                for enabled in (False, True):
+                    with self.subTest(profile=profile_id, enabled=enabled):
+                        source = light_trigger_source({switch: enabled})
+                        program.write_bytes(
+                            abvm.Compiler().compile_amsj(source, ROUTES).image)
+                        expected_route = abvm.ROUTE_IDS[route] if enabled else 0
+                        subprocess.run([
+                            str(binary), str(program), str(profile_id),
+                            str(expected_route),
+                        ], check=True)
 
     def test_v10_runtime_pauses_until_all_three_sensors_recover(self):
         cc = shutil.which("cc") or shutil.which("gcc")

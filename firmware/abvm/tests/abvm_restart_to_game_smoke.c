@@ -8,6 +8,7 @@
 
 static bool marker_armed;
 static uint8_t marker_count;
+static bool handoff_wait_pending;
 
 uint8_t calibration_store_shift_target(void){return 0u;}
 bool calibration_store_shift_begin(uint8_t target,uint8_t maximum){(void)target;(void)maximum;return false;}
@@ -21,6 +22,8 @@ bool calibration_store_cycle_arm_next(uint8_t maximum){
 bool calibration_store_cycle_clear_armed(void){marker_armed=false;return true;}
 bool calibration_store_cycle_mark_live(void){marker_armed=true;return true;}
 bool calibration_store_cycle_reset(void){marker_armed=false;marker_count=0u;return true;}
+bool calibration_store_handoff_wait_pending(void){return handoff_wait_pending;}
+bool calibration_store_handoff_wait_clear(void){handoff_wait_pending=false;return true;}
 bool light_sensor_latest(uint32_t *lux_tenths,uint32_t *age_ms,uint32_t now){
     (void)lux_tenths;(void)age_ms;(void)now;return false;
 }

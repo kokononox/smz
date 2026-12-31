@@ -112,7 +112,7 @@ def inject(template:bytes,program:bytes):
         template_program=b""
     template_guard_version=_guard_descriptor_version(template_program)
     program_guard_version=_guard_descriptor_version(program)
-    if (template_guard_version in (9,10) or program_guard_version in (9,10)) and \
+    if (template_guard_version in (9,10,11) or program_guard_version in (9,10,11)) and \
             template_guard_version!=program_guard_version:
         template_label=f"v{template_guard_version}" if template_guard_version is not None else "missing"
         program_label=f"v{program_guard_version}" if program_guard_version is not None else "missing"

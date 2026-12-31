@@ -246,6 +246,7 @@ public partial class MainViewModel
         InitializePipelineTabs();
         _pipelineWorkspace = new PipelineWorkspace();
         OnPropertyChanged(nameof(PhotocellDisconnectThresholdAdc));
+        NotifyNativeLightTriggerBindings();
         _pipelineBank = PipelineMacroBank.Day;
         CaptureProjectLightProfiles();
         _collapsedPathsByTab.Clear();
@@ -293,6 +294,7 @@ public partial class MainViewModel
             }
             _pipelineBank = PipelineMacroBank.Day;
             OnPropertyChanged(nameof(PhotocellDisconnectThresholdAdc));
+            NotifyNativeLightTriggerBindings();
             ApplyProjectLightProfiles();
             _collapsedPathsByTab.Clear();
             _activePipelineTab = _pipelineWorkspace[targetKind];

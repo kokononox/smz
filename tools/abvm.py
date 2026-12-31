@@ -41,6 +41,7 @@ GUARD_DUAL_AXES = struct.Struct("<IIiI")               # mean center/tol (0.05 L
 GUARD_PHOTOCELL_AXIS = struct.Struct("<HH")             # raw ADC center/tolerance
 GUARD_PHOTOCELL_TRIPLE = struct.Struct("<HHHHHH")       # centers/tolerances for ADC 1/2/3
 GUARD_PHOTOCELL_POLICY = struct.Struct("<HBB")          # disconnect threshold, stable samples, reserved
+GUARD_LIGHT_TRIGGER_FLAGS = struct.Struct("<B")         # Targeted New/Repeat, Whisper New/Repeat
 GUARD_PHOTOCELL_CONFIRM_SAMPLES = 8
 GUARD_CUSTOM_TONES = 8
 BUZZER_SYSTEM_CUE_COUNT = 23
@@ -1425,11 +1426,29 @@ class Compiler:
         if has_photocell_policy and not photocell_triple_format:
             raise AbvmError(
                 "Photocell disconnect policy requires a three-photocell Guard")
+        has_light_triggers = "lightTriggers" in guard
+        light_trigger_mask = 0
+        if has_light_triggers:
+            light_triggers = guard.get("lightTriggers")
+            trigger_names = (
+                "targetedNew", "targetedRepeat", "whisperNew", "whisperRepeat")
+            if not isinstance(light_triggers, dict) or set(light_triggers) != set(trigger_names):
+                raise AbvmError(
+                    "Native Guard lightTriggers must specify all four optical switches")
+            if any(type(light_triggers[name]) is not bool for name in trigger_names):
+                raise AbvmError("Native Guard light trigger switches must be booleans")
+            if not photocell_triple_format or not has_photocell_policy:
+                raise AbvmError(
+                    "Native Guard light triggers require a three-photocell Guard with disconnect policy")
+            light_trigger_mask = sum(
+                (1 << index) for index, name in enumerate(trigger_names)
+                if light_triggers[name])
         photocell_threshold = integer(
             guard.get("photocellDisconnectThresholdAdc"), -1)
         if has_photocell_policy and photocell_threshold not in range(0, 4096):
             raise AbvmError("Photocell disconnect threshold must be 0..4095")
-        version = (10 if photocell_triple_format and has_photocell_policy else
+        version = (11 if has_light_triggers else
+                   10 if photocell_triple_format and has_photocell_policy else
                    9 if photocell_triple_format else
                    8 if photocell_format else
                    7 if dual_partial_format else
@@ -1665,9 +1684,11 @@ class Compiler:
                 packed.extend(GUARD_CUE_META.pack(cue_id, len(notes), volume, envelopes[envelope_name]))
                 for index in range(GUARD_CUSTOM_TONES):
                     packed.extend(GUARD_CUE_TONE.pack(*(notes[index] if index < len(notes) else (0, 0, 0))))
-        if version == 10:
+        if version in (10, 11):
             packed.extend(GUARD_PHOTOCELL_POLICY.pack(
                 photocell_threshold, GUARD_PHOTOCELL_CONFIRM_SAMPLES, 0))
+        if version == 11:
+            packed.extend(GUARD_LIGHT_TRIGGER_FLAGS.pack(light_trigger_mask))
         self.pool.add(CONST_GUARD, bytes(packed))
         self.flags |= FLAG_HAS_GUARD
 
@@ -1891,33 +1912,49 @@ class Verifier:
                 raise AbvmError("multiple Native Guard descriptors")
             raw = guard_constants[0]
             version, count, mode, reserved, timeout = GUARD_HEADER.unpack_from(raw)
-            profile_struct = GUARD_PROFILE if version in (2, 3, 4, 5, 6, 7, 8, 9, 10) else GUARD_PROFILE_V1
-            profile_size = profile_struct.size + (GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size if version in (4, 5, 6, 7, 8, 9, 10) else 0)
-            if version in (6, 7, 8, 9, 10):
+            v2_plus = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+            cue_profiles = (4, 5, 6, 7, 8, 9, 10, 11)
+            dual_profiles = (6, 7, 8, 9, 10, 11)
+            triple_profiles = (9, 10, 11)
+            profile_struct = GUARD_PROFILE if version in v2_plus else GUARD_PROFILE_V1
+            profile_size = profile_struct.size + (
+                GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size
+                if version in cue_profiles else 0)
+            if version in dual_profiles:
                 profile_size += GUARD_DUAL_AXES.size
             if version == 8:
                 profile_size += GUARD_PHOTOCELL_AXIS.size
-            if version in (9, 10):
+            if version in triple_profiles:
                 profile_size += GUARD_PHOTOCELL_TRIPLE.size
             base_size = GUARD_HEADER.size + 9 * profile_size
             cue_table_size = GUARD_CUE_META.size + BUZZER_SYSTEM_CUE_COUNT * (GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size)
             expected_size = base_size + (cue_table_size if version == 5 else 0)
-            photocell_policy_size = GUARD_PHOTOCELL_POLICY.size if version == 10 else 0
-            dual_has_cue_table = version in (6, 7, 8, 9) and len(raw) == base_size + cue_table_size
-            v10_has_cue_table = version == 10 and len(raw) == base_size + cue_table_size + photocell_policy_size
+            photocell_policy_size = GUARD_PHOTOCELL_POLICY.size if version in (10, 11) else 0
+            trigger_flags_size = GUARD_LIGHT_TRIGGER_FLAGS.size if version == 11 else 0
+            if version in (6, 7, 8, 9):
+                has_guard_cue_table = len(raw) == base_size + cue_table_size
+            elif version == 10:
+                has_guard_cue_table = len(raw) == base_size + cue_table_size + photocell_policy_size
+            elif version == 11:
+                has_guard_cue_table = len(raw) == base_size + cue_table_size + photocell_policy_size + trigger_flags_size
+            else:
+                has_guard_cue_table = version == 5
             if version in (6, 7, 8, 9) and len(raw) not in (base_size, base_size + cue_table_size):
                 raise AbvmError("invalid Native Guard descriptor size")
             if version == 10 and len(raw) not in (
                     base_size + photocell_policy_size,
                     base_size + cue_table_size + photocell_policy_size):
                 raise AbvmError("invalid Native Guard descriptor size")
-            if dual_has_cue_table or v10_has_cue_table:
+            if version == 11 and len(raw) not in (
+                    base_size + photocell_policy_size + trigger_flags_size,
+                    base_size + cue_table_size + photocell_policy_size + trigger_flags_size):
+                raise AbvmError("invalid Native Guard descriptor size")
+            if has_guard_cue_table and version != 5:
                 expected_size = base_size + cue_table_size
-            if version == 10:
-                expected_size += photocell_policy_size
+            expected_size += photocell_policy_size + trigger_flags_size
             if len(raw) != expected_size:
                 raise AbvmError("invalid Native Guard descriptor size")
-            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) or count != 9 or mode not in (0, 1) or \
+            if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) or count != 9 or mode not in (0, 1) or \
                     (version < 3 and reserved) or \
                     (version >= 3 and reserved not in range(1, 61)) or timeout < 250:
                 raise AbvmError("invalid Native Guard descriptor header")
@@ -1925,7 +1962,7 @@ class Verifier:
             for index in range(count):
                 item = profile_struct.unpack_from(
                     raw, GUARD_HEADER.size + index * profile_size)
-                if version in (2, 3, 4, 5, 6, 7, 8, 9, 10):
+                if version in v2_plus:
                     profile_id, cue, route_id, low, high, stable, hysteresis, cooldown = item
                 else:
                     profile_id, enabled, route_id, low, high, stable, hysteresis = item
@@ -1938,13 +1975,13 @@ class Verifier:
                         hysteresis > 1_000_000 or cooldown > 3_600_000 or \
                         (profile_id not in (6, 7, 8, 9) and cooldown):
                     raise AbvmError("invalid Native Guard profile")
-                if version in (4, 5, 6, 7, 8, 9, 10):
+                if version in cue_profiles:
                     custom_offset = GUARD_HEADER.size + index * profile_size + GUARD_PROFILE.size
                     custom_count, volume, envelope, cue_reserved = GUARD_CUE_META.unpack_from(raw, custom_offset)
                     if custom_count > GUARD_CUSTOM_TONES or volume not in range(1, 101) or envelope > 3 or \
                             (cue_reserved not in (0, 1) if version == 7 else
                              cue_reserved not in range(4) if version == 8 else
-                             cue_reserved not in range(16) if version in (9, 10) else
+                             cue_reserved not in range(16) if version in triple_profiles else
                              cue_reserved != 0):
                         raise AbvmError("invalid Native Guard custom cue metadata")
                     if cue == 0 and custom_count == 0:
@@ -1954,7 +1991,7 @@ class Verifier:
                             raw, custom_offset + GUARD_CUE_META.size + tone_index * GUARD_CUE_TONE.size)
                         if frequency not in range(30, 20001) or not duration:
                             raise AbvmError("invalid Native Guard custom cue tone")
-                if version in (6, 7, 8, 9, 10):
+                if version in dual_profiles:
                     axes_offset = custom_offset + GUARD_CUE_META.size + GUARD_CUSTOM_TONES * GUARD_CUE_TONE.size
                     mean_center, mean_tolerance, difference_center, difference_tolerance = \
                         GUARD_DUAL_AXES.unpack_from(raw, axes_offset)
@@ -1967,7 +2004,7 @@ class Verifier:
                             raw, axes_offset + GUARD_DUAL_AXES.size)
                         if photo_center > 4095 or not 1 <= photo_tolerance <= 4095:
                             raise AbvmError("invalid Native Guard photocell calibration")
-                    if version in (9, 10):
+                    if version in triple_profiles:
                         photo1, tolerance1, photo2, tolerance2, photo3, tolerance3 = \
                             GUARD_PHOTOCELL_TRIPLE.unpack_from(
                                 raw, axes_offset + GUARD_DUAL_AXES.size)
@@ -1978,7 +2015,7 @@ class Verifier:
                 ids.add(profile_id)
             if ids != set(range(1, 10)):
                 raise AbvmError("Native Guard profile set mismatch")
-            if version == 5 or (version in (6, 7, 8, 9) and dual_has_cue_table) or v10_has_cue_table:
+            if version == 5 or (version in (6, 7, 8, 9, 10, 11) and has_guard_cue_table):
                 cue_count, r1, r2, r3 = GUARD_CUE_META.unpack_from(raw, base_size)
                 if cue_count != BUZZER_SYSTEM_CUE_COUNT or r1 or r2 or r3:
                     raise AbvmError("invalid Native system buzzer header")
@@ -1999,12 +2036,18 @@ class Verifier:
                     cue_ids.add(cue_id)
                 if cue_ids != set(range(1, BUZZER_SYSTEM_CUE_COUNT + 1)):
                     raise AbvmError("Native system buzzer cue set mismatch")
-            if version == 10:
-                policy_offset = base_size + (cue_table_size if v10_has_cue_table else 0)
+            if version in (10, 11):
+                policy_offset = base_size + (cue_table_size if has_guard_cue_table else 0)
                 threshold, confirm_samples, policy_reserved = \
                     GUARD_PHOTOCELL_POLICY.unpack_from(raw, policy_offset)
                 if threshold > 4095 or confirm_samples != GUARD_PHOTOCELL_CONFIRM_SAMPLES or policy_reserved:
                     raise AbvmError("invalid Native Guard photocell disconnect policy")
+            if version == 11:
+                flags_offset = base_size + (cue_table_size if has_guard_cue_table else 0) \
+                    + GUARD_PHOTOCELL_POLICY.size
+                (trigger_flags,) = GUARD_LIGHT_TRIGGER_FLAGS.unpack_from(raw, flags_offset)
+                if trigger_flags & ~0x0F:
+                    raise AbvmError("invalid Native Guard light trigger flags")
             measured_flags |= FLAG_HAS_GUARD
         cycle_constants = [payload for kind, _, payload in image.constants
                            if kind == CONST_CYCLE]
